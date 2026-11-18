@@ -1,6 +1,7 @@
 # SSM Tunnel 设计文档
 
-> 状态：草案 v6 · 日期：2026-11-17
+> 状态：草案 v6.1 · 日期：2026-11-18
+> v6.1 的变更：实例发现按实例 ID 全局去重（4.3）；明确 `hostkey forget --stale` 的含义并新增 `--all`，不提供清掉所有 `i-*` 条目（4.6、5.5）；同一实例多条 SSH 隧道时不加实例 ID 别名（4.10.2）；双栈 bind 的 macOS 实测结论与 Windows 的 `SO_EXCLUSIVEADDRUSE`（4.5、第 10 节）。
 > v6 的变更：新增"core 生命周期跟随界面"原则，据此去掉独立守护进程和本地 socket 这两个子系统；重写 4.5 的会话管理（孤儿归属判据、session ID 会变、终止原因枚举、错误分类）；新增 4.12 睡眠唤醒与网络变化、4.13 探针分层；补上中继转发的半关闭语义、双栈 bind 的 errno 分类、空闲判定的原子性。
 > v5 的变更（一轮评审后）：`::1` 绑定失败按原因分类处理（`EADDRINUSE` 不得降级）；锁粒度拆成管理者锁 / 无全局锁 / 共享状态锁，修正了"单实例锁"和多条 `ssmt up` 的矛盾；写明 `idle_timeout: 0` 挡不住服务端空闲超时；复制的命令补 `HashKnownHosts=no`；转发失败要置为出错而非静默关连接；端口改为直接 bind 避免 TOCTOU；`ssmt key forget` 改名 `ssmt hostkey forget`；RDP 账号名截断加防碰撞哈希；取消定时的凭证过期提醒。
 > v4 的变更：第 10 节里 plugin 相关的待验证项已实测通过（见 4.5）；修正第 6 节的 IAM 策略（经 IAM 模拟器和 AWS 文档核实）；新增 CLI 命令集和 known_hosts 清理入口（使用默认的 `~/.ssh/known_hosts`）；监听地址同时覆盖 IPv4 和 IPv6；补上连接失败回滚、空闲计时竞态、实例发现的取名规则等细节。
@@ -205,6 +206,7 @@ SSM 这一侧的名字不用：`DescribeInstanceInformation` 的 `Name` 字段�
 **写入规则**
 - 扫描完先弹出确认，列出"发现 N 台实例，其中新增 M 台"，用户确认后才写入。
 - **只追加新实例**。已有隧道的 `local_port` 和其他字段一律不改，否则用户在工具里保存的书签会失效。
+- **"新实例"按实例 ID 在整个配置里判断，不分 profile**。同一个账号常有多个 profile（比如两个权限集 `dev-readonly` 和 `dev-admin`），各扫一遍就会把同一批实例写两次，每台占两个本地端口，`ssh_config` 里的实例 ID 别名也会有歧义（见 4.10.2）。所以实例 ID 已经出现在配置里（不管属于哪个 profile）就不追加，确认框里标"已在 `<profile>` / `<name>` 中"。真要用另一个 profile 连同一台实例，用户手工改那条隧道的 `profile` 即可。
 - 已经不存在的实例**不从配置里删除**，只在菜单里标注"实例已不存在"，由用户自己决定要不要删。
 - 用 `yaml.v3` 的 Node API 修改配置，保留用户的注释和字段顺序。写入时先写临时文件，再 rename，保证原子性。
 
@@ -229,7 +231,7 @@ global · ap-northeast-1
   刷新实例列表
 ─────────
 SSH 密钥 ▸（指纹 · 复制公钥 · 轮换 · 打开目录）
-SSH 配置 ▸（复制 Include 行 · 打开 ssh_config · 清理 known_hosts）
+SSH 配置 ▸（复制 Include 行 · 打开 ssh_config · 清理 known_hosts · 清除全部主机密钥记录）
 全部断开 · 编辑配置 · 打开日志目录 · 关于 · 退出
 ```
 
@@ -240,7 +242,7 @@ SSH 配置 ▸（复制 Include 行 · 打开 ssh_config · 清理 known_hosts�
 - 清除主机密钥记录（仅 SSH 隧道，见 4.6）
 - 删除这台实例上的 `ssmt-*` 账号（仅 Windows 隧道，见 4.11）
 
-菜单底部的"SSH 配置 ▸"里有：复制 `Include` 行、打开生成的 `ssh_config`（见 4.10）、清理 `known_hosts`（见 4.6）。
+菜单底部的"SSH 配置 ▸"里有：复制 `Include` 行、打开生成的 `ssh_config`（见 4.10）、清理 `known_hosts` 和清除全部主机密钥记录（见 4.6）。
 
 状态图标的含义：
 
@@ -493,9 +495,10 @@ known_hosts: i-0a1b2c3d4e5f67890 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5...
 | 端口换给了另一台实例 | 对 OpenSSH 不会发生，因为记录是按实例 ID 存的。对下面说的 GUI 工具会发生，**逻辑上和两台 EC2 先后使用同一个 EIP 完全一样**，按常规处理即可 |
 
 **app 提供的清理入口**
-- 实例的子菜单里："清除主机密钥记录"。
-- 菜单底部"SSH 配置"子菜单里："清理 known_hosts"，删掉配置里已经不存在的实例所对应的记录，执行前列出将要删除的条目让用户确认，完成后报告删了几条。
-- CLI 对应 `ssmt hostkey forget <name>` 和 `ssmt hostkey forget --stale`。这里特意不挂在 `ssmt key` 下面——`key` 管的是用户自己的密钥（`show`、`rotate`），`hostkey` 管的是主机密钥记录，混在一起用户容易误以为 `forget` 会删掉自己的密钥。
+- 实例的子菜单里："清除主机密钥记录"。实例原地重装系统后用这个。
+- 菜单底部"SSH 配置"子菜单里："清理 known_hosts"，删掉**已经不存在的实例**所对应的记录。"已经不存在"指**配置里还有这条隧道、但实例在 AWS 上已经没了**（4.3 规定这类隧道不从配置里删，只标"实例已不存在"），由实例发现的结果判定。这样它和下面"只认配置里的实例 ID"那条约束一致。执行前列出将要删除的条目让用户确认，完成后报告删了几条。
+- "清除全部主机密钥记录"：范围是**配置里所有隧道的实例 ID**，用于批量重装了多台实例的情形。同样先列出条目再确认。**不提供"清掉所有 `i-*` 条目"**：那会删到 app 之外写入的记录（附录 9.1 的 `Host i-*` 用法、其他 SSM 工具），而且一次性让所有实例回到首次连接的信任提示，等于批量关掉主机密钥校验。
+- CLI 对应 `ssmt hostkey forget <name>`、`ssmt hostkey forget --stale` 和 `ssmt hostkey forget --all`。这里特意不挂在 `ssmt key` 下面——`key` 管的是用户自己的密钥（`show`、`rotate`），`hostkey` 管的是主机密钥记录，混在一起用户容易误以为 `forget` 会删掉自己的密钥。
 
 **因为改的是用户共享的 `~/.ssh/known_hosts`，清理必须满足以下约束**：
 
@@ -657,7 +660,7 @@ Host docker-test i-0a1b2c3d4e5f67890
   HashKnownHosts no
 ```
 
-- 用 Name 或实例 ID 都能连接。profile 和 region 不出现在 SSH 配置里，由 app 在建立隧道时处理，所以不需要环境变量，也不需要按账号或 region 分开配置。
+- 用 Name 或实例 ID 都能连接。**同一台实例有多条 SSH 隧道时**（比如实例上同时有 22 和 2222 两个 sshd），这些 Host 块只写 name、不加实例 ID：ssh 对同一个别名只取第一个匹配的块，加了会让 `ssh <实例 ID>` 总是连到排在前面的那条。生成时给出提示。profile 和 region 不出现在 SSH 配置里，由 app 在建立隧道时处理，所以不需要环境变量，也不需要按账号或 region 分开配置。
 - `Include` 行要放在 `~/.ssh/config` 的**开头**，也就是第一个 `Host` 块之前，否则会被前面的 `Host` 块吞掉。app **不修改**用户的 `~/.ssh/config`，只在菜单里提供"复制 Include 行"，由用户自己添加。
 - **生成时机**：core 启动时检查一次（内容有差异才写入），`ssmt scan --apply` 之后，`config reload` 之后，以及每次 `ssmt up` 启动时。这样纯 CLI 用户不跑 `ssmt serve` 也能拿到最新的片段。配置变化时重新生成（见 4.8）。写入时先写临时文件再 rename。文件第一行是"自动生成"标记，写入前先检查这个标记，没有就拒绝覆盖，并提示用户，避免覆盖用户手写的内容。
 - 可以用配置项 `generate_ssh_config: false` 关闭生成，默认开启。不 `Include` 的话，这个文件不会有任何作用。
@@ -920,7 +923,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 | `ssmt up <name>` | **前台**建立隧道并转发，Ctrl-C 退出 |
 | `ssmt info <name> [--json]` | 输出连接信息（见 4.10.1）。**不含 RDP 密码**——`--json` 常被重定向到文件，密码只在 `ssmt up` 的前台输出里出现一次 |
 | `ssmt key show` / `ssmt key rotate` | 显示指纹、轮换密钥（见 4.6） |
-| `ssmt hostkey forget <name>` / `--stale` | 清除某台实例的主机密钥记录，或清掉配置里已不存在的实例的记录（见 4.6）。**独立于 `ssmt key`**：`key` 管的是用户自己的密钥，`hostkey` 管的是 `known_hosts` 里的主机密钥记录，两者是完全不同的东西 |
+| `ssmt hostkey forget <name>` / `--stale` / `--all` | 清除某台实例的主机密钥记录；或清掉配置里有、但实例在 AWS 上已不存在的记录；或清掉配置里所有实例的记录。后两者执行前列出条目并确认（见 4.6）。**独立于 `ssmt key`**：`key` 管的是用户自己的密钥，`hostkey` 管的是 `known_hosts` 里的主机密钥记录，两者是完全不同的东西 |
 | `ssmt rdp forget <name>` | 删除这台实例上 app 创建的 `ssmt-*` 账号（见 4.11） |
 | `ssmt config path` / `reload` / `check` | 配置文件路径、重新加载、只校验不运行 |
 | `ssmt doctor` | 启动自检（见 4.9）：plugin 版本、`aws` CLI 可用性、配置合法性、端口占用，以及已知的 `AccessDenied`（比如该账号未授权 RDP 凭据下发，见第 6 节） |

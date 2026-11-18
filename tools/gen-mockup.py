@@ -78,7 +78,7 @@ main_items = [
     I(text='刷新实例列表', cols=[(20, '刷新实例列表', '')]),
     ('sep',),
     I(text='SSH 密钥', cols=[(20, 'SSH 密钥 ▸  指纹 · 复制公钥 · 轮换 · 打开目录', '')]),
-    I(text='SSH 配置', cols=[(20, 'SSH 配置 ▸  Include 行 · ssh_config · 清理 known_hosts', '')]),
+    I(text='SSH 配置', cols=[(20, 'SSH 配置 ▸  Include 行 · ssh_config · 清理 / 全部清除 known_hosts', '')]),
     ('sep',),
     I(cols=[(20, '全部断开', '')]),
     I(cols=[(20, '编辑配置', '')], right='⌘E'),
@@ -602,7 +602,7 @@ svg text.chk {{ fill:#0a64d8; }} svg text.chk.dimtext {{ fill:#8c959f; }}
 <body>
 <header>
 <h1>SSM Tunnel · 配置与界面示例</h1>
-<p>对应设计文档 <code>ssm-tunnel-design.md</code> v4。界面为示意稿（macOS 外观），数据为示例数据。</p>
+<p>对应设计文档 <code>ssm-tunnel-design.md</code> v6.1。界面为示意稿（macOS 外观），数据为示例数据。</p>
 <nav><a href="#arch">架构</a><a href="#tray">托盘菜单</a><a href="#scan">实例发现</a><a href="#notify">通知</a><a href="#state">隧道状态</a><a href="#files">配置文件</a><a href="#info">连接信息</a><a href="#cli">CLI</a><a href="#use">使用效果</a></nav>
 </header>
 <main>
