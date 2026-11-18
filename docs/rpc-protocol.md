@@ -1,0 +1,109 @@
+# 界面 ↔ core 的 JSON-RPC 协议（协议版本 1）
+
+对应设计文档 5.4。界面以子进程方式运行 `ssmt serve --stdio`，双方通过 stdin/stdout 交换 [JSON-RPC 2.0](https://www.jsonrpc.org/specification) 消息，**每行一条**（UTF-8，以 `\n` 结尾，单条不超过 4 MiB）。stderr 只用于 core 自己的日志，界面可以收集但不要解析。
+
+- 不监听任何 socket 或端口。
+- **管道关闭即结束**：界面退出（stdin EOF）时，core 断开所有隧道、结束所有子进程后退出。core 意外退出时，界面显示错误并提供"重新启动"。
+- core 是并发处理请求的：界面在收到 `hello` 的回复之前不要发其他请求。
+- **消息里永远不含 token、凭证、私钥或 RDP 密码**。复制 RDP 密码用 `tunnel.copySecret`，由 core 自己写剪贴板。
+- core 不信任界面传来的任何值：参数里出现未定义的字段会被拒绝（`-32602`），隧道只能用配置里已有的标识。
+
+## 握手
+
+```json
+→ {"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":1,"client":"SSM Tunnel.app 1.0"}}
+← {"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"1.0.0"}}
+```
+
+协议版本不一致时返回 `-32002`，界面应提示重新安装。握手之前的其他请求一律返回 `-32001`。
+
+## 请求（界面 → core）
+
+| 方法 | 参数 | 结果 | 说明 |
+|---|---|---|---|
+| `hello` | `{protocol, client}` | `{protocol, version}` | 见上 |
+| `state.get` | `{}` | `{state: Snapshot, selfCheck: SelfCheck}` | 完整状态快照 |
+| `profile.login` | `{profile}` | `{accountId}` | SSO 无效时会打开浏览器授权——只在用户点了"登录"时调用 |
+| `profile.logout` | `{profile}` | `{}` | 从自动登录列表中移除；凭证缓存在 AWS CLI / SDK 里 |
+| `discovery.scan` | `{profile}` | `ScanView` | 只读；结果暂存在 core 里 |
+| `discovery.apply` | `{scanId, instanceIds: [...]}` | `{written}` | 只追加勾选的新实例；扫描结果过期时报错 |
+| `tunnel.connect` | `{id, force?, noIdleTimeout?}` | `{}` | 立即返回，进度通过事件推送。`force` 用于"仍然尝试连接" |
+| `tunnel.disconnect` | `{id}` | `{}` | 等收尾完成才返回（最多约 40 秒） |
+| `tunnel.disconnectAll` | `{}` | `{}` | |
+| `tunnel.info` | `{id}` | `Info` | 连接信息，**不含 RDP 密码**；由界面复制到剪贴板 |
+| `tunnel.copySecret` | `{id}` | `{}` | 由 core 把 RDP 密码写进剪贴板，60 秒后核对后清除。**阶段 2 实现**，目前返回错误 |
+| `sshkey.generate` | `{}` | `{path, fingerprint}` | 已有密钥时直接返回 |
+| `sshkey.rotate` | `{}` | `{path, fingerprint}` | |
+| `config.reload` | `{}` | `{}` | 结果通过 `notify` 推送；内容没变也会回报一次 |
+| `config.path` | `{}` | `{path}` | 由界面用系统编辑器打开 |
+| `settings.set` | `{key, value}` | `{}` | `key` 是 `autoLogin`（值 `"true"`/`"false"`）或 `ui.<名字>`（界面自己的偏好，core 不解释） |
+
+## 事件（core → 界面）
+
+通知（没有 `id`）：
+
+| 方法 | 参数 | 说明 |
+|---|---|---|
+| `state.changed` | `{tunnel: TunnelStatus}` | 一条隧道的状态变了，界面据此刷新菜单 |
+| `notify` | `{level, tunnel, text, action}` | 需要发系统通知的事件。`action` 是建议的按钮：`login`（重新登录）、`force-connect`（仍然尝试连接）、空串表示没有 |
+| `log` | `{level, tunnel, text}` | 不需要通知、但可以显示在日志视图里的事件 |
+
+`level` 是 `info`、`warn` 或 `error`。
+
+请求（core → 界面，需要回复）：
+
+| 方法 | 参数 | 界面回复 | 说明 |
+|---|---|---|---|
+| `confirm.request` | `{title, body}` | `{ok: bool}` | 会修改实例的操作（RDP 凭据下发）要用户确认。界面关闭或不回复视为拒绝 |
+
+## 数据结构
+
+```jsonc
+// Snapshot
+{
+  "accounts": [{"profile":"global","kind":"sso","allowed":true,"loggedIn":true,"accountId":"123456789012","expiresIn":"7h 后过期"},
+               {"profile":"legacy","kind":"static","allowed":false,"reason":"静态密钥不受支持","loggedIn":false}],
+  "tunnels":  [TunnelStatus, ...],             // 配置顺序
+  "groups":   [{"profile":"global","region":"ap-northeast-1","tunnels":["<隧道标识>", ...]}],
+  "sshKey":   {"path":"~/.ssh/ssm-tunnel/id_ed25519","fingerprint":"SHA256:..."},   // 还没生成时没有这个字段
+  "config":   {"path":"/Users/x/.config/ssm-tunnel/config.yaml","error":"第 18 行：..."}, // 有错时继续用上一份正确的配置
+  "autoLogin": true,
+  "plugin":   "/Applications/SSM Tunnel.app/Contents/Helpers/session-manager-plugin"
+}
+
+// TunnelStatus
+{
+  "id": "global/ap-northeast-1/i-0a1b2c3d4e5f67890:22",   // profile/region/target:remote_port，热加载用它匹配
+  "name": "docker-test",
+  "state": "connected",       // disconnected · connecting · connected · retrying · idle · server_idle · error · no_access
+  "active": 2,                // 当前连接数
+  "localPort": 23001,
+  "pluginPort": 62195,
+  "reason": "",               // 结束或重试的原因（人话）
+  "lastError": "",            // 只有算错误的原因才有
+  "rdpUser": "ssmt-alice",    // 开了凭据下发、已经下发成功时
+  "rdpReady": true            // 菜单显示"•••••••• 已就绪"，界面看不到明文
+}
+
+// SelfCheck
+{"plugin":"/usr/local/bin/session-manager-plugin","pluginVersion":"1.2.835.0","warnings":[]}
+```
+
+`ScanView` 和 `Info` 的字段见 `internal/core/manager.go` 和 `internal/connectinfo`。
+
+`state` 与菜单图标的对应（4.4）：`connected` ●、`disconnected` ○、`idle` ◌ 已空闲断开、`server_idle` ◌ 服务端空闲断开（要和本地空闲断开区分显示，4.7）、`error` ⚠、`no_access` ⊗、`retrying` 显示"重试中"。实例离线（⊘）、未注册到 SSM（⚠）、旧版 agent（①）来自实例发现的结果，以后加进快照。
+
+## 错误码
+
+| 码 | 含义 |
+|---|---|
+| `-32700` | 消息无法解析 |
+| `-32601` | 未知的方法 |
+| `-32602` | 参数不对（含未定义的字段、配置里不存在的隧道标识） |
+| `-32000` | 业务错误，`message` 是给用户看的一句话 |
+| `-32001` | 还没有 `hello` |
+| `-32002` | 协议版本不一致 |
+
+## 版本规则
+
+协议版本是一个整数，只在**不兼容**的改动时加一（删除或改名方法、字段，改变字段含义）。新增方法、新增可选字段、新增事件不改版本；双方都必须忽略不认识的通知和结果字段。core 和界面打包在一起，正常情况下版本总是一致的。

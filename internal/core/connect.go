@@ -90,7 +90,11 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 		})
 		var nf *NeedsForce
 		if !errors.As(err, &nf) { // NeedsForce 由调用方决定怎么提示（CLI 提示 --force，界面提供"仍然尝试连接"）
-			say(Error, true, "%s", err)
+			e := Event{Tunnel: t.Name, Level: Error, Notify: true, Text: err.Error()}
+			if r == tunnel.ReasonCredentials {
+				e.Action = "login" // 通知里带上"重新登录"按钮（5.4）
+			}
+			h.emit(e)
 		}
 		return r, err
 	}

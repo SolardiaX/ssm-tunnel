@@ -1,0 +1,562 @@
+package core
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"ssm-tunnel/internal/auth"
+	"ssm-tunnel/internal/config"
+	"ssm-tunnel/internal/connectinfo"
+	"ssm-tunnel/internal/paths"
+	"ssm-tunnel/internal/plugin"
+	"ssm-tunnel/internal/state"
+	"ssm-tunnel/internal/tunnel"
+)
+
+// DisconnectTimeout 是断开时等收尾（TerminateSession、RDP 密码失效）的上限。
+const DisconnectTimeout = 40 * time.Second
+
+// Manager 管理多条隧道，是 ssmt serve 背后的那一层（5.4）。它的生命周期跟随界面：
+// 界面退出时 Shutdown 断开所有隧道（第 2 节）。
+type Manager struct {
+	env     *Env
+	cfgPath string
+	hooks   Hooks
+	// SSOOutput 接收 aws sso login 的输出。serve 模式下必须是 stderr。
+	SSOOutput io.Writer
+
+	mu         sync.Mutex
+	cfg        *config.Config
+	cfgErr     error
+	watcher    *config.Watcher
+	runs       map[string]*run // 键是隧道标识
+	status     map[string]TunnelStatus
+	identities map[string]*auth.Identity
+	scans      map[string]*ScanResult
+}
+
+type run struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// NewManager 创建 Manager 并加载配置。配置有错时继续运行，错误放在快照里。
+func NewManager(env *Env, cfgPath string, h Hooks) *Manager {
+	m := &Manager{env: env, cfgPath: cfgPath, hooks: h, SSOOutput: os.Stderr,
+		runs: map[string]*run{}, status: map[string]TunnelStatus{},
+		identities: map[string]*auth.Identity{}, scans: map[string]*ScanResult{}}
+	data, err := os.ReadFile(cfgPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		data, err = nil, nil
+	}
+	if err == nil {
+		m.cfg, err = config.Parse(data, m.configOptions())
+	}
+	if err != nil {
+		m.cfgErr = err
+		m.cfg, _ = config.Parse(nil, config.Options{})
+	}
+	m.watcher = config.NewWatcher(cfgPath, m.configOptions(), m.cfg, data, 0, m.onConfigEvent)
+	return m
+}
+
+func (m *Manager) configOptions() config.Options {
+	return config.Options{ProfileExists: func(name string) bool {
+		p, ok := auth.Find(m.env.Profiles, name)
+		return ok && p.Allowed
+	}}
+}
+
+// Run 启动后台工作（启动清理、配置监听、ssh_config 生成），直到 ctx 结束。
+func (m *Manager) Run(ctx context.Context) {
+	StartupCleanup(ctx, m.env.StateDir, m.hooks)
+	RegenSSHConfig(m.config(), m.hooks)
+	if err := m.watcher.Run(ctx); err != nil && ctx.Err() == nil {
+		m.hooks.emit(Event{Level: Warn, Text: "配置文件监听失败，改了配置请手动重新加载：" + err.Error()})
+	}
+}
+
+func (m *Manager) config() *config.Config {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cfg
+}
+
+// onConfigEvent 处理配置的热加载结果（4.8）。
+func (m *Manager) onConfigEvent(e config.Event) {
+	if e.Err != nil {
+		m.mu.Lock()
+		m.cfgErr = e.Err
+		m.mu.Unlock()
+		m.hooks.emit(Event{Level: Error, Notify: true, Text: "配置有错误，仍使用上一份配置：\n" + e.Err.Error()})
+		return
+	}
+	m.mu.Lock()
+	m.cfg, m.cfgErr = e.Config, nil
+	m.mu.Unlock()
+	if e.Unchanged {
+		m.hooks.emit(Event{Text: "配置没有变化"})
+		return
+	}
+	for _, t := range e.Diff.Removed {
+		m.Disconnect(t.Name, t.ID().String())
+	}
+	for _, c := range e.Diff.Changed {
+		if c.Reconnect {
+			// 改了连接参数：已连接的隧道先断开，不自动用新配置重连（4.8）。
+			m.Disconnect(c.New.Name, c.New.ID().String())
+		}
+		if c.Renamed {
+			m.hooks.emit(Event{Tunnel: c.New.Name, Level: Warn, Notify: true, Text: fmt.Sprintf(
+				"%s 改名为 %s：SSH 别名会跟着变，VS Code、脚本或工具里保存的目标会失效", c.Old.Name, c.New.Name)})
+		}
+	}
+	if e.Diff.SSHConfigAffected {
+		RegenSSHConfig(e.Config, m.hooks)
+	}
+	m.hooks.emit(Event{Notify: true, Text: "配置已重新加载：" + e.Diff.Summary()})
+	m.emitAll()
+}
+
+func (m *Manager) emitAll() {
+	for _, s := range m.Snapshot().Tunnels {
+		s := s
+		m.hooks.emit(Event{Tunnel: s.Name, Status: &s})
+	}
+}
+
+// Account 是快照里的一个 profile。
+type Account struct {
+	Profile   string `json:"profile"`
+	Kind      string `json:"kind"`
+	Allowed   bool   `json:"allowed"`
+	Reason    string `json:"reason,omitempty"`
+	LoggedIn  bool   `json:"loggedIn"`
+	AccountID string `json:"accountId,omitempty"`
+	ExpiresIn string `json:"expiresIn,omitempty"`
+}
+
+// Snapshot 是界面需要的完整状态（state.get）。**不含任何 token、凭证、私钥或 RDP 密码**（5.4）。
+type Snapshot struct {
+	Accounts  []Account      `json:"accounts"`
+	Tunnels   []TunnelStatus `json:"tunnels"`
+	Groups    []Group        `json:"groups"`
+	SSHKey    *KeyInfo       `json:"sshKey,omitempty"`
+	Config    ConfigInfo     `json:"config"`
+	AutoLogin bool           `json:"autoLogin"`
+	Plugin    string         `json:"plugin"`
+}
+
+// Group 是菜单里按 profile · region 的分组。
+type Group struct {
+	Profile string   `json:"profile"`
+	Region  string   `json:"region"`
+	Tunnels []string `json:"tunnels"` // 隧道标识，按配置顺序
+}
+
+// KeyInfo 是 app 管理的密钥的公开信息。
+type KeyInfo struct {
+	Path        string `json:"path"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+// ConfigInfo 是配置文件的路径和错误。
+type ConfigInfo struct {
+	Path  string `json:"path"`
+	Error string `json:"error,omitempty"`
+}
+
+// Snapshot 返回当前状态。
+func (m *Manager) Snapshot() Snapshot {
+	m.mu.Lock()
+	cfg, cfgErr := m.cfg, m.cfgErr
+	ids := make(map[string]*auth.Identity, len(m.identities))
+	for k, v := range m.identities {
+		ids[k] = v
+	}
+	status := make(map[string]TunnelStatus, len(m.status))
+	for k, v := range m.status {
+		status[k] = v
+	}
+	m.mu.Unlock()
+
+	st, _ := state.Load(m.env.StateDir)
+	snap := Snapshot{AutoLogin: st.AutoLogin, Plugin: m.env.PluginPath, Config: ConfigInfo{Path: m.cfgPath}}
+	if cfgErr != nil {
+		snap.Config.Error = cfgErr.Error()
+	}
+	now := time.Now()
+	for _, p := range m.env.Profiles {
+		a := Account{Profile: p.Name, Kind: string(p.Kind), Allowed: p.Allowed, Reason: p.Reason}
+		if id, ok := ids[p.Name]; ok {
+			a.LoggedIn, a.AccountID, a.ExpiresIn = true, id.Account, id.ExpiresIn(now)
+		}
+		snap.Accounts = append(snap.Accounts, a)
+	}
+	groups := map[string]*Group{}
+	var order []string
+	for _, t := range cfg.Tunnels() {
+		tid := t.ID().String()
+		s, ok := status[tid]
+		if !ok {
+			s = TunnelStatus{ID: tid, Name: t.Name, LocalPort: t.LocalPort, State: "disconnected"}
+			if _, denied := st.AccessDenied["start-session/"+tid]; denied {
+				s.State = "no_access"
+			}
+		}
+		s.Name, s.LocalPort = t.Name, t.LocalPort
+		snap.Tunnels = append(snap.Tunnels, s)
+		key := t.Profile + "\x00" + t.Region
+		if groups[key] == nil {
+			groups[key] = &Group{Profile: t.Profile, Region: t.Region}
+			order = append(order, key)
+		}
+		groups[key].Tunnels = append(groups[key].Tunnels, tid)
+	}
+	for _, k := range order {
+		snap.Groups = append(snap.Groups, *groups[k])
+	}
+	if store, err := KeyStore(); err == nil {
+		if k, err := store.Load(); err == nil {
+			snap.SSHKey = &KeyInfo{Path: paths.ManagedKeyDisplay, Fingerprint: k.Fingerprint}
+		}
+	}
+	return snap
+}
+
+func (m *Manager) tunnelByID(id string) (*config.Config, *config.Tunnel, error) {
+	cfg := m.config()
+	for _, t := range cfg.Tunnels() {
+		if t.ID().String() == id {
+			return cfg, t, nil
+		}
+	}
+	// 只接受配置里已有隧道的标识，不信任界面传来的任何值（5.4）。
+	return nil, nil, &UsageError{fmt.Errorf("配置里没有标识为 %q 的隧道", id)}
+}
+
+// Connect 在后台建立一条隧道。已经在运行时直接返回。
+func (m *Manager) Connect(id string, opts ConnectOptions) error {
+	cfg, t, err := m.tunnelByID(id)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	if _, running := m.runs[id]; running {
+		m.mu.Unlock()
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &run{cancel: cancel, done: make(chan struct{})}
+	m.runs[id] = r
+	m.mu.Unlock()
+
+	h := m.hooks
+	h.Emit = func(e Event) {
+		if e.Status != nil {
+			m.mu.Lock()
+			m.status[id] = *e.Status
+			m.mu.Unlock()
+		}
+		m.hooks.emit(e)
+	}
+	go func() {
+		defer close(r.done)
+		reason, err := Connect(ctx, m.env, cfg, t, opts, h)
+		var nf *NeedsForce
+		switch {
+		case errors.As(err, &nf):
+			// PingStatus 是缓存值：提示里要提供"仍然尝试连接"，不能把用户堵死（4.5）。
+			m.hooks.emit(Event{Tunnel: t.Name, Level: Warn, Notify: true, Action: "force-connect", Text: nf.Msg})
+		}
+		if reason == tunnel.ReasonAccessDenied {
+			// 第一次因为 AccessDenied 失败就记住，之后菜单里直接显示"无权连接"（4.5）。
+			st, _ := state.Load(m.env.StateDir)
+			if st.AccessDenied == nil {
+				st.AccessDenied = map[string]time.Time{}
+			}
+			st.AccessDenied["start-session/"+id] = time.Now().UTC()
+			st.Save(m.env.StateDir)
+		} else if err == nil {
+			st, _ := state.Load(m.env.StateDir)
+			if _, ok := st.AccessDenied["start-session/"+id]; ok {
+				delete(st.AccessDenied, "start-session/"+id)
+				st.Save(m.env.StateDir)
+			}
+		}
+		m.mu.Lock()
+		delete(m.runs, id)
+		m.mu.Unlock()
+	}()
+	return nil
+}
+
+// Disconnect 断开一条隧道并等它收尾。name 只用于提示。
+func (m *Manager) Disconnect(name, id string) {
+	m.mu.Lock()
+	r := m.runs[id]
+	m.mu.Unlock()
+	if r == nil {
+		return
+	}
+	r.cancel()
+	select {
+	case <-r.done:
+	case <-time.After(DisconnectTimeout):
+		m.hooks.emit(Event{Tunnel: name, Level: Warn, Text: "断开超时，AWS 侧的会话留给下次启动清理"})
+	}
+}
+
+// DisconnectAll 断开所有隧道（菜单里的"全部断开"和界面退出）。
+func (m *Manager) DisconnectAll() {
+	m.mu.Lock()
+	ids := make([]string, 0, len(m.runs))
+	for id := range m.runs {
+		ids = append(ids, id)
+	}
+	m.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		wg.Add(1)
+		go func() { defer wg.Done(); m.Disconnect("", id) }()
+	}
+	wg.Wait()
+}
+
+// Info 返回连接信息（4.10.1）。**不含 RDP 密码。**
+func (m *Manager) Info(id string) (*connectinfo.Info, error) {
+	_, t, err := m.tunnelByID(id)
+	if err != nil {
+		return nil, err
+	}
+	rdpUser := ""
+	if t.RDP != nil {
+		rdpUser = t.RDP.OSUser
+		m.mu.Lock()
+		if s, ok := m.status[id]; ok && s.RDPUser != "" {
+			rdpUser = s.RDPUser
+		}
+		m.mu.Unlock()
+	}
+	return connectinfo.Build(t, rdpUser), nil
+}
+
+// Login 登录一个 profile。SSO 无效时调用 aws sso login 在浏览器里授权——只在用户明确点了"登录"时才这样做，
+// 绝不在启动或静默续期时自动打开浏览器（4.2）。
+func (m *Manager) Login(ctx context.Context, profile string) (*auth.Identity, error) {
+	p, ok := auth.Find(m.env.Profiles, profile)
+	if !ok {
+		return nil, &UsageError{fmt.Errorf("没有 profile %q", profile)}
+	}
+	if !p.Allowed {
+		return nil, &UsageError{fmt.Errorf("profile %q 不可用：%s", p.Name, p.Reason)}
+	}
+	id, err := auth.CheckIdentity(ctx, p)
+	if err != nil && p.Kind == auth.KindSSO && !errors.Is(err, auth.ErrEnvCredentials) {
+		if lerr := auth.SSOLogin(ctx, p, m.SSOOutput); lerr != nil {
+			return nil, lerr
+		}
+		id, err = auth.CheckIdentity(ctx, p)
+	}
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	m.identities[profile] = id
+	m.mu.Unlock()
+	rememberLogin(m.env.StateDir, profile, true)
+	return id, nil
+}
+
+// SilentLogin 静默续期上次登录过的 profile：失败只返回错误，不打开浏览器（4.2）。
+func (m *Manager) SilentLogin(ctx context.Context) map[string]error {
+	st, _ := state.Load(m.env.StateDir)
+	out := map[string]error{}
+	if !st.AutoLogin {
+		return out
+	}
+	for _, name := range st.LoggedInProfiles {
+		p, ok := auth.Find(m.env.Profiles, name)
+		if !ok || !p.Allowed {
+			continue
+		}
+		id, err := auth.CheckIdentity(ctx, p)
+		if err != nil {
+			out[name] = err
+			continue
+		}
+		m.mu.Lock()
+		m.identities[name] = id
+		m.mu.Unlock()
+	}
+	return out
+}
+
+// Logout 把 profile 从自动登录列表中移除。app 不保存任何凭证，凭证在 AWS CLI / SDK 自己的缓存里。
+func (m *Manager) Logout(profile string) {
+	m.mu.Lock()
+	delete(m.identities, profile)
+	m.mu.Unlock()
+	rememberLogin(m.env.StateDir, profile, false)
+}
+
+// ScanView 是给界面看的扫描结果（扫描确认框，4.3）。
+type ScanView struct {
+	ScanID     string            `json:"scanId"`
+	Profile    string            `json:"profile"`
+	Regions    []string          `json:"regions"`
+	Failed     map[string]string `json:"failed,omitempty"`
+	Candidates []CandidateView   `json:"candidates"`
+	Gone       []string          `json:"gone,omitempty"` // 实例已不存在的隧道标识
+}
+
+// CandidateView 是扫描确认框里的一行。Name 标签只用于显示，并且总是和实例 ID 一起显示（4.3）。
+type CandidateView struct {
+	InstanceID string `json:"instanceId"`
+	Label      string `json:"label"`
+	Platform   string `json:"platform"`
+	PingStatus string `json:"pingStatus,omitempty"`
+	Name       string `json:"name,omitempty"`
+	RemotePort int    `json:"remotePort,omitempty"`
+	OSUser     string `json:"osUser,omitempty"`
+	LocalPort  int    `json:"localPort,omitempty"`
+	Writable   bool   `json:"writable"`
+	Existing   string `json:"existing,omitempty"`
+	Note       string `json:"note,omitempty"`
+}
+
+// Scan 扫描实例，结果暂存在 core 里，等用户确认后用 ScanID 写入。
+func (m *Manager) Scan(ctx context.Context, profile string) (*ScanView, error) {
+	res, err := Scan(ctx, m.env, m.config(), profile)
+	if err != nil {
+		return nil, err
+	}
+	b := make([]byte, 8)
+	rand.Read(b)
+	sid := hex.EncodeToString(b)
+	m.mu.Lock()
+	m.scans = map[string]*ScanResult{sid: res} // 只保留最近一次
+	m.mu.Unlock()
+	v := &ScanView{ScanID: sid, Profile: profile, Regions: res.Regions, Failed: res.Failed}
+	for _, c := range res.Plan.Candidates {
+		cv := CandidateView{InstanceID: c.Instance.ID, Label: c.Instance.Name, Platform: strings.TrimSpace(c.Instance.PlatformName + " " + c.Instance.PlatformVer),
+			PingStatus: c.Instance.PingStatus, Writable: c.Writable && c.Existing == nil, Note: c.Note}
+		if c.Existing != nil {
+			cv.Existing = c.Existing.Profile + " / " + c.Existing.Name
+		} else if c.Writable {
+			cv.Name, cv.RemotePort, cv.OSUser, cv.LocalPort = c.Tunnel.Name, c.Tunnel.RemotePort, c.Tunnel.OSUser, c.Tunnel.LocalPort
+		}
+		v.Candidates = append(v.Candidates, cv)
+	}
+	for _, t := range res.Plan.Gone {
+		v.Gone = append(v.Gone, t.ID().String())
+	}
+	return v, nil
+}
+
+// Apply 把用户在确认框里勾选的实例写入配置（只追加新实例，4.3）。
+func (m *Manager) Apply(scanID string, instanceIDs []string) (int, error) {
+	m.mu.Lock()
+	res := m.scans[scanID]
+	m.mu.Unlock()
+	if res == nil {
+		return 0, &UsageError{errors.New("扫描结果已过期，请重新扫描")}
+	}
+	sel := map[string]bool{}
+	for _, id := range instanceIDs {
+		sel[id] = true
+	}
+	out, newCfg, n, err := Apply(m.env, m.cfgPath, res, sel, m.configOptions())
+	if err != nil || n == 0 {
+		return n, err
+	}
+	// app 自己写入的内容：热加载时不再为它发通知（4.8）。
+	m.watcher.NoteWritten(out, newCfg)
+	m.mu.Lock()
+	m.cfg, m.cfgErr = newCfg, nil
+	m.mu.Unlock()
+	RegenSSHConfig(newCfg, m.hooks)
+	m.emitAll()
+	return n, nil
+}
+
+// ReloadConfig 手动重新加载（菜单里的"重新加载"，用于 fsnotify 不可靠的网络文件系统）。
+func (m *Manager) ReloadConfig() { m.watcher.Reload(true) }
+
+// ConfigPath 返回配置文件路径，由界面用系统编辑器打开。
+func (m *Manager) ConfigPath() string { return m.cfgPath }
+
+// Settings 修改状态文件里的偏好。
+func (m *Manager) Settings(key, value string) error {
+	st, _ := state.Load(m.env.StateDir)
+	switch {
+	case key == "autoLogin":
+		st.AutoLogin = value == "true"
+	case strings.HasPrefix(key, "ui."):
+		if st.Prefs == nil {
+			st.Prefs = map[string]string{}
+		}
+		st.Prefs[strings.TrimPrefix(key, "ui.")] = value
+	default:
+		return &UsageError{fmt.Errorf("未知的设置 %q", key)}
+	}
+	return st.Save(m.env.StateDir)
+}
+
+// CopySecret 让 core 自己把 RDP 密码写进系统剪贴板（4.11）。原生剪贴板 API 随各平台界面一起做（阶段 2）。
+func (m *Manager) CopySecret(id string) error {
+	if _, _, ok := m.env.Secrets.Get(id); !ok {
+		return &UsageError{errors.New("这条隧道没有可复制的 RDP 密码")}
+	}
+	return errors.New("core 写剪贴板尚未实现（阶段 2，第 10 节待验证项）")
+}
+
+// Shutdown 断开所有隧道。界面退出（管道关闭）时调用：core 生命周期跟随界面（第 2 节）。
+func (m *Manager) Shutdown() { m.DisconnectAll() }
+
+// SelfCheck 是启动自检的结果（4.9），放在菜单顶部。
+type SelfCheck struct {
+	Plugin        string   `json:"plugin"`
+	PluginVersion string   `json:"pluginVersion,omitempty"`
+	Warnings      []string `json:"warnings,omitempty"`
+}
+
+// Check 做启动自检。
+func (m *Manager) Check(ctx context.Context) SelfCheck {
+	sc := SelfCheck{Plugin: m.env.PluginPath}
+	if v, err := plugin.Version(ctx, m.env.PluginPath); err != nil {
+		sc.Warnings = append(sc.Warnings, err.Error())
+	} else {
+		sc.PluginVersion = v
+		if v != plugin.TestedVersion {
+			sc.Warnings = append(sc.Warnings, fmt.Sprintf("plugin 版本 %s 未经验证（已验证 %s）", v, plugin.TestedVersion))
+		}
+	}
+	return sc
+}
+
+func rememberLogin(stateDir, profile string, remember bool) {
+	st, _ := state.Load(stateDir)
+	has := slices.Contains(st.LoggedInProfiles, profile)
+	switch {
+	case remember && !has:
+		st.LoggedInProfiles = append(st.LoggedInProfiles, profile)
+		sort.Strings(st.LoggedInProfiles)
+	case !remember && has:
+		st.LoggedInProfiles = slices.DeleteFunc(st.LoggedInProfiles, func(p string) bool { return p == profile })
+	default:
+		return
+	}
+	st.Save(stateDir)
+}

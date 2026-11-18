@@ -12,11 +12,8 @@ import (
 	"ssm-tunnel/internal/paths"
 )
 
-func loadConfig() (*config.Config, error) {
-	path, err := paths.ConfigFile()
-	if err != nil {
-		return nil, err
-	}
+// configOptions 返回配置校验用的外部信息：profile 是否存在于 ~/.aws/config 且可用。
+func configOptions() config.Options {
 	opts := config.Options{}
 	if files, err := auth.DefaultFiles(); err == nil {
 		if profiles, err := auth.LoadProfiles(files); err == nil {
@@ -26,7 +23,15 @@ func loadConfig() (*config.Config, error) {
 			}
 		}
 	}
-	cfg, err := config.Load(path, opts)
+	return opts
+}
+
+func loadConfig() (*config.Config, error) {
+	path, err := paths.ConfigFile()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := config.Load(path, configOptions())
 	if err != nil {
 		return nil, fmt.Errorf("%s：\n%w", path, err)
 	}

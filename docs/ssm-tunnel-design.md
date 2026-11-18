@@ -909,7 +909,10 @@ li.wei.devrole-admin   → ssmt-li.wei.dev-aea7    # 前 10 字符尾部不是 .
 |---|---|
 | `state.changed` | 状态有变化时推送增量，界面据此刷新菜单 |
 | `notify` | 需要通知用户的事件：凭证即将过期、公钥推送失败、配置已重新加载、空闲断开等。带上建议的操作按钮，比如"重新登录""编辑配置" |
-| `confirm.request` | 需要用户确认的操作，比如扫描结果写入配置 |
+| `confirm.request` | 需要用户确认的操作，比如 RDP 凭据下发。这是 core 发给界面的**请求**，界面回复 `{ok}` |
+| `log` | 不需要通知、但可以显示在日志视图里的事件 |
+
+完整的协议（消息格式、每个方法的参数和结果、事件、错误码、版本规则）见 [`rpc-protocol.md`](rpc-protocol.md)。
 
 **安全约束**
 - 所有参数都由 core 再校验一遍，**不信任界面传来的任何值**。比如 `tunnel.connect` 只接受配置里已有隧道的 ID。
@@ -1294,7 +1297,7 @@ net localgroup Administrators devadmin /add
 | `idle_session_window` 的默认值 | 阶段 1 | 暂定 60 秒，根据实际的服务端空闲超时行为调整 |
 | `PlatformName` 和默认登录用户名的对应关系 | 阶段 1 | 补全 RHEL、SUSE、Debian、Rocky 等发行版 |
 | 各平台界面的技术验证 | 阶段 0 | macOS：`NSMenu` 彩色文字和子菜单、带按钮的通知、`LSUIElement`；Windows：WPF 托盘图标和多级菜单、带按钮的 Toast 通知（非打包应用需要注册 AUMID）。各做一个最小原型 |
-| JSON-RPC 协议的细节 | 阶段 1 | 状态快照和增量推送的数据结构、错误码、协议版本号的规则 |
+| ~~JSON-RPC 协议的细节~~ | **已完成** | 见 `docs/rpc-protocol.md`（协议版本 1） |
 | 分发渠道 | 阶段 0 | CLI（Homebrew / GitHub Releases）和 app（组织的软件分发系统）的接入方式，以及对签名、公证、自动更新的要求 |
 | ~~第 6 节策略的端到端实测~~ | **已完成** | 用只挂这份策略的临时角色实测通过，没有缺失的 action（见第 6 节「已实测确认」）。4.11 用到的 `AWS-StartNonInteractiveCommand` 还没验——账号里没有 Windows 实例 |
 | `::1` 监听的实际表现 | 阶段 1 | plugin 只监听 IPv4 已经实测确认（见 4.5）。还要确认各客户端（Termius、Windows App、WinSCP）在 app 双栈监听下的行为 |

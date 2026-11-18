@@ -26,6 +26,8 @@ type Event struct {
 	Status *TunnelStatus
 	// Notify 为 true 表示值得发一条系统通知（出错、凭证过期、推送失败等，4.4）。
 	Notify bool
+	// Action 是通知里建议的操作按钮，比如 "force-connect"（仍然尝试连接）、"login"、"edit-config"。
+	Action string
 }
 
 // TunnelStatus 是一条隧道对外可见的状态。**不含任何凭证或密码**（5.4）。
