@@ -28,9 +28,6 @@ import (
 	"ssm-tunnel/internal/tunnel"
 )
 
-// GracefulTimeout 是优雅退出时等后台收尾（TerminateSession 等）的上限。
-const GracefulTimeout = 10 * time.Second
-
 func cmdUp(args []string) (int, error) {
 	var name string
 	noIdle, force := false, false
@@ -167,31 +164,32 @@ func cmdUp(args []string) (int, error) {
 	}
 
 	fmt.Printf("%s  %s  %s · %s (%s)\n", t.Name, t.Target, t.Region, t.Profile, id.Account)
-	tn := tunnel.New(opts, deps)
-	if err := tn.Connect(ctx); err != nil {
-		r, _ := tn.Result()
-		if r == tunnel.ReasonUserStop {
-			return ExitOK, nil
-		}
-		return exitFor(r), fmt.Errorf("连接失败：%w", err)
-	}
-	fmt.Printf("监听 127.0.0.1:%d 和 [::1]:%d · plugin 端口 %d\n", t.LocalPort, t.LocalPort, proc.Port())
-	if t.SSH != nil {
-		fmt.Printf("可以连接：ssh %s（需要 Include），或 ssh -p %d %s@127.0.0.1\n", t.Name, t.LocalPort, t.SSH.OSUser)
-	}
-	fmt.Println("等待连接…（Ctrl-C 断开）")
-
-	select {
-	case <-tn.Done():
-	case <-ctx.Done():
+	go func() {
+		<-ctx.Done()
 		stopSignals() // 再按一次 Ctrl-C 走默认行为：立即退出
 		fmt.Println("\n正在断开…（再按一次 Ctrl-C 强制退出）")
-		tn.Stop(tunnel.ReasonUserStop)
+	}()
+	connects := 0
+	onConnected := func(*tunnel.Tunnel) {
+		connects++
+		if connects > 1 {
+			fmt.Printf("%s  已重新连接 · plugin 端口 %d\n", time.Now().Format("15:04:05"), proc.Port())
+			return
+		}
+		fmt.Printf("监听 127.0.0.1:%d 和 [::1]:%d · plugin 端口 %d\n", t.LocalPort, t.LocalPort, proc.Port())
+		if t.SSH != nil {
+			fmt.Printf("可以连接：ssh %s（需要 Include），或 ssh -p %d %s@127.0.0.1\n", t.Name, t.LocalPort, t.SSH.OSUser)
+		}
+		fmt.Println("等待连接…（Ctrl-C 断开）")
 	}
-	if !tn.Wait(GracefulTimeout) {
-		fmt.Fprintln(os.Stderr, "注意：收尾超时，AWS 侧的会话留给下次启动清理")
+	onRetry := func(e tunnel.RetryEvent) {
+		fmt.Printf("%s  %d 秒后重试（第 %d/%d 次）\n", time.Now().Format("15:04:05"),
+			int(e.Delay.Round(time.Second).Seconds()), e.Attempt, tunnel.MaxRetries)
 	}
-	r, err := tn.Result()
+	r, err := tunnel.DefaultRetry().Run(ctx, func() *tunnel.Tunnel { return tunnel.New(opts, deps) }, onConnected, onRetry)
+	if r == tunnel.ReasonUserStop {
+		return ExitOK, nil
+	}
 	return exitFor(r), err
 }
 
