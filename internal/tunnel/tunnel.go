@@ -146,6 +146,13 @@ func (t *Tunnel) Result() (Reason, error) {
 	return t.reason, t.lastErr
 }
 
+// PluginPort 返回 plugin 当前监听的端口（还没连上时为 0）。
+func (t *Tunnel) PluginPort() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.pluginPort
+}
+
 // Status 返回当前状态和活跃连接数。
 func (t *Tunnel) Status() (State, int) {
 	t.mu.Lock()

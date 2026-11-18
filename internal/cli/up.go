@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -20,8 +21,10 @@ import (
 	"ssm-tunnel/internal/config"
 	"ssm-tunnel/internal/discovery"
 	"ssm-tunnel/internal/filelock"
+	"ssm-tunnel/internal/netwatch"
 	"ssm-tunnel/internal/paths"
 	"ssm-tunnel/internal/plugin"
+	"ssm-tunnel/internal/probe"
 	"ssm-tunnel/internal/session"
 	"ssm-tunnel/internal/sshkey"
 	"ssm-tunnel/internal/state"
@@ -169,8 +172,43 @@ func cmdUp(args []string) (int, error) {
 		stopSignals() // 再按一次 Ctrl-C 走默认行为：立即退出
 		fmt.Println("\n正在断开…（再按一次 Ctrl-C 强制退出）")
 	}()
+	// 睡眠唤醒、网络变化时探测当前隧道（4.12、4.13）：判定已死就结束它，交给重试重新建立。
+	var curMu sync.Mutex
+	var cur *tunnel.Tunnel
+	prober := &probe.Prober{PluginPort: func() int {
+		curMu.Lock()
+		defer curMu.Unlock()
+		if cur == nil {
+			return 0
+		}
+		return cur.PluginPort()
+	}}
+	if t.SSH != nil && (ping == nil || !(discovery.Instance{AgentVersion: ping.AgentVersion}).OldAgent()) {
+		prober.EndToEnd = probe.SSHBanner
+	}
+	watcher := &netwatch.Watcher{OnTrigger: func(k netwatch.Kind) {
+		curMu.Lock()
+		tn := cur
+		curMu.Unlock()
+		if tn == nil {
+			return
+		}
+		if s, _ := tn.Status(); s != tunnel.StateConnected {
+			return
+		}
+		r := prober.Check(ctx)
+		fmt.Printf("%s  %s，检查隧道：%s\n", time.Now().Format("15:04:05"), k, r.Reason)
+		if r.Dead {
+			tn.Stop(tunnel.ReasonPluginDied)
+		}
+	}}
+	go watcher.Run(ctx)
+
 	connects := 0
-	onConnected := func(*tunnel.Tunnel) {
+	onConnected := func(tn *tunnel.Tunnel) {
+		curMu.Lock()
+		cur = tn
+		curMu.Unlock()
 		connects++
 		if connects > 1 {
 			fmt.Printf("%s  已重新连接 · plugin 端口 %d\n", time.Now().Format("15:04:05"), proc.Port())
