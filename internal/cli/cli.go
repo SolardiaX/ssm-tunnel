@@ -17,7 +17,7 @@ const (
 
 // 命令集见设计文档 5.5。每个命令的实现放在本包的独立文件里（login.go、up.go……）。
 var commands = map[string]func(args []string) (int, error){
-	"login":   notImplemented("login"),  // 4.2
+	"login":   cmdLogin,                 // 4.2
 	"logout":  notImplemented("logout"), // 4.2
 	"ls":      notImplemented("ls"),     // 5.5
 	"scan":    notImplemented("scan"),   // 4.3，--apply 才写入配置
@@ -55,7 +55,7 @@ func usage() {
 	fmt.Println(`用法：ssmt <命令> [参数]
 
 命令（见设计文档 5.5）：
-  login [<profile>] / logout <profile>   登录、注销
+  login [<profile>] / logout <profile>   登录、注销；不带参数列出所有 profile
   ls [--json]                            列出所有隧道及状态
   scan <profile> [--apply]               扫描实例；--apply 才写入配置
   up <name>                              前台建立隧道并转发，Ctrl-C 退出

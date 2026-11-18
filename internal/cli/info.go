@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"ssm-tunnel/internal/auth"
 	"ssm-tunnel/internal/config"
 	"ssm-tunnel/internal/connectinfo"
 	"ssm-tunnel/internal/paths"
@@ -16,8 +17,16 @@ func loadConfig() (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	// TODO: auth 包完成后传入 ProfileExists，校验 profile 是否存在于 ~/.aws/config。
-	cfg, err := config.Load(path, config.Options{})
+	opts := config.Options{}
+	if files, err := auth.DefaultFiles(); err == nil {
+		if profiles, err := auth.LoadProfiles(files); err == nil {
+			opts.ProfileExists = func(name string) bool {
+				p, ok := auth.Find(profiles, name)
+				return ok && p.Allowed
+			}
+		}
+	}
+	cfg, err := config.Load(path, opts)
 	if err != nil {
 		return nil, fmt.Errorf("%s：\n%w", path, err)
 	}
