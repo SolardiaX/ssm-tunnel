@@ -350,9 +350,10 @@ ssmmessages ──▶ 实例上的 SSM Agent ──▶ 实例的 22 或 3389 端
 我们用 `localPortNumber=0`，所以**没有一个已知端口可以 dial**。从 plugin 的 stdout 刮它打印的端口（已实测格式：`Port 62195 opened for sessionId <id>.`），和刮 session ID 用同一个 writer。
 
 等待循环要有四路 `select`：ctx 取消、总超时、**`<-reaped`**、以及轮询拨号。`<-reaped` 这一路很关键——**进程比端口先死时立刻失败并带上错误分类**，而不是傻等满整个超时。就绪判定必须是"真的能连上"，不是"进程还活着"。
-- 每条隧道在状态目录（见 4.1）的 `pids/` 子目录下记一个文件，内容包含 plugin 的 pid、启动时间、隧道标识和**最新的 session ID**（供下次启动清理 AWS 侧的孤儿会话，见 4.5）。
-- **启动清理要按端口查 PID，不要 grep 进程命令行**。命令行里参数的序列化格式不受我们控制（空格、引号、键序都可能变），子串匹配很容易静默失配——**清理逻辑会空转而没人发现**。按"谁在监听这个端口"查才是权威的。
-- **SIGTERM 之前必须验证进程身份**确实是 `session-manager-plugin`，否则会杀掉用户恰好占用该端口的无关程序。杀完给内核一点时间释放端口再去 bind。
+- 每条隧道在状态目录（见 4.1）的 `pids/` 子目录下记一个文件，内容包含 plugin 的 pid、**拉起它的 ssmt 进程的 pid（主人）**、profile、region、启动时间、隧道标识和**最新的 session ID**（供下次启动清理 AWS 侧的孤儿会话，见 4.5）。
+- **启动清理不要 grep 进程命令行**。命令行里参数的序列化格式不受我们控制（空格、引号、键序都可能变），子串匹配很容易静默失配——**清理逻辑会空转而没人发现**。实现用的是记录里的 pid，再按**完整的可执行文件名**确认身份（macOS 用 `kern.procargs2`，`p_comm` 只有 16 个字符会截断；Linux 用 `/proc/<pid>/exe`）。
+- **主人还活着的记录绝不动**：多个 `ssmt up` 可以并存，别的进程的 plugin 不是孤儿。
+- **SIGTERM 之前必须验证进程身份**确实是 `session-manager-plugin`，否则会杀掉恰好复用了这个 pid 的无关程序。杀完给内核一点时间释放端口再去 bind。
 
 **会话 ID 会变，必须持续更新**
 
@@ -388,12 +389,14 @@ ssmmessages ──▶ 实例上的 SSM Agent ──▶ 实例的 22 或 3389 端
 
 | 分类 | 判据 | 处理 |
 |---|---|---|
-| 活跃 | session ID 等于某条隧道**当前**记录的 ID | 不动 |
-| 孤儿 | **本地状态文件里有记录**，但本地已无对应的活进程 | 可以终止 |
-| 外来 | `DescribeSessions` 返回但本地无记录 | **只报告，绝不终止**。手动 `purge` 也不许碰 |
+| 活跃 | 本地有记录，且记录的主人（ssmt 进程）还活着 | 不动 |
+| 孤儿 | **本地状态文件里有记录**，但主人已经不在了 | 结束残留的 plugin，用记录的 session ID 调 `TerminateSession` |
+| 外来 | 本地没有记录 | **不碰，也不去查**。只终止本地有记录的会话 |
+
+**实现不调用 `ssm:DescribeSessions`**：第 6 节的最小权限策略不授权它（实测被拒绝），而本地记录已经足够判定孤儿。代价是看不到"外来"会话，但那一类本来就只报告、不处理。`TerminateSession` 失败时（比如凭证过期）保留记录，下次启动再试；会话已经不存在时直接删除记录。
 
 两条加固：
-- **`StartSession` 时传自定义 `Reason`**（形如 `ssmt/<主机名>/<隧道名>`），`DescribeSessions` 回来就能按机器区分归属。走 SDK 才有这个口子，经由 `aws` CLI 拿不到。
+- **`StartSession` 时传自定义 `Reason`**（形如 `ssmt/<主机名>/<隧道名>`）。清理逻辑不靠它（见上），但在控制台和 CloudTrail 里能一眼看出会话来自哪台机器的哪条隧道。走 SDK 才有这个口子，经由 `aws` CLI 拿不到。
 - **宽限窗口不能为 0**：刚建立的会话会短暂看起来像孤儿（AWS 已列出它，但我们还没解析到 banner）。容错方向必须是**放过**——时间戳解析失败也放过，因为误杀会触发"重连→重建→再杀"的循环。周期清理用宽限窗口，用户手动 `purge` 才传 0。
 
 **会话结束时，按原因分别处理**
@@ -1302,7 +1305,7 @@ net localgroup Administrators devadmin /add
 | `StartSession` 的参数是否进 CloudTrail | 以后 | 本设计已假定会进，所以无论如何都走加密往返。但值得实测确认，以便在文档里给出准确结论 |
 | ~~Fleet Manager 能否满足 Windows 的需求~~ | **已决定** | **Windows 用户需要本地客户端**，所以 RDP 隧道和 4.11 的凭据下发都要做。Fleet Manager 保留为 9.1.1 里的参考路径（免密码，但只能在浏览器里用、60 分钟上限、不支持多显示器和磁盘重定向、只支持英文输入） |
 | 服务端是否真的会把 banner 切断 | 4.5 要求按行缓冲扫描 plugin 输出。要构造一次 banner 被管道切成两次写入的情形，验证行缓冲确实不漏抓 | 阶段 1 |
-| `StartSession` 的 `Reason` 字段能否用于归属判定 | 4.5 的孤儿判据依赖它。要确认 `Reason` 能传任意字符串、长度上限多少、`DescribeSessions` 是否原样返回 | **阶段 1（阻塞 4.5 的清理逻辑）** |
+| `StartSession` 的 `Reason` 字段 | 清理逻辑已改为只依赖本地记录，不再依赖它。仍要确认 `ssmt/<主机名>/<隧道名>` 这种格式能被接受（字符集、长度上限），否则 `StartSession` 会失败 | 阶段 1（端到端测试时确认） |
 | ~~双栈 bind 的 errno 实测~~ | **macOS 已完成**（`internal/tunnel/listen_test.go`）：IPv6 正常时双栈都能连上；`[::1]:port` 被占时报 `PortInUseError` 并回滚 IPv4，错误链保留 `EADDRINUSE`；`127.0.0.1:port` 被占同样报错。"系统禁用 IPv6"在真机上不好复现，用注入 `EAFNOSUPPORT` / `EADDRNOTAVAIL` 覆盖；未知 errno 按失败处理（fail closed）。附带发现：别的进程占着**通配地址**（`[::]`、`0.0.0.0`）时，macOS 上我们对具体回环地址的 bind 照样成功，而且连接全部落到我们这边，不会被截获。**还没验证**：Linux（预期通配占用会直接报 `EADDRINUSE`）和 Windows（错误码是 Winsock 的 10047/10048/10049，已单独映射；监听设了 `SO_EXCLUSIVEADDRUSE`，防止同一用户的进程用 `SO_REUSEADDR` 绑定完全相同的地址抢连接） | 阶段 1（Linux、Windows 待验证） |
 | GUI 工具能否跟随 `Include` | 阶段 2 | Termius、Royal TSX 等号称支持从 `~/.ssh/config` 导入主机，要实测它们会不会读 `Include` 引入的片段（见 4.10、9.4） |
 | `HashKnownHosts` 的实际分布 | 阶段 1 | 确认常见 Linux 发行版和 macOS 的默认值（本机实测 macOS 是 `no`），以及用户已有哈希条目时的提示文案 |

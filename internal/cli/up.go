@@ -110,6 +110,7 @@ func cmdUp(args []string) (int, error) {
 	if err != nil {
 		return ExitUsage, err
 	}
+	startupCleanup(ctx, stateDir)
 	st, _ := state.Load(stateDir)
 	if ping != nil && (discovery.Instance{AgentVersion: ping.AgentVersion}).OldAgent() &&
 		st.MarkShown("old-agent/"+t.Target, time.Now()) {
@@ -145,7 +146,8 @@ func cmdUp(args []string) (int, error) {
 				state.RemovePID(stateDir, tunnelID)
 				return
 			}
-			rec := state.PIDRecord{TunnelID: tunnelID, OwnerPID: os.Getpid(), SessionID: sid, StartedAt: time.Now().UTC()}
+			rec := state.PIDRecord{TunnelID: tunnelID, OwnerPID: os.Getpid(), Profile: t.Profile, Region: t.Region,
+				SessionID: sid, StartedAt: time.Now().UTC()}
 			if proc != nil {
 				rec.PID, rec.PluginPort = proc.PID(), proc.Port()
 			}
@@ -277,3 +279,31 @@ func exitFor(r tunnel.Reason) int {
 }
 
 type awsConfig = aws.Config
+
+// startupCleanup 清理上次崩溃或被强杀后留下的 plugin 进程和 AWS 侧会话（4.5）。失败不影响启动。
+func startupCleanup(ctx context.Context, stateDir string) {
+	term := func(ctx context.Context, profile, region, id string) error {
+		if profile == "" || region == "" {
+			return errors.New("记录里没有 profile 或 region")
+		}
+		c, err := auth.LoadConfig(ctx, profile, region)
+		if err != nil {
+			return err
+		}
+		return session.Terminator(ssm.NewFromConfig(c))(ctx, id)
+	}
+	res, err := session.Cleanup(ctx, stateDir, selfName(), term)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "注意：启动清理失败：", err)
+		return
+	}
+	if n := len(res.KilledPlugins); n > 0 {
+		fmt.Printf("已结束 %d 个上次残留的 session-manager-plugin 进程\n", n)
+	}
+	if n := len(res.Terminated); n > 0 {
+		fmt.Printf("已结束 %d 个上次残留的 AWS 会话\n", n)
+	}
+	for _, k := range res.Kept {
+		fmt.Fprintln(os.Stderr, "注意：残留会话暂时清理不了，留到下次：", k)
+	}
+}
