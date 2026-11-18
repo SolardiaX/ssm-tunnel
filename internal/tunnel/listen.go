@@ -92,3 +92,14 @@ func isAddrInUse(err error) bool {
 func isNoIPv6(err error) bool {
 	return errors.Is(err, errnoAFNoSupport) || errors.Is(err, errnoAddrNotAvail)
 }
+
+// PortFree 判断本地端口在 127.0.0.1 和 [::1] 上是否都空闲（4.1 要求两个栈都查）。
+// 只用于尽早给出提示和分配端口；真正的判定是连接时直接 bind，避免 TOCTOU（4.5）。
+func PortFree(port int) bool {
+	ls, err := listenLoopback(port, nil)
+	if err != nil {
+		return false
+	}
+	ls.Close()
+	return true
+}
