@@ -26,7 +26,7 @@ var commands = map[string]func(args []string) (int, error){
 	"key":     notImplemented("key"),     // 4.6，show / rotate（用户自己的密钥）
 	"hostkey": notImplemented("hostkey"), // 4.6，forget / forget --stale（known_hosts 记录）
 	"rdp":     notImplemented("rdp"),     // 4.11，forget：删实例上的 ssmt-* 账号
-	"config":  notImplemented("config"),  // 5.5，path / reload / check
+	"config":  cmdConfig,                 // 5.5，path / reload / check
 	"doctor":  notImplemented("doctor"),  // 4.9 启动自检
 	"serve":   notImplemented("serve"),   // 5.4，--stdio，给界面用，不面向用户
 }
