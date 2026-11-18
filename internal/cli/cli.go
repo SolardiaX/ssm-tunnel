@@ -22,7 +22,7 @@ var commands = map[string]func(args []string) (int, error){
 	"ls":      notImplemented("ls"),      // 5.5
 	"scan":    notImplemented("scan"),    // 4.3，--apply 才写入配置
 	"up":      notImplemented("up"),      // 4.5，前台建立隧道
-	"info":    notImplemented("info"),    // 4.10.1，不含 RDP 密码
+	"info":    cmdInfo,                   // 4.10.1，不含 RDP 密码
 	"key":     notImplemented("key"),     // 4.6，show / rotate（用户自己的密钥）
 	"hostkey": notImplemented("hostkey"), // 4.6，forget / forget --stale（known_hosts 记录）
 	"rdp":     notImplemented("rdp"),     // 4.11，forget：删实例上的 ssmt-* 账号

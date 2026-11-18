@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 
-	"ssm-tunnel/internal/config"
 	"ssm-tunnel/internal/paths"
 )
 
@@ -22,13 +21,12 @@ func cmdConfig(args []string) (int, error) {
 		fmt.Println(path)
 		return ExitOK, nil
 	case "check":
-		// TODO: auth 包完成后传入 ProfileExists，校验 profile 是否存在于 ~/.aws/config。
-		cfg, err := config.Load(path, config.Options{})
+		cfg, err := loadConfig()
 		if errors.Is(err, fs.ErrNotExist) {
 			return ExitUsage, fmt.Errorf("配置文件不存在：%s", path)
 		}
 		if err != nil {
-			return ExitUsage, fmt.Errorf("%s 有错误：\n%w", path, err)
+			return ExitUsage, err
 		}
 		fmt.Printf("%s：配置合法，%d 个 profile，%d 条隧道\n", path, len(cfg.Profiles), len(cfg.Tunnels()))
 		return ExitOK, nil
