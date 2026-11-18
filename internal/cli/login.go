@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"ssm-tunnel/internal/auth"
 )
@@ -42,6 +44,7 @@ func cmdLogin(args []string) (int, error) {
 		}
 		return ExitOK, nil
 	}
+
 	p, ok := auth.Find(profiles, args[0])
 	if !ok {
 		return ExitUsage, fmt.Errorf("%s 里没有 profile %q", files.Config, args[0])
@@ -49,5 +52,27 @@ func cmdLogin(args []string) (int, error) {
 	if !p.Allowed {
 		return ExitCredentials, fmt.Errorf("profile %q 不可用：%s", p.Name, p.Reason)
 	}
-	return ExitUsage, errors.New("登录尚未实现")
+
+	ctx := context.Background()
+	id, err := auth.CheckIdentity(ctx, p)
+	if err != nil && p.Kind == auth.KindSSO && !errors.Is(err, auth.ErrEnvCredentials) {
+		fmt.Printf("%s 的 SSO 会话无效，打开浏览器授权……\n", p.Name)
+		if lerr := auth.SSOLogin(ctx, p); lerr != nil {
+			return ExitCredentials, lerr
+		}
+		id, err = auth.CheckIdentity(ctx, p)
+	}
+	if err != nil {
+		hint := ""
+		if p.Kind == auth.KindProcess {
+			hint = "\n（credential_process 失败：请按该凭证工具的方式重新认证后再试）"
+		}
+		return ExitCredentials, fmt.Errorf("%s 登录失败：%w%s", p.Name, err, hint)
+	}
+	line := fmt.Sprintf("✓ %s (%s) 已登录", p.Name, id.Account)
+	if s := id.ExpiresIn(time.Now()); s != "" {
+		line += " · " + s
+	}
+	fmt.Println(line)
+	return ExitOK, nil
 }
