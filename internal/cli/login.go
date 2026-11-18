@@ -69,6 +69,7 @@ func cmdLogin(args []string) (int, error) {
 		}
 		return ExitCredentials, fmt.Errorf("%s 登录失败：%w%s", p.Name, err, hint)
 	}
+	rememberLogin(p.Name, true)
 	line := fmt.Sprintf("✓ %s (%s) 已登录", p.Name, id.Account)
 	if s := id.ExpiresIn(time.Now()); s != "" {
 		line += " · " + s

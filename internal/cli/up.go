@@ -157,7 +157,7 @@ func cmdUp(args []string) (int, error) {
 		OnEvent: printEvent,
 	}
 	if t.SSH != nil {
-		push, err := keyPusher(ctx, awsCfg, t, stateDir)
+		push, err := keyPusher(ctx, awsCfg, t, stateDir, cfg.Defaults.SSHKeyRotation)
 		if err != nil {
 			return ExitUsage, err
 		}
@@ -194,7 +194,7 @@ func cmdUp(args []string) (int, error) {
 }
 
 // keyPusher 为 SSH 隧道准备公钥推送。app 管理的密钥不存在时生成一把（取共享状态锁）。
-func keyPusher(ctx context.Context, awsCfg awsConfig, t *config.Tunnel, stateDir string) (*sshkey.Pusher, error) {
+func keyPusher(ctx context.Context, awsCfg awsConfig, t *config.Tunnel, stateDir string, rotateEvery time.Duration) (*sshkey.Pusher, error) {
 	p := &sshkey.Pusher{API: ec2instanceconnect.NewFromConfig(awsCfg), Target: t.Target, OSUser: t.SSH.OSUser}
 	if t.SSH.PublicKey != "" {
 		_, warns, err := sshkey.LoadUserKey(t.SSH.PublicKey)
@@ -219,21 +219,19 @@ func keyPusher(ctx context.Context, awsCfg awsConfig, t *config.Tunnel, stateDir
 		if err != nil {
 			return nil, err
 		}
-		host, _ := os.Hostname()
-		k, created, err := store.Ensure("ssmt@" + strings.SplitN(host, ".", 2)[0])
+		k, created, err := store.Ensure(keyComment())
 		lock.Release()
 		if err != nil {
 			return nil, err
 		}
 		if created {
 			fmt.Printf("已生成 app 管理的 SSH 密钥 %s（%s）\n", paths.ManagedKeyDisplay, k.Fingerprint)
-			if st, _ := state.Load(stateDir); st != nil {
-				st.SSHKey = &state.SSHKey{Fingerprint: k.Fingerprint, CreatedAt: time.Now().UTC()}
-				st.Save(stateDir)
-			}
+			recordKey(stateDir, k)
 		}
 	} else if err != nil {
 		return nil, err
+	} else {
+		maybeAutoRotate(store, rotateEvery)
 	}
 	p.Source = store.Use
 	return p, nil
