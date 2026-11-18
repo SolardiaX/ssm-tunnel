@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"ssm-tunnel/internal/config"
+	"ssm-tunnel/internal/core"
 	"ssm-tunnel/internal/filelock"
 	"ssm-tunnel/internal/knownhosts"
 	"ssm-tunnel/internal/paths"
@@ -46,22 +48,34 @@ func cmdHostkey(args []string) (int, error) {
 	if modes != 1 {
 		return ExitUsage, errors.New(hostkeyUsage)
 	}
-	if stale {
-		return ExitUsage, errors.New("`ssmt hostkey forget --stale` 需要实例发现的结果，尚未实现")
-	}
-
 	cfg, err := loadConfig()
 	if err != nil {
 		return ExitUsage, err
 	}
 	var ids []string
-	if name != "" {
+	switch {
+	case stale:
+		// "已经不存在"指配置里还有这条隧道、但实例在 AWS 上已经没了（4.3、4.6），要靠实例发现判定。
+		var skipped int
+		if ids, skipped, err = staleTargets(cfg); err != nil {
+			return ExitUsage, err
+		}
+		if len(ids) == 0 {
+			if skipped > 0 {
+				fmt.Printf("没有找到已不存在的实例，但有 %d 个 profile 没能扫描（见上面的提示）\n", skipped)
+				return ExitCredentials, nil
+			}
+			fmt.Println("配置里的实例都还在，无需清理")
+			return ExitOK, nil
+		}
+		all = true // 和 --all 一样：先列出条目再确认
+	case name != "":
 		t, ok := cfg.TunnelByName(name)
 		if !ok {
 			return ExitUsage, fmt.Errorf("配置里没有名为 %q 的隧道", name)
 		}
 		ids = []string{t.Target}
-	} else {
+	default:
 		seen := map[string]bool{}
 		for _, t := range cfg.Tunnels() {
 			if !seen[t.Target] {
@@ -147,4 +161,41 @@ func confirm(prompt string) (bool, error) {
 		return true, nil
 	}
 	return false, nil
+}
+
+// staleTargets 逐个 profile 扫描，返回配置里有、但实例已不存在的实例 ID。凭证无效的 profile 跳过并提示。
+func staleTargets(cfg *config.Config) ([]string, int, error) {
+	stateDir, err := paths.StateDir()
+	if err != nil {
+		return nil, 0, err
+	}
+	env, err := core.NewEnv(stateDir)
+	if err != nil {
+		return nil, 0, err
+	}
+	seen := map[string]bool{}
+	var ids []string
+	skipped := 0
+	for _, p := range cfg.Profiles {
+		if len(p.Tunnels) == 0 {
+			continue
+		}
+		res, err := core.Scan(context.Background(), env, cfg, p.Name)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "注意：跳过 %s：%v\n", p.Name, err)
+			skipped++
+			continue
+		}
+		for r, e := range res.Failed {
+			fmt.Fprintf(os.Stderr, "注意：%s 的 %s 扫描失败，那里的实例不判定：%s\n", p.Name, r, e)
+		}
+		for _, t := range res.Plan.Gone {
+			if !seen[t.Target] {
+				seen[t.Target] = true
+				ids = append(ids, t.Target)
+				fmt.Printf("  %s（%s）的实例 %s 已不存在\n", t.Name, t.Profile, t.Target)
+			}
+		}
+	}
+	return ids, skipped, nil
 }
