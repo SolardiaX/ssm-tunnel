@@ -21,7 +21,7 @@ var commands = map[string]func(args []string) (int, error){
 	"logout":  notImplemented("logout"), // 4.2
 	"ls":      notImplemented("ls"),     // 5.5
 	"scan":    cmdScan,                  // 4.3，--apply 才写入配置
-	"up":      notImplemented("up"),     // 4.5，前台建立隧道
+	"up":      cmdUp,                    // 4.5，前台建立隧道
 	"info":    cmdInfo,                  // 4.10.1，不含 RDP 密码
 	"key":     notImplemented("key"),    // 4.6，show / rotate（用户自己的密钥）
 	"hostkey": cmdHostkey,               // 4.6，forget <name> | --all | --stale（known_hosts 记录）
@@ -58,7 +58,7 @@ func usage() {
   login [<profile>] / logout <profile>   登录、注销；不带参数列出所有 profile
   ls [--json]                            列出所有隧道及状态
   scan <profile> [--apply]               扫描实例；--apply 才写入配置
-  up <name>                              前台建立隧道并转发，Ctrl-C 退出
+  up <name> [--no-idle-timeout] [--force] 前台建立隧道并转发，Ctrl-C 退出
   info <name> [--json]                   输出连接信息（不含 RDP 密码）
   key show|rotate                        app 管理的 SSH 密钥
   hostkey forget <name>|--all|--stale    清除 known_hosts 里的主机密钥记录
