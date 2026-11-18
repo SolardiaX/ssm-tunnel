@@ -9,6 +9,12 @@ import (
 
 const appDir = "ssm-tunnel"
 
+// 对外展示（连接信息、SSH 配置片段）用的路径。OpenSSH（包括 Windows 版）都认 ~。
+const (
+	ManagedKeyDisplay = "~/.ssh/ssm-tunnel/id_ed25519"
+	SSHConfigDisplay  = "~/.ssh/ssm-tunnel/ssh_config"
+)
+
 // EnvConfig 可覆盖配置文件路径。
 const EnvConfig = "SSM_TUNNEL_CONFIG"
 
