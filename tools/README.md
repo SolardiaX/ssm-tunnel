@@ -1,0 +1,22 @@
+# tools
+
+设计阶段用到的脚本。测试环境通过环境变量传入：
+
+| 变量 | 说明 |
+|---|---|
+| `SSMT_TEST_PROFILE` | `~/.aws/config` 里的 profile 名 |
+| `SSMT_TEST_REGION` | 测试实例所在 region |
+| `SSMT_TEST_INSTANCE` | 测试实例 ID（Linux，装有 `ec2-instance-connect`） |
+| `SSMT_TEST_ACCOUNT` | 账号 ID，仅 `verify-iam-policy.sh` 需要 |
+
+`session-manager-plugin` 的路径仍写死为 `/usr/local/bin/session-manager-plugin`。
+
+| 文件 | 用途 |
+|---|---|
+| `gen-mockup.py` | 生成 `ssm-tunnel-mockup.html`。改界面示意稿时改这个脚本，然后：`python3 tools/gen-mockup.py docs/ssm-tunnel-mockup.html` |
+| `verify-plugin.sh` | 验证 `session-manager-plugin` 的直接启动参数、`localPortNumber=0`、`HostKeyAlias` 行为。结论已写入设计文档 4.5 / 4.6 |
+| `verify-iam-policy.sh` | 建一个只挂最小权限策略的临时 IAM 角色，跑完整流程验证策略够不够用，测完自动删除角色。结论已写入设计文档第 6 节 |
+
+两个 verify 脚本都会在 AWS 上创建真实资源（IAM 角色、SSM 会话、推送 SSH 公钥），跑之前看清楚脚本内容。
+`verify-iam-policy.sh` 目前只覆盖 Linux 实例；4.11 的 `AWS-StartNonInteractiveCommand` 需要一台 Windows 实例才能验。
+设计文档里的小节编号可能随版本变动，脚本注释里引用的章节号以 `docs/ssm-tunnel-design.md` 为准。

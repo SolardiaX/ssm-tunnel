@@ -1,0 +1,10 @@
+# 不随项目发布的内部参考
+INTERNAL-ONLY-do-not-publish.md
+
+# 构建产物
+build/
+dist/
+
+# 随 app 打包的 plugin 二进制不入库
+third_party/session-manager-plugin/*
+!third_party/session-manager-plugin/README.md
