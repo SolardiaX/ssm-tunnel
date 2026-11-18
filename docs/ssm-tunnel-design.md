@@ -322,6 +322,7 @@ ssmmessages ──▶ 实例上的 SSM Agent ──▶ 实例的 22 或 3389 端
 
   为什么 `EADDRINUSE` 不能降级：很多客户端解析 `localhost` 时优先连 `::1`，流量会**静默流向那个进程**。本机上的攻击者只要抢先绑定 `[::1]:23001`，就能截获 SSH 或 RDP 握手。虽然我们对外展示的地址统一是 `127.0.0.1`，不会主动把用户导向 `::1`，但手敲 `localhost` 或自己解析 `localhost` 的工具仍会命中；而且首次连接是 TOFU，`HostKeyAlias` 这时救不了。
 - **端口空闲检查要覆盖两个栈**（见 4.1）：只查 IPv4 会漏掉 `::1` 被占的情况。
+- **Windows 上监听要设 `SO_EXCLUSIVEADDRUSE`**：否则同一用户的其他进程可以用 `SO_REUSEADDR` 绑定完全相同的地址和端口，在隧道建立**之后**抢走连接。Unix 上 Go 不设 `SO_REUSEPORT`，不存在这个问题。
 - 对外展示的地址（连接信息、SSH 配置片段）统一用 **`127.0.0.1`**，不用 `localhost`，避免解析顺序带来的不确定性。
 
 **断开**：关闭 app 的监听，结束 plugin 进程，再用 SDK 调用 `ssm:TerminateSession`，让服务端立即清理会话。
@@ -1299,7 +1300,7 @@ net localgroup Administrators devadmin /add
 | ~~Fleet Manager 能否满足 Windows 的需求~~ | **已决定** | **Windows 用户需要本地客户端**，所以 RDP 隧道和 4.11 的凭据下发都要做。Fleet Manager 保留为 9.1.1 里的参考路径（免密码，但只能在浏览器里用、60 分钟上限、不支持多显示器和磁盘重定向、只支持英文输入） |
 | 服务端是否真的会把 banner 切断 | 4.5 要求按行缓冲扫描 plugin 输出。要构造一次 banner 被管道切成两次写入的情形，验证行缓冲确实不漏抓 | 阶段 1 |
 | `StartSession` 的 `Reason` 字段能否用于归属判定 | 4.5 的孤儿判据依赖它。要确认 `Reason` 能传任意字符串、长度上限多少、`DescribeSessions` 是否原样返回 | **阶段 1（阻塞 4.5 的清理逻辑）** |
-| 双栈 bind 的 errno 实测 | 4.5 要靠 `EADDRINUSE` 和 `EAFNOSUPPORT` 区分"报错回滚"与"降级"。同类工具大多只监听 IPv4，可参考的实现很少，必须自己实测三种情形（IPv6 正常、系统禁用 IPv6、`[::1]:port` 被占）并配独立测试 | **阶段 1（阻塞）** |
+| ~~双栈 bind 的 errno 实测~~ | **macOS 已完成**（`internal/tunnel/listen_test.go`）：IPv6 正常时双栈都能连上；`[::1]:port` 被占时报 `PortInUseError` 并回滚 IPv4，错误链保留 `EADDRINUSE`；`127.0.0.1:port` 被占同样报错。"系统禁用 IPv6"在真机上不好复现，用注入 `EAFNOSUPPORT` / `EADDRNOTAVAIL` 覆盖；未知 errno 按失败处理（fail closed）。附带发现：别的进程占着**通配地址**（`[::]`、`0.0.0.0`）时，macOS 上我们对具体回环地址的 bind 照样成功，而且连接全部落到我们这边，不会被截获。**还没验证**：Linux（预期通配占用会直接报 `EADDRINUSE`）和 Windows（错误码是 Winsock 的 10047/10048/10049，已单独映射；监听设了 `SO_EXCLUSIVEADDRUSE`，防止同一用户的进程用 `SO_REUSEADDR` 绑定完全相同的地址抢连接） | 阶段 1（Linux、Windows 待验证） |
 | GUI 工具能否跟随 `Include` | 阶段 2 | Termius、Royal TSX 等号称支持从 `~/.ssh/config` 导入主机，要实测它们会不会读 `Include` 引入的片段（见 4.10、9.4） |
 | `HashKnownHosts` 的实际分布 | 阶段 1 | 确认常见 Linux 发行版和 macOS 的默认值（本机实测 macOS 是 `no`），以及用户已有哈希条目时的提示文案 |
 | plugin 版本兼容范围 | 阶段 1 | 1.2.835.0 上已验证 6 个位置参数的格式。要确认更低和更高版本是否一致，并定下自检时的最低版本 |
