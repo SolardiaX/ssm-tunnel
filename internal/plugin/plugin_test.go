@@ -36,6 +36,13 @@ func fakePlugin(mode string) {
 		os.Exit(3)
 	}
 	switch mode {
+	case "once":
+		fmt.Println("Starting session with SessionId: alice-0ccc")
+		fmt.Println("hello from instance")
+		os.Exit(0)
+	case "once-fail":
+		fmt.Fprintln(os.Stderr, "AccessDeniedException: not authorized")
+		os.Exit(1)
 	case "die":
 		fmt.Fprintln(os.Stderr, "An error occurred (ExpiredTokenException) when calling the StartSession operation")
 		os.Exit(255)
@@ -206,5 +213,24 @@ func TestOutputScannerSplitWrites(t *testing.T) {
 	o.flush()
 	if tail := o.tail(); tail[len(tail)-1] != "tail without newline" {
 		t.Fatalf("退出时残余的半行也要处理：%v", tail)
+	}
+}
+
+func TestRunOnce(t *testing.T) {
+	spec := Spec{Path: os.Args[0], Response: []byte("{}"), Region: "r", Profile: "p", Request: []byte("{}"), Endpoint: "e"}
+	t.Setenv("FAKE_PLUGIN", "once")
+	out, err := RunOnce(context.Background(), spec)
+	if err != nil || !strings.Contains(out, "hello from instance") {
+		t.Fatalf("%q %v", out, err)
+	}
+	t.Setenv("FAKE_PLUGIN", "once-fail")
+	if _, err := RunOnce(context.Background(), spec); err == nil || !strings.Contains(err.Error(), "AccessDenied") {
+		t.Fatalf("失败要带上 stderr 的最后一行：%v", err)
+	}
+	t.Setenv("FAKE_PLUGIN", "ok") // 一直不退出
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := RunOnce(ctx, spec); err == nil {
+		t.Fatal("超时应返回错误")
 	}
 }

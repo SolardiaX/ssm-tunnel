@@ -25,7 +25,7 @@ var commands = map[string]func(args []string) (int, error){
 	"info":    cmdInfo,                 // 4.10.1，不含 RDP 密码
 	"key":     cmdKey,                  // 4.6，show / rotate（用户自己的密钥）
 	"hostkey": cmdHostkey,              // 4.6，forget <name> | --all | --stale（known_hosts 记录）
-	"rdp":     notImplemented("rdp"),   // 4.11，forget：删实例上的 ssmt-* 账号
+	"rdp":     cmdRDP,                  // 4.11，forget：删实例上的 ssmt-* 账号
 	"config":  cmdConfig,               // 5.5，path / reload / check
 	"doctor":  cmdDoctor,               // 4.9 启动自检
 	"serve":   notImplemented("serve"), // 5.4，--stdio，给界面用，不面向用户
@@ -62,7 +62,7 @@ func usage() {
   info <name> [--json]                   输出连接信息（不含 RDP 密码）
   key show|rotate                        app 管理的 SSH 密钥
   hostkey forget <name>|--all|--stale    清除 known_hosts 里的主机密钥记录
-  rdp forget <name>                      删除实例上 app 创建的 ssmt-* 账号
+  rdp forget <name> [--yes]              删除实例上 app 创建的 ssmt-* 账号
   config path|reload|check               配置文件操作
   doctor                                 启动自检
   serve --stdio                          界面用的 JSON-RPC 服务`)

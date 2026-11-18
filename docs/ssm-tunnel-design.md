@@ -687,13 +687,13 @@ Host docker-test i-0a1b2c3d4e5f67890
 
 **截断时必须加短哈希防碰撞**：Windows 本地用户名上限 20 字符，`ssmt-` 占 5 个，留给标识只有 15 个。直接截断会让 `zhangsan1-devrole` 和 `zhangsan1-devroleadmin` 这类长名字派生出同一个账号名，正好踩中下面表格里"互相把对方的密码改掉"那一格。
 
-所以**只要发生截断，就改用 `ssmt-<前缀>-<原始标识的 4 位十六进制哈希>`**：前缀取标识的前 10 个字符，**再去掉尾部的 `.` 和 `-`**（否则会出现 `ssmt-zhangsan1--3f2a` 这种，而且以 `.` 结尾还违反 4.1 的校验规则）。总长不超过 20。
+所以**只要发生截断，就改用 `ssmt-<前缀>-<原始标识的 4 位十六进制哈希>`**（SHA-256 的前 2 个字节）：前缀取标识的前 10 个字符，**再去掉尾部的 `.` 和 `-`**（否则会出现 `ssmt-zhangsan1--1876` 这种，而且以 `.` 结尾还违反 4.1 的校验规则）。总长不超过 20。
 
 ```
 alice                  → ssmt-alice              # 没超长，直接用
-zhangsan1-devrole      → ssmt-zhangsan1-3f2a     # 前 10 字符是 "zhangsan1-"，去掉尾部 "-" 得 "zhangsan1"
-zhangsan1-devroleadmin → ssmt-zhangsan1-91c7     # 同前缀，哈希不同
-li.wei.devrole-admin   → ssmt-li.wei.dev-7b40    # 前 10 字符尾部不是 . 或 -，原样保留
+zhangsan1-devrole      → ssmt-zhangsan1-1876     # 前 10 字符是 "zhangsan1-"，去掉尾部 "-" 得 "zhangsan1"
+zhangsan1-devroleadmin → ssmt-zhangsan1-4e63     # 同前缀，哈希不同
+li.wei.devrole-admin   → ssmt-li.wei.dev-aea7    # 前 10 字符尾部不是 . 或 -，原样保留
 ```
 
 两种默认值的取舍，团队可以在 `defaults.rdp.os_user` 里按自己的情况定：
@@ -721,9 +721,9 @@ li.wei.devrole-admin   → ssmt-li.wei.dev-7b40    # 前 10 字符尾部不是 .
 
 1. core 在内存里生成一对一次性 RSA 密钥（2048 位），**不落盘**。
 2. 用 SDK 发起一个 `AWS-StartNonInteractiveCommand` 会话。`command` 参数是**模板固定**的 PowerShell，只插入两个经白名单校验的值：账号名和 RSA 公钥。
-3. 实例侧脚本：账号不存在就创建并加入 `group` 列出的每个组 → 用 `RNGCryptoServiceProvider` 生成一个随机强密码 → `Set-LocalUser` 设上 → 用传入的公钥加密这个密码 → 把密文以 base64 打到 stdout。
+3. 实例侧脚本：账号不存在就创建并加入 `group` 列出的每个组 → 用 `RNGCryptoServiceProvider` 生成一个随机强密码（18 字节随机数的 base64，再接一个固定的 `Aa1!`，保证满足 Windows 默认的复杂度要求）→ `Set-LocalUser` 设上 → 用传入的公钥加密这个密码（`RSACryptoServiceProvider.Encrypt($bytes, $true)`，即 OAEP-SHA1）→ 把密文以 base64 打到 stdout。脚本里会再检查一遍账号名的 `ssmt-` 前缀。插入的三个值（账号名、组、公钥 XML）都先过白名单，再放进 PowerShell 单引号字符串。
 4. core 读出密文，用内存里的私钥解开，显示在托盘里。私钥和明文都不落盘。
-5. 断开隧道时（`scramble_on_disconnect`，默认开）再跑一次同样的脚本，但**不解密、直接丢弃**返回的密文，让刚显示过的密码立即失效。**空闲断开（见 4.7）也照样执行**。
+5. 断开隧道时（`scramble_on_disconnect`，默认开）再跑一次同样的脚本，但**不解密、直接丢弃**返回的密文，让刚显示过的密码立即失效（实现上用一把生成后立刻丢掉私钥的公钥，密文谁也解不开）。**空闲断开（见 4.7）也照样执行**。plugin 异常退出后自动重连时**不重新下发**，密码仍然有效。
 
 **为什么必须加密往返**：实测 `ssm:ListCommands` 会**原样回显** Run Command 的 `Parameters`，命令输出也会被保存；`StartSession` 的请求参数同样会进 CloudTrail，会话日志（如果账号开了）还会记下整个会话流。所以无论用 Run Command 还是会话，只要密码以明文出现在参数或输出里，就等于写进了审计日志。反过来，参数里只有公钥（不敏感）、输出里只有密文（没有私钥解不开），两边都干净。
 

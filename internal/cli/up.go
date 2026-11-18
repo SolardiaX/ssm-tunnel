@@ -25,6 +25,7 @@ import (
 	"ssm-tunnel/internal/paths"
 	"ssm-tunnel/internal/plugin"
 	"ssm-tunnel/internal/probe"
+	"ssm-tunnel/internal/rdp"
 	"ssm-tunnel/internal/session"
 	"ssm-tunnel/internal/sshkey"
 	"ssm-tunnel/internal/state"
@@ -117,9 +118,8 @@ func cmdUp(args []string) (int, error) {
 		fmt.Println("注意：这台实例的 SSM Agent 版本较旧，同一时间只支持一条连接，多开终端或 RDP 重连可能失败。")
 		st.Save(stateDir)
 	}
-	if t.RDP != nil {
-		fmt.Fprintln(os.Stderr, "注意：RDP 凭据下发（rdp.provision_account）尚未实现，这次跳过")
-	}
+	plan := prepareRDP(t, id, st, stateDir,
+		rdp.SessionRunner(ssmc, pluginPath, t.Profile, t.Region, t.Target, t.Name), force)
 
 	opts := tunnel.Options{
 		LocalPort:         t.LocalPort,
@@ -210,6 +210,10 @@ func cmdUp(args []string) (int, error) {
 		cur = tn
 		curMu.Unlock()
 		connects++
+		if connects == 1 && plan != nil {
+			// 第 6 步：隧道已经可用，在后台下发凭据，失败只降级提示（4.5、4.11）。
+			go plan.provision(ctx, stateDir)
+		}
 		if connects > 1 {
 			fmt.Printf("%s  已重新连接 · plugin 端口 %d\n", time.Now().Format("15:04:05"), proc.Port())
 			return
@@ -225,6 +229,10 @@ func cmdUp(args []string) (int, error) {
 			int(e.Delay.Round(time.Second).Seconds()), e.Attempt, tunnel.MaxRetries)
 	}
 	r, err := tunnel.DefaultRetry().Run(ctx, func() *tunnel.Tunnel { return tunnel.New(opts, deps) }, onConnected, onRetry)
+	if plan != nil && connects > 0 {
+		// 优雅退出会等这一步完成（带超时）；强制退出不保证（4.11）。空闲断开也照样执行。
+		plan.finish()
+	}
 	if r == tunnel.ReasonUserStop {
 		return ExitOK, nil
 	}
