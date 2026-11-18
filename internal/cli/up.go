@@ -145,7 +145,7 @@ func cmdUp(args []string) (int, error) {
 				state.RemovePID(stateDir, tunnelID)
 				return
 			}
-			rec := state.PIDRecord{TunnelID: tunnelID, SessionID: sid, StartedAt: time.Now().UTC()}
+			rec := state.PIDRecord{TunnelID: tunnelID, OwnerPID: os.Getpid(), SessionID: sid, StartedAt: time.Now().UTC()}
 			if proc != nil {
 				rec.PID, rec.PluginPort = proc.PID(), proc.Port()
 			}

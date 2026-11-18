@@ -19,7 +19,7 @@ const (
 var commands = map[string]func(args []string) (int, error){
 	"login":   cmdLogin,                 // 4.2
 	"logout":  notImplemented("logout"), // 4.2
-	"ls":      notImplemented("ls"),     // 5.5
+	"ls":      cmdLs,                    // 5.5
 	"scan":    cmdScan,                  // 4.3，--apply 才写入配置
 	"up":      cmdUp,                    // 4.5，前台建立隧道
 	"info":    cmdInfo,                  // 4.10.1，不含 RDP 密码

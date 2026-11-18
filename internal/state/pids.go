@@ -19,7 +19,10 @@ const PIDDir = "pids"
 
 // PIDRecord 是一条隧道的 plugin 进程记录，供下次启动清理残留进程和 AWS 侧的孤儿会话（4.5）。
 type PIDRecord struct {
-	TunnelID  string    `json:"tunnel_id"`
+	TunnelID string `json:"tunnel_id"`
+	// OwnerPID 是拉起这个 plugin 的 ssmt 进程。主人还活着，这条记录就不是孤儿，
+	// 别的 ssmt 进程绝不能动它（多个 ssmt up 可以并存，4.9）。
+	OwnerPID  int       `json:"owner_pid"`
 	PID       int       `json:"pid"`
 	StartedAt time.Time `json:"started_at"`
 	// PluginPort 是 plugin 实际监听的本地端口。启动清理按端口查 PID，不 grep 命令行。
