@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"ssm-tunnel/internal/auth"
+	"ssm-tunnel/internal/core"
 	"ssm-tunnel/internal/paths"
 	"ssm-tunnel/internal/plugin"
 	"ssm-tunnel/internal/sshconfig"
@@ -119,7 +120,7 @@ func cmdDoctor(args []string) (int, error) {
 	}
 
 	fmt.Println("SSH")
-	if store, err := keyStore(); err == nil {
+	if store, err := core.KeyStore(); err == nil {
 		if k, err := store.Load(); err == nil {
 			c.ok("app 管理的密钥 %s（%s）", paths.ManagedKeyDisplay, k.Fingerprint)
 		} else if errors.Is(err, fs.ErrNotExist) {

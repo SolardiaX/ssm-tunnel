@@ -11,7 +11,7 @@ import (
 
 func main() {
 	code, err := cli.Run(os.Args[1:])
-	if err != nil {
+	if err != nil && err.Error() != "" {
 		fmt.Fprintln(os.Stderr, "ssmt:", err)
 	}
 	os.Exit(code)

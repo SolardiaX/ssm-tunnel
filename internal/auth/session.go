@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -109,7 +110,8 @@ func CheckIdentity(ctx context.Context, p Profile) (*Identity, error) {
 
 // SSOLogin 调用 `aws sso login --profile <name>` 在浏览器里授权（MVP，4.2）。
 // 只在用户明确要求登录时调用，绝不在启动或静默续期时自动打开浏览器。参数用数组传，不经过 shell。
-func SSOLogin(ctx context.Context, p Profile) error {
+// out 接收 aws CLI 的输出：serve 模式下 stdout 是 RPC 通道，必须传 stderr。
+func SSOLogin(ctx context.Context, p Profile, out io.Writer) error {
 	if p.Kind != KindSSO {
 		return fmt.Errorf("profile %q 不是 SSO 类型", p.Name)
 	}
@@ -120,7 +122,7 @@ func SSOLogin(ctx context.Context, p Profile) error {
 	ctx, cancel := context.WithTimeout(ctx, SSOLoginTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, awsPath, "sso", "login", "--profile", p.Name)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return fmt.Errorf("等待浏览器授权超时（%v）", SSOLoginTimeout)

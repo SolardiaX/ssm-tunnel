@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"ssm-tunnel/internal/auth"
@@ -57,7 +58,7 @@ func cmdLogin(args []string) (int, error) {
 	id, err := auth.CheckIdentity(ctx, p)
 	if err != nil && p.Kind == auth.KindSSO && !errors.Is(err, auth.ErrEnvCredentials) {
 		fmt.Printf("%s 的 SSO 会话无效，打开浏览器授权……\n", p.Name)
-		if lerr := auth.SSOLogin(ctx, p); lerr != nil {
+		if lerr := auth.SSOLogin(ctx, p, os.Stdout); lerr != nil {
 			return ExitCredentials, lerr
 		}
 		id, err = auth.CheckIdentity(ctx, p)

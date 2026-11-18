@@ -5,10 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
 
 	"ssm-tunnel/internal/config"
+	"ssm-tunnel/internal/core"
 	"ssm-tunnel/internal/paths"
 	"ssm-tunnel/internal/proc"
 	"ssm-tunnel/internal/state"
@@ -33,15 +32,6 @@ var statusText = map[string]string{
 	"no_access":    "⊗ 无权连接",
 }
 
-// selfName 是当前 ssmt 可执行文件的名字，用来确认记录的主人确实是 ssmt（防 pid 复用）。
-func selfName() string {
-	exe, err := os.Executable()
-	if err != nil {
-		return "ssmt"
-	}
-	return strings.TrimSuffix(filepath.Base(exe), ".exe")
-}
-
 func tunnelRows(cfg *config.Config, stateDir string) []lsRow {
 	recs, _, _ := state.ReadPIDs(stateDir)
 	byID := map[string]state.PIDRecord{}
@@ -49,7 +39,7 @@ func tunnelRows(cfg *config.Config, stateDir string) []lsRow {
 		byID[r.TunnelID] = r
 	}
 	st, _ := state.Load(stateDir)
-	me := selfName()
+	me := core.SelfName()
 	var rows []lsRow
 	for _, t := range cfg.Tunnels() {
 		kind := "tcp"

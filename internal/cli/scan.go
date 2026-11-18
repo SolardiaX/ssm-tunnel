@@ -14,6 +14,7 @@ import (
 
 	"ssm-tunnel/internal/auth"
 	"ssm-tunnel/internal/config"
+	"ssm-tunnel/internal/core"
 	"ssm-tunnel/internal/discovery"
 	"ssm-tunnel/internal/filelock"
 	"ssm-tunnel/internal/paths"
@@ -142,7 +143,7 @@ func cmdScan(args []string) (int, error) {
 		}
 	}
 	if newCfg, err := config.Parse(out, config.Options{}); err == nil {
-		regenSSHConfig(newCfg)
+		core.RegenSSHConfig(newCfg, terminalHooks(nil))
 	}
 	return ExitOK, nil
 }
