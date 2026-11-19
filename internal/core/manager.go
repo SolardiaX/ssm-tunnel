@@ -207,7 +207,9 @@ func (m *Manager) Snapshot() Snapshot {
 	m.mu.Unlock()
 
 	st, _ := state.Load(m.env.StateDir)
-	snap := Snapshot{AutoLogin: st.AutoLogin, Plugin: m.env.PluginPath, Config: ConfigInfo{Path: m.cfgPath}}
+	// 列表为空时也要输出 []，不能是 null：协议里这几个字段都是数组（配置里还没有隧道是常态）。
+	snap := Snapshot{AutoLogin: st.AutoLogin, Plugin: m.env.PluginPath, Config: ConfigInfo{Path: m.cfgPath},
+		Accounts: []Account{}, Tunnels: []TunnelStatus{}, Groups: []Group{}}
 	if cfgErr != nil {
 		snap.Config.Error = cfgErr.Error()
 	}

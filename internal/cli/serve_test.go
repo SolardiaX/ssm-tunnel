@@ -39,6 +39,23 @@ func (c *rpcClient) call(id int, method string, params any) map[string]any {
 	return nil
 }
 
+// 配置里还没有隧道时，快照里的列表必须是 [] 而不是 null（界面按数组解码，null 会让整份快照解码失败）。
+func TestSnapshotEmptyListsAreArrays(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	env := &core.Env{StateDir: filepath.Join(home, "state"), PluginPath: "/nonexistent", Secrets: &core.Secrets{}}
+	m := core.NewManager(env, filepath.Join(home, "missing.yaml"), core.Hooks{})
+	raw, _ := json.Marshal(m.Snapshot())
+	for _, field := range []string{`"accounts":[]`, `"tunnels":[]`, `"groups":[]`} {
+		if !strings.Contains(string(raw), field) {
+			t.Errorf("快照里应有 %s：%s", field, raw)
+		}
+	}
+	if strings.Contains(string(raw), "null") {
+		t.Errorf("快照里不应有 null：%s", raw)
+	}
+}
+
 func TestServeMethods(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

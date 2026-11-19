@@ -10,6 +10,20 @@ struct Snapshot: Decodable {
     var config: ConfigInfo
     var autoLogin: Bool
     var plugin: String
+
+    // 列表缺失或为 null 时当作空列表：一个字段不合预期不能让整份快照解码失败（那样菜单就永远是空的）。
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        accounts = try c.decodeIfPresent([Account].self, forKey: .accounts) ?? []
+        tunnels = try c.decodeIfPresent([TunnelStatus].self, forKey: .tunnels) ?? []
+        groups = try c.decodeIfPresent([Group].self, forKey: .groups) ?? []
+        sshKey = try c.decodeIfPresent(KeyInfo.self, forKey: .sshKey)
+        config = try c.decode(ConfigInfo.self, forKey: .config)
+        autoLogin = try c.decodeIfPresent(Bool.self, forKey: .autoLogin) ?? false
+        plugin = try c.decodeIfPresent(String.self, forKey: .plugin) ?? ""
+    }
+
+    private enum CodingKeys: String, CodingKey { case accounts, tunnels, groups, sshKey, config, autoLogin, plugin }
 }
 
 struct Account: Decodable {
@@ -39,6 +53,15 @@ struct Group: Decodable {
     var profile: String
     var region: String
     var tunnels: [String]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        profile = try c.decode(String.self, forKey: .profile)
+        region = try c.decode(String.self, forKey: .region)
+        tunnels = try c.decodeIfPresent([String].self, forKey: .tunnels) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey { case profile, region, tunnels }
 }
 
 struct KeyInfo: Decodable {

@@ -1,5 +1,8 @@
 import AppKit
 import ServiceManagement
+import os
+
+let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ssm-tunnel", category: "ui")
 
 /// 托盘 app 的主体：显示菜单、把用户操作转成 RPC 调用、显示 core 推送的状态和通知。
 /// **界面不读写配置文件，不调用 AWS，不处理任何凭证或密钥**（5.2）。
@@ -18,6 +21,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var quitting = false
     /// 菜单打开期间不能重建：removeAllItems 让菜单一瞬间变空，AppKit 会直接把打开的菜单关掉。
     private var menuOpen = false
+    private var stateError: String?
     private var needsRebuild = false
 
     // MARK: - 启动
@@ -27,7 +31,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = menu
         menu.delegate = self
         menu.autoenablesItems = false
-        updateIcon()
+        rebuild() // 第一份快照到达之前，菜单里先显示"正在启动…"——空菜单 AppKit 根本不会显示
 
         notifier.onAction = { [weak self] action, tunnel in self?.notificationAction(action, tunnel) }
         notifier.setUp()
@@ -51,9 +55,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func startCore() {
         coreDown = nil
+        log.info("启动 core：\(CoreClient.corePath()?.path ?? "找不到", privacy: .public)")
         do {
             try core.start()
         } catch {
+            log.error("core 启动失败：\(error.localizedDescription, privacy: .public)")
             coreDown = error.localizedDescription
             rebuild()
             return
@@ -61,9 +67,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         core.call("hello", ["protocol": CoreClient.protocolVersion, "client": "SSM Tunnel.app"], as: [String: AnyDecodable].self) { [weak self] r in
             switch r {
             case .success(let v):
+                log.info("hello 成功，core \(v["version"]?.string ?? "?", privacy: .public)")
                 self?.coreVersion = v["version"]?.string ?? ""
                 self?.refresh()
             case .failure(let e):
+                log.error("hello 失败：\(e.localizedDescription, privacy: .public)")
                 // 协议版本不一致时拒绝工作，并提示重新安装（5.4）。
                 self?.coreDown = e.localizedDescription
                 self?.rebuild()
@@ -146,7 +154,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func refresh() {
         core.call("state.get", as: StateResult.self) { [weak self] r in
-            guard let self, case .success(let s) = r else { return }
+            guard let self else { return }
+            if case .failure(let e) = r {
+                log.error("state.get 失败：\(String(describing: e), privacy: .public)")
+                // 拉不到状态时在菜单里说出来，而不是静默留着一个空菜单或旧状态。
+                if self.snapshot == nil {
+                    self.stateError = e.localizedDescription
+                    self.rebuild()
+                }
+                return
+            }
+            guard case .success(let s) = r else { return }
+            self.stateError = nil
             self.snapshot = s.state
             self.selfCheck = s.selfCheck
             self.rebuild()
@@ -163,9 +182,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
+    func menuWillOpen(_ menu: NSMenu) {
+        log.info("菜单打开，\(menu.items.count) 项")
+        menuOpen = true
+    }
 
     func menuDidClose(_ menu: NSMenu) {
+        log.info("菜单关闭")
         menuOpen = false
         // 打开期间到达的状态变化，关闭后一次性补上；顺便刷新，下次打开时就是最新的（剩余时间等）。
         if needsRebuild { rebuild() }
@@ -192,6 +215,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         needsRebuild = false
+        defer { log.info("重建菜单：\(self.menu.items.count) 项，coreDown=\(self.coreDown ?? "nil", privacy: .public)") }
         menu.removeAllItems()
         if let down = coreDown {
             menu.addItem(ActionItem("⚠ \(down)", nil))
@@ -202,7 +226,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         guard let snap = snapshot else {
-            menu.addItem(ActionItem("正在启动…", nil))
+            if let err = stateError {
+                let item = ActionItem("⚠ 读取状态失败", nil)
+                item.toolTip = err
+                menu.addItem(item)
+                menu.addItem(ActionItem("打开日志目录") { NSWorkspace.shared.open(CoreClient.logDir) })
+            } else {
+                menu.addItem(ActionItem("正在启动…", nil))
+            }
             menu.addItem(ActionItem("退出", key: "q") { NSApp.terminate(nil) })
             return
         }
