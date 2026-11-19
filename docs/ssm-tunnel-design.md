@@ -1306,7 +1306,7 @@ net localgroup Administrators devadmin /add
 | 4.11 的 RSA 填充方式 | 阶段 1 | 两端必须对齐。PS 5.1 的 `RSACryptoServiceProvider.Encrypt($bytes, $true)` 是 **OAEP-SHA1**，而 Go 侧 `rsa.DecryptOAEP` 常用 SHA-256。确认用哪种，或者在实例侧改用 `RSACng` 以支持 SHA-256 |
 | 4.11 的输出读取 | 阶段 1 | 确认 `AWS-StartNonInteractiveCommand` 配合 `separateOutputStream` 能稳定取回 base64 密文，以及超时该设多少 |
 | `credential_process` 类企业凭证工具能否自定义窄角色 | 阶段 0 | 如果不行，这些账号只能继续用预置的 Admin 角色，最小权限策略只在 Identity Center 的账号里落得了地（见附录 9.5） |
-| 服务端空闲超时会不会掐掉"无客户端连接"的端口转发会话 | 阶段 1 | 4.7 按"会发生"写（`idle_timeout: 0` 也挡不住），但这取决于 plugin 的保活是否被算作会话活动。要实测：建一条隧道、不连任何客户端、等超过账号的空闲超时设置，看会话是否被终止 |
+| ~~服务端空闲超时会不会掐掉"无客户端连接"的端口转发会话~~ | **已实测：会**。账号未配置 Session Manager 首选项（默认 20 分钟），`startup_grace` 和 `idle_timeout` 都设为 0、不连任何客户端，会话在 20 分 24 秒后被服务端终止。plugin 自己的保活不算会话活动，4.7 的写法成立。`ssmt` 正确判为服务端空闲超时（不重试，退出码 4） | 已完成 |
 | `StartSession` 的参数是否进 CloudTrail | 以后 | 本设计已假定会进，所以无论如何都走加密往返。但值得实测确认，以便在文档里给出准确结论 |
 | ~~Fleet Manager 能否满足 Windows 的需求~~ | **已决定** | **Windows 用户需要本地客户端**，所以 RDP 隧道和 4.11 的凭据下发都要做。Fleet Manager 保留为 9.1.1 里的参考路径（免密码，但只能在浏览器里用、60 分钟上限、不支持多显示器和磁盘重定向、只支持英文输入） |
 | 服务端是否真的会把 banner 切断 | 4.5 要求按行缓冲扫描 plugin 输出。要构造一次 banner 被管道切成两次写入的情形，验证行缓冲确实不漏抓 | 阶段 1 |
