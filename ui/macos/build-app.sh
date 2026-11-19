@@ -1,0 +1,73 @@
+#!/bin/bash
+# 组装 SSM Tunnel.app（设计文档 5.2「打包」）：
+#   Contents/MacOS/SSMTunnel                界面
+#   Contents/Helpers/ssmt                   core（Go）
+#   Contents/Helpers/session-manager-plugin 随 app 打包的 plugin，保留 AWS 自己的签名
+# 用法：ui/macos/build-app.sh [输出目录]   环境变量：BUNDLE_ID、VERSION、UNIVERSAL=1
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+OUT=${1:-$ROOT/build}
+BUNDLE_ID=${BUNDLE_ID:-io.github.solardiax.ssm-tunnel}
+VERSION=${VERSION:-$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo dev)}
+export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
+APP="$OUT/SSM Tunnel.app"
+
+echo "== core（Go）"
+GOARGS=(-ldflags "-X ssm-tunnel/internal/cli.Version=$VERSION")
+mkdir -p "$OUT"
+if [[ "${UNIVERSAL:-}" == 1 ]]; then
+  (cd "$ROOT" && GOARCH=arm64 go build "${GOARGS[@]}" -o "$OUT/ssmt-arm64" ./cmd/ssmt \
+              && GOARCH=amd64 go build "${GOARGS[@]}" -o "$OUT/ssmt-amd64" ./cmd/ssmt)
+  lipo -create -output "$OUT/ssmt" "$OUT/ssmt-arm64" "$OUT/ssmt-amd64" && rm "$OUT/ssmt-arm64" "$OUT/ssmt-amd64"
+  SWIFTARCH=(--arch arm64 --arch x86_64)
+else
+  (cd "$ROOT" && go build "${GOARGS[@]}" -o "$OUT/ssmt" ./cmd/ssmt)
+  SWIFTARCH=()
+fi
+
+echo "== 界面（Swift）"
+(cd "$ROOT/ui/macos" && swift build -c release ${SWIFTARCH[@]+"${SWIFTARCH[@]}"})
+BIN=$(cd "$ROOT/ui/macos" && swift build -c release ${SWIFTARCH[@]+"${SWIFTARCH[@]}"} --show-bin-path)
+
+echo "== 组装 $APP"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers"
+cp "$BIN/SSMTunnel" "$APP/Contents/MacOS/SSMTunnel"
+mv "$OUT/ssmt" "$APP/Contents/Helpers/ssmt"
+
+PLUGIN="$ROOT/third_party/session-manager-plugin/session-manager-plugin"
+if [[ ! -x "$PLUGIN" ]]; then
+  PLUGIN=$(command -v session-manager-plugin || true)
+  [[ -n "$PLUGIN" ]] && echo "注意：third_party 里没有锁定版本的 plugin，开发构建先用本机安装的 $PLUGIN"
+fi
+if [[ -n "$PLUGIN" ]]; then
+  cp "$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$PLUGIN")" "$APP/Contents/Helpers/session-manager-plugin"
+  [[ -f "$(dirname "$PLUGIN")/NOTICE" ]] && cp "$(dirname "$PLUGIN")/NOTICE" "$APP/Contents/Helpers/session-manager-plugin.NOTICE" || true
+else
+  echo "注意：找不到 session-manager-plugin，app 启动后会在菜单顶部提示"
+fi
+
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
+  <key>CFBundleName</key><string>SSM Tunnel</string>
+  <key>CFBundleDisplayName</key><string>SSM Tunnel</string>
+  <key>CFBundleExecutable</key><string>SSMTunnel</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSUIElement</key><true/>
+  <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+</dict>
+</plist>
+PLIST
+
+echo "== 签名（ad-hoc；正式分发要换成 Developer ID 并公证）"
+codesign --force --sign - --options runtime "$APP/Contents/Helpers/ssmt"
+codesign --force --sign - --options runtime "$APP"
+codesign --verify --strict "$APP" && echo "签名校验通过"
+echo "$APP"

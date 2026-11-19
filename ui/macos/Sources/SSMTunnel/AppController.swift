@@ -1,0 +1,508 @@
+import AppKit
+
+/// 托盘 app 的主体：显示菜单、把用户操作转成 RPC 调用、显示 core 推送的状态和通知。
+/// **界面不读写配置文件，不调用 AWS，不处理任何凭证或密钥**（5.2）。
+final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private let core = CoreClient()
+    private let notifier = Notifier()
+    private var statusItem: NSStatusItem!
+    private let menu = NSMenu()
+
+    private var snapshot: Snapshot?
+    private var selfCheck: SelfCheck?
+    private var infos: [String: ConnectInfo] = [:]
+    private var coreVersion = ""
+    private var coreDown: String?
+    private var scanWindow: ScanWindowController?
+    private var quitting = false
+
+    // MARK: - 启动
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.menu = menu
+        menu.delegate = self
+        menu.autoenablesItems = false
+        updateIcon()
+
+        notifier.onAction = { [weak self] action, tunnel in self?.notificationAction(action, tunnel) }
+        notifier.setUp()
+
+        core.onNotification = { [weak self] method, data in self?.coreNotification(method, data) }
+        core.onRequest = { [weak self] method, data, reply in self?.coreRequest(method, data, reply) }
+        core.onExit = { [weak self] code in self?.coreExited(code) }
+        startCore()
+    }
+
+    private func startCore() {
+        coreDown = nil
+        do {
+            try core.start()
+        } catch {
+            coreDown = error.localizedDescription
+            rebuild()
+            return
+        }
+        core.call("hello", ["protocol": CoreClient.protocolVersion, "client": "SSM Tunnel.app"], as: [String: AnyDecodable].self) { [weak self] r in
+            switch r {
+            case .success(let v):
+                self?.coreVersion = v["version"]?.string ?? ""
+                self?.refresh()
+            case .failure(let e):
+                // 协议版本不一致时拒绝工作，并提示重新安装（5.4）。
+                self?.coreDown = e.localizedDescription
+                self?.rebuild()
+            }
+        }
+    }
+
+    private func coreExited(_ code: Int32) {
+        if quitting {
+            NSApp.terminate(nil)
+            return
+        }
+        // core 意外退出：界面显示错误并提供"重新启动"（5.4）。
+        coreDown = "core 已退出（退出码 \(code)）"
+        snapshot = nil
+        rebuild()
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if quitting || coreDown != nil { return .terminateNow }
+        // 退出：关闭管道，core 断开所有隧道、结束所有子进程后退出，再结束界面（第 3 节第 7 步）。
+        quitting = true
+        core.stop()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 45) { NSApp.reply(toApplicationShouldTerminate: true) }
+        return .terminateLater
+    }
+
+    // MARK: - core 的事件
+
+    private func coreNotification(_ method: String, _ data: Data) {
+        switch method {
+        case "state.changed":
+            if let wrap = try? JSONDecoder().decode([String: TunnelStatus].self, from: data), let t = wrap["tunnel"],
+               var snap = snapshot, let i = snap.tunnels.firstIndex(where: { $0.id == t.id }) {
+                snap.tunnels[i] = t
+                snapshot = snap
+                rebuild()
+            }
+        case "notify":
+            if let e = try? JSONDecoder().decode(NotifyEvent.self, from: data) {
+                notifier.post(e)
+                refresh() // 配置重新加载、凭证过期等都会影响菜单
+            }
+        default:
+            break // log：已经写在 core.log 里
+        }
+    }
+
+    private func coreRequest(_ method: String, _ data: Data, _ reply: @escaping (Encodable) -> Void) {
+        guard method == "confirm.request", let c = try? JSONDecoder().decode(Confirmation.self, from: data) else {
+            reply(["ok": false])
+            return
+        }
+        reply(["ok": UI.confirm(c.title, c.body)])
+    }
+
+    private func notificationAction(_ action: String, _ tunnel: String) {
+        guard let t = snapshot?.tunnels.first(where: { $0.name == tunnel }) else { return }
+        switch action {
+        case "login":
+            if let g = snapshot?.groups.first(where: { $0.tunnels.contains(t.id) }) { login(g.profile) }
+        case "force-connect":
+            connect(t, force: true)
+        default:
+            break
+        }
+    }
+
+    // MARK: - 状态
+
+    private func refresh() {
+        core.call("state.get", as: StateResult.self) { [weak self] r in
+            guard let self, case .success(let s) = r else { return }
+            self.snapshot = s.state
+            self.selfCheck = s.selfCheck
+            self.rebuild()
+            for t in s.state.tunnels {
+                self.core.call("tunnel.info", ["id": t.id], as: ConnectInfo.self) { [weak self] r in
+                    if case .success(let info) = r { self?.infos[t.id] = info }
+                }
+            }
+        }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) { refresh() }
+
+    private func updateIcon() {
+        let connected = snapshot?.tunnels.contains { $0.state == "connected" } ?? false
+        let name = connected ? "point.3.filled.connected.trianglepath.dotted" : "point.3.connected.trianglepath.dotted"
+        let img = NSImage(systemSymbolName: name, accessibilityDescription: "SSM Tunnel")
+        img?.isTemplate = true
+        statusItem.button?.image = img
+        if coreDown != nil {
+            statusItem.button?.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "SSM Tunnel")
+        }
+    }
+
+    // MARK: - 菜单
+
+    private func rebuild() {
+        updateIcon()
+        menu.removeAllItems()
+        if let down = coreDown {
+            menu.addItem(ActionItem("⚠ \(down)", nil))
+            menu.addItem(ActionItem("重新启动") { [weak self] in self?.startCore() })
+            menu.addItem(ActionItem("打开日志目录") { NSWorkspace.shared.open(CoreClient.logDir) })
+            menu.addItem(.separator())
+            menu.addItem(ActionItem("退出", key: "q") { NSApp.terminate(nil) })
+            return
+        }
+        guard let snap = snapshot else {
+            menu.addItem(ActionItem("正在启动…", nil))
+            menu.addItem(ActionItem("退出", key: "q") { NSApp.terminate(nil) })
+            return
+        }
+
+        // 自检和配置错误放在菜单顶部（4.9）。
+        for w in selfCheck?.warnings ?? [] { menu.addItem(ActionItem("⚠ \(w)", nil)) }
+        if let err = snap.config.error {
+            let item = ActionItem("⚠ 配置有错误，仍使用上一份配置") { [weak self] in self?.editConfig() }
+            item.toolTip = err
+            menu.addItem(item)
+        }
+
+        addAccounts(snap)
+        menu.addItem(.separator())
+        let byID = Dictionary(uniqueKeysWithValues: snap.tunnels.map { ($0.id, $0) })
+        for g in snap.groups {
+            menu.addItem(UI.header("\(g.profile) · \(g.region)"))
+            for id in g.tunnels { if let t = byID[id] { menu.addItem(tunnelItem(t)) } }
+            menu.addItem(ActionItem("刷新实例列表") { [weak self] in self?.scan(g.profile) })
+            menu.addItem(.separator())
+        }
+        if snap.groups.isEmpty {
+            menu.addItem(ActionItem("配置里还没有隧道：登录 profile 后会扫描实例", nil))
+            menu.addItem(.separator())
+        }
+        menu.addItem(sshKeyMenu(snap))
+        menu.addItem(sshConfigMenu())
+        menu.addItem(.separator())
+        menu.addItem(ActionItem("全部断开") { [weak self] in self?.core.call("tunnel.disconnectAll", as: Empty.self) { _ in } })
+        menu.addItem(ActionItem("编辑配置", key: "e") { [weak self] in self?.editConfig() })
+        menu.addItem(ActionItem("重新加载", key: "r") { [weak self] in self?.core.call("config.reload", as: Empty.self) { _ in } })
+        menu.addItem(ActionItem("打开日志目录") { NSWorkspace.shared.open(CoreClient.logDir) })
+        menu.addItem(ActionItem("关于 SSM Tunnel") { [weak self] in self?.about() })
+        menu.addItem(ActionItem("退出", key: "q") { NSApp.terminate(nil) })
+    }
+
+    private func addAccounts(_ snap: Snapshot) {
+        menu.addItem(UI.header("账号"))
+        for a in snap.accounts {
+            let right: String
+            let mark: (String, NSColor)
+            if !a.allowed {
+                // 不可用的 profile 灰显并写明原因，不要直接隐藏（4.2）。
+                mark = ("✗", .tertiaryLabelColor)
+                right = a.reason ?? "不可用"
+            } else if a.loggedIn {
+                mark = ("✓", .systemGreen)
+                right = ["已登录", a.expiresIn].compactMap { $0 }.joined(separator: " · ")
+            } else {
+                mark = ("✗", .systemRed)
+                right = "未登录 · 登录…"
+            }
+            let item = ActionItem("", a.allowed && !a.loggedIn ? { [weak self] in self?.login(a.profile) } : nil)
+            if a.allowed && a.loggedIn {
+                let sub = NSMenu()
+                sub.addItem(ActionItem("重新登录") { [weak self] in self?.login(a.profile) })
+                sub.addItem(ActionItem("注销") { [weak self] in
+                    self?.core.call("profile.logout", ["profile": a.profile], as: Empty.self) { _ in self?.refresh() }
+                })
+                item.submenu = sub
+                item.isEnabled = true
+            }
+            item.attributedTitle = UI.row([
+                (mark.0, NSFont.menuFont(ofSize: 0), mark.1),
+                (a.profile, UI.bold, a.allowed ? .labelColor : .tertiaryLabelColor),
+                (a.accountId ?? "", UI.mono, .secondaryLabelColor),
+                (right, UI.small, a.allowed ? .secondaryLabelColor : .tertiaryLabelColor),
+            ], tabs: [18, 140, 250])
+            menu.addItem(item)
+        }
+        let auto = ActionItem("启动时自动登录") { [weak self] in
+            self?.core.call("settings.set", ["key": "autoLogin", "value": snap.autoLogin ? "false" : "true"], as: Empty.self) { _ in self?.refresh() }
+        }
+        auto.state = snap.autoLogin ? .on : .off
+        menu.addItem(auto)
+    }
+
+    private func tunnelItem(_ t: TunnelStatus) -> NSMenuItem {
+        let item = NSMenuItem()
+        item.image = UI.stateIcon(t.state)
+        let target = infos[t.id]?.target ?? String(t.id.split(separator: "/").last?.split(separator: ":").first ?? "")
+        let short = target.count > 6 ? String(target.prefix(6)) + "…" : target
+        var status = UI.stateText(t)
+        if t.rdpReady == true { status = "RDP 凭据已就绪" + (status.isEmpty ? "" : " · " + status) }
+        item.attributedTitle = UI.row([
+            (t.name, UI.bold, .labelColor),
+            (short, UI.mono, .secondaryLabelColor),
+            (t.state == "connected" || t.state == "disconnected" ? "127.0.0.1:\(t.localPort)" : "", UI.mono, .labelColor),
+            (status, UI.small, t.state == "error" ? .systemOrange : .secondaryLabelColor),
+        ], tabs: [110, 180, 310])
+        if let err = t.lastError, !err.isEmpty { item.toolTip = err }
+
+        let sub = NSMenu()
+        sub.autoenablesItems = false
+        let running = ["connected", "connecting", "retrying"].contains(t.state)
+        if running {
+            sub.addItem(ActionItem("断开") { [weak self] in
+                self?.core.call("tunnel.disconnect", ["id": t.id], as: Empty.self) { _ in }
+            })
+        } else {
+            sub.addItem(ActionItem("连接") { [weak self] in self?.connect(t, force: t.state == "no_access") })
+        }
+        sub.addItem(infoMenuItem(t))
+        sub.addItem(ActionItem("详情…") { [weak self] in self?.details(t) })
+        let kind = infos[t.id]?.kind
+        if kind == "ssh" {
+            sub.addItem(ActionItem("清除主机密钥记录") { [weak self] in self?.forgetHostKey(t) })
+        }
+        if kind == "rdp" {
+            if t.rdpReady == true {
+                sub.addItem(ActionItem("复制 RDP 密码") { [weak self] in
+                    // 界面拿不到明文：由 core 自己写剪贴板（4.11）。
+                    self?.core.call("tunnel.copySecret", ["id": t.id], as: Empty.self) { r in
+                        if case .failure(let e) = r { UI.inform("复制失败", e.localizedDescription, style: .warning) }
+                    }
+                })
+            }
+            sub.addItem(ActionItem("删除这台实例上的 ssmt-* 账号…") { [weak self] in self?.rdpForget(t) })
+        }
+        item.submenu = sub
+        return item
+    }
+
+    /// 连接信息：每一项点击即可复制（4.10.1）。全部来自 core 校验过的配置，只复制、不执行。
+    private func infoMenuItem(_ t: TunnelStatus) -> NSMenuItem {
+        let item = NSMenuItem(title: "连接信息", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        sub.autoenablesItems = false
+        guard let info = infos[t.id] else {
+            sub.addItem(ActionItem("加载中…", nil))
+            item.submenu = sub
+            return item
+        }
+        sub.addItem(UI.header("点击任意一项即可复制"))
+        for it in info.items {
+            let row = ActionItem("") { UI.copy(it.value) }
+            row.attributedTitle = UI.row([(it.label, NSFont.menuFont(ofSize: 0), .secondaryLabelColor),
+                                          (it.value, UI.mono, .labelColor)], tabs: [100])
+            if let n = it.note { row.toolTip = n }
+            sub.addItem(row)
+        }
+        if let remark = info.remark { sub.addItem(UI.header(remark)) }
+        sub.addItem(.separator())
+        sub.addItem(ActionItem("复制全部") { UI.copy(Self.infoText(info)) })
+        item.submenu = sub
+        return item
+    }
+
+    static func infoText(_ info: ConnectInfo) -> String {
+        var s = "\(info.tunnel)（\(info.profile) · \(info.region) · \(info.target)）\n"
+        for it in info.items { s += "\(it.label)  \(it.value)\n" }
+        if let r = info.remark { s += r + "\n" }
+        return s
+    }
+
+    private func sshKeyMenu(_ snap: Snapshot) -> NSMenuItem {
+        let item = NSMenuItem(title: "SSH 密钥", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        sub.autoenablesItems = false
+        if let k = snap.sshKey {
+            sub.addItem(ActionItem(k.fingerprint, nil))
+            sub.addItem(ActionItem("复制公钥") { UI.copy(k.publicKey) })
+            sub.addItem(ActionItem("轮换…") { [weak self] in
+                guard UI.confirm("轮换 app 管理的 SSH 密钥？",
+                                 "实例上不保存公钥，不需要去实例上做任何事；已建立的 SSH 连接不受影响。\nTermius 这类把私钥导入自己密钥库的工具，轮换后需要重新导入。",
+                                 ok: "轮换") else { return }
+                self?.core.call("sshkey.rotate", as: KeyInfo.self) { r in
+                    switch r {
+                    case .success(let k): UI.inform("已轮换", "新指纹 \(k.fingerprint)")
+                    case .failure(let e): UI.inform("轮换失败", e.localizedDescription, style: .warning)
+                    }
+                    self?.refresh()
+                }
+            })
+        } else {
+            sub.addItem(ActionItem("还没有生成（第一次连接 SSH 隧道时自动生成）", nil))
+            sub.addItem(ActionItem("现在生成") { [weak self] in
+                self?.core.call("sshkey.generate", as: KeyInfo.self) { _ in self?.refresh() }
+            })
+        }
+        sub.addItem(ActionItem("打开目录") {
+            NSWorkspace.shared.open(CoreClient.home.appendingPathComponent(".ssh/ssm-tunnel"))
+        })
+        item.submenu = sub
+        return item
+    }
+
+    private func sshConfigMenu() -> NSMenuItem {
+        let item = NSMenuItem(title: "SSH 配置", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        sub.autoenablesItems = false
+        // app 不修改用户的 ~/.ssh/config，只提供 Include 行让用户自己添加（4.10.2）。
+        sub.addItem(ActionItem("复制 Include 行") {
+            UI.copy("Include ~/.ssh/ssm-tunnel/ssh_config")
+            UI.inform("已复制", "把它加到 ~/.ssh/config 的开头（第一个 Host 块之前），否则会被前面的 Host 块吞掉。")
+        })
+        sub.addItem(ActionItem("打开 ssh_config") {
+            UI.openInEditor(CoreClient.home.appendingPathComponent(".ssh/ssm-tunnel/ssh_config").path)
+        })
+        sub.addItem(.separator())
+        sub.addItem(ActionItem("清理 known_hosts…") { [weak self] in self?.hostKeyBatch("stale") })
+        sub.addItem(ActionItem("清除全部主机密钥记录…") { [weak self] in self?.hostKeyBatch("all") })
+        item.submenu = sub
+        return item
+    }
+
+    // MARK: - 操作
+
+    private func login(_ profile: String) {
+        let hadTunnels = snapshot?.groups.contains { $0.profile == profile } ?? false
+        core.call("profile.login", ["profile": profile], as: [String: String].self) { [weak self] r in
+            switch r {
+            case .success:
+                self?.refresh()
+                // 首次登录、配置里还没有它的隧道时，触发实例发现（4.3）。
+                if !hadTunnels { self?.scan(profile) }
+            case .failure(let e):
+                UI.inform("\(profile) 登录失败", e.localizedDescription, style: .warning)
+            }
+        }
+    }
+
+    private func connect(_ t: TunnelStatus, force: Bool) {
+        core.call("tunnel.connect", ["id": t.id, "force": force], as: Empty.self) { r in
+            if case .failure(let e) = r { UI.inform("连接失败", e.localizedDescription, style: .warning) }
+        }
+    }
+
+    private func scan(_ profile: String) {
+        core.call("discovery.scan", ["profile": profile], as: ScanView.self) { [weak self] r in
+            switch r {
+            case .success(let v):
+                let wc = ScanWindowController(scan: v) { ids in
+                    self?.core.call("discovery.apply", ["scanId": v.scanId, "instanceIds": ids], as: [String: Int].self) { r in
+                        if case .failure(let e) = r { UI.inform("写入失败", e.localizedDescription, style: .warning) }
+                        self?.refresh()
+                    }
+                }
+                self?.scanWindow = wc
+                NSApp.activate(ignoringOtherApps: true)
+                wc.showWindow(nil)
+            case .failure(let e):
+                UI.inform("扫描失败", e.localizedDescription, style: .warning)
+            }
+        }
+    }
+
+    private func details(_ t: TunnelStatus) {
+        let info = infos[t.id]
+        var lines = ["实例 ID  \(info?.target ?? "")", "Region   \(info?.region ?? "")", "Profile  \(info?.profile ?? "")",
+                     "状态     \(UI.stateText(t).isEmpty ? t.state : UI.stateText(t))"]
+        if let r = t.reason, !r.isEmpty { lines.append("原因     \(r)") }
+        if let e = t.lastError, !e.isEmpty { lines.append("最近一次错误\n\(e)") }
+        for w in info?.warnings ?? [] { lines.append("注意：\(w)") }
+        UI.inform(t.name, lines.joined(separator: "\n"))
+    }
+
+    private func forgetHostKey(_ t: TunnelStatus) {
+        core.call("hostkey.forget", ["scope": "tunnel", "id": t.id], as: HostKeyView.self) { r in
+            switch r {
+            case .success(let v):
+                UI.inform(v.entries.isEmpty ? "没有这台实例的记录" : "已清除 \(v.entries.count) 条主机密钥记录",
+                          v.backup.map { "原文件备份在 \($0)" } ?? "")
+            case .failure(let e):
+                UI.inform("清除失败", e.localizedDescription, style: .warning)
+            }
+        }
+    }
+
+    /// 清理 known_hosts：先列出将要删除的条目让用户确认，完成后报告删了几条（4.6）。
+    private func hostKeyBatch(_ scope: String) {
+        core.call("hostkey.preview", ["scope": scope], as: HostKeyView.self) { [weak self] r in
+            guard case .success(let v) = r else {
+                if case .failure(let e) = r { UI.inform("预览失败", e.localizedDescription, style: .warning) }
+                return
+            }
+            let skipped = (v.skipped ?? [:]).map { "\($0.key)：\($0.value)" }.joined(separator: "\n")
+            if v.entries.isEmpty {
+                UI.inform("无需清理", skipped.isEmpty ? "\(v.path) 里没有要删除的记录" : "以下 profile 没能扫描：\n\(skipped)")
+                return
+            }
+            var body = v.entries.map { "第 \($0.line) 行  \($0.host)  \($0.keyType)" }.joined(separator: "\n")
+            if v.hashed > 0 { body += "\n\n另有 \(v.hashed) 条哈希形式的记录无法判断归属，需要时请手工处理。" }
+            guard UI.confirm("将从 \(v.path) 删除 \(v.entries.count) 条记录", body, ok: "删除") else { return }
+            self?.core.call("hostkey.forget", ["scope": scope], as: HostKeyView.self) { r in
+                switch r {
+                case .success(let done): UI.inform("已删除 \(done.entries.count) 条记录", done.backup.map { "原文件备份在 \($0)" } ?? "")
+                case .failure(let e): UI.inform("清理失败", e.localizedDescription, style: .warning)
+                }
+            }
+        }
+    }
+
+    /// 删除账号是破坏性操作：每次都要确认，并列出待删的账号名（4.11）。
+    private func rdpForget(_ t: TunnelStatus) {
+        core.call("rdp.list", ["id": t.id], as: [String: [String]].self) { [weak self] r in
+            switch r {
+            case .success(let v):
+                let users = v["users"] ?? []
+                if users.isEmpty {
+                    UI.inform("这台实例上没有 ssmt- 账号")
+                    return
+                }
+                guard UI.confirm("删除 \(t.name) 上的 \(users.count) 个账号？",
+                                 users.joined(separator: "\n") + "\n\n只删 ssmt- 前缀的账号。", ok: "删除") else { return }
+                self?.core.call("rdp.forget", ["id": t.id, "users": users], as: [String: [String]].self) { r in
+                    switch r {
+                    case .success(let d): UI.inform("已删除 \(d["deleted"]?.count ?? 0) 个账号")
+                    case .failure(let e): UI.inform("删除失败", e.localizedDescription, style: .warning)
+                    }
+                }
+            case .failure(let e):
+                UI.inform("列出账号失败", e.localizedDescription, style: .warning)
+            }
+        }
+    }
+
+    private func editConfig() {
+        core.call("config.path", as: [String: String].self) { r in
+            guard case .success(let v) = r, let path = v["path"] else { return }
+            if !FileManager.default.fileExists(atPath: path) {
+                // 界面不写配置文件：配置由实例发现生成，或者用户自己创建。
+                UI.inform("配置文件还不存在", "\(path)\n\n登录一个 profile 并刷新实例列表，确认后会自动生成。")
+                return
+            }
+            UI.openInEditor(path)
+        }
+    }
+
+    private func about() {
+        NSApp.activate(ignoringOtherApps: true)
+        let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        let credits = NSAttributedString(string: "core（ssmt）\(coreVersion)\nsession-manager-plugin \(selfCheck?.pluginVersion ?? "未知")\n\(selfCheck?.plugin ?? "")")
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationVersion: app, .credits: credits])
+    }
+}
+
+/// 解析结构不固定的 JSON 结果（比如 hello 的 version）。
+struct AnyDecodable: Decodable {
+    let string: String?
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let s = try? c.decode(String.self) { string = s } else if let i = try? c.decode(Int.self) { string = String(i) } else { string = nil }
+    }
+}

@@ -1,7 +1,37 @@
 # macOS 界面（阶段 2）
 
-Swift · AppKit（`NSStatusItem` + `NSMenu`）+ SwiftUI 窗口，`LSUIElement`。
-以子进程运行 `ssmt serve --stdio`，通过 JSON-RPC 通信（设计文档 5.4）。
-界面不读写配置、不调用 AWS、不处理任何凭证或密钥。
+Swift · AppKit（`NSStatusItem` + `NSMenu`）+ SwiftUI 窗口，`LSUIElement`（不在 Dock 里显示）。
+以子进程运行 `Contents/Helpers/ssmt serve --stdio`，通过 JSON-RPC 通信，协议见 [`docs/rpc-protocol.md`](../../docs/rpc-protocol.md)。
+界面不读写配置、不调用 AWS、不处理任何凭证或密钥（设计文档 5.2）。
 
-打包：`SSM Tunnel.app/Contents/Helpers/` 下放 `ssmt` 和 `session-manager-plugin`，全部签名并公证。
+## 构建
+
+```sh
+make macos-app            # 产物在 build/SSM Tunnel.app（ad-hoc 签名）
+UNIVERSAL=1 make macos-app  # arm64 + x86_64
+```
+
+需要安装 Xcode。脚本用 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`，不改系统的 `xcode-select`。
+调试界面时可以直接用 Xcode 打开 `ui/macos/Package.swift`，并设置环境变量 `SSMT_PATH` 指向一个 `ssmt`。
+
+## 文件
+
+| 文件 | 内容 |
+|---|---|
+| `CoreClient.swift` | 启动 core、每行一条的 JSON-RPC、回复 `confirm.request`；core 的 stderr 写到 `~/Library/Logs/ssm-tunnel/core.log` |
+| `AppController.swift` | 菜单（4.4）：账号、按 profile · region 分组的隧道、连接信息、SSH 密钥、SSH 配置、底部操作；core 意外退出时提供"重新启动" |
+| `ScanWindow.swift` | 实例发现确认框（4.3），只追加勾选的新实例 |
+| `Notifier.swift` | 系统通知，带"重新登录""仍然尝试连接"按钮 |
+| `UI.swift` | 菜单项、图标、确认框等小工具 |
+
+## 打包
+
+`Contents/MacOS/SSMTunnel`（界面）、`Contents/Helpers/ssmt`（core）、`Contents/Helpers/session-manager-plugin`。
+plugin 优先用 `third_party/session-manager-plugin/` 里锁定的版本；开发构建时没有的话复制本机安装的那份，保留 AWS 自己的签名。
+正式分发要换成 Developer ID 签名并公证。
+
+## 尚未做
+
+- `tunnel.copySecret`：由 core 写剪贴板（设计文档 4.11），目前 core 返回"尚未实现"
+- 开机自启（`SMAppService`）
+- 菜单的交互只做过编译和启动验证，没有自动化 UI 测试

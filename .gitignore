@@ -8,3 +8,6 @@ dist/
 # 随 app 打包的 plugin 二进制不入库
 third_party/session-manager-plugin/*
 !third_party/session-manager-plugin/README.md
+
+# Swift Package Manager
+.build/
