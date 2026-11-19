@@ -18,12 +18,12 @@ mkdir -p "$OUT"
 # core 写剪贴板（4.11）用 cgo 调 NSPasteboard：交叉编译另一个架构时 Go 默认关掉 cgo，这里必须显式打开。
 export CGO_ENABLED=1
 if [[ "${UNIVERSAL:-}" == 1 ]]; then
-  (cd "$ROOT" && GOARCH=arm64 CC="clang -arch arm64" go build "${GOARGS[@]}" -o "$OUT/ssmt-arm64" ./cmd/ssmt \
-              && GOARCH=amd64 CC="clang -arch x86_64" go build "${GOARGS[@]}" -o "$OUT/ssmt-amd64" ./cmd/ssmt)
-  lipo -create -output "$OUT/ssmt" "$OUT/ssmt-arm64" "$OUT/ssmt-amd64" && rm "$OUT/ssmt-arm64" "$OUT/ssmt-amd64"
+  (cd "$ROOT" && GOARCH=arm64 CC="clang -arch arm64" go build "${GOARGS[@]}" -o "$OUT/.app-ssmt-arm64" ./cmd/ssmt \
+              && GOARCH=amd64 CC="clang -arch x86_64" go build "${GOARGS[@]}" -o "$OUT/.app-ssmt-amd64" ./cmd/ssmt)
+  lipo -create -output "$OUT/.app-ssmt" "$OUT/.app-ssmt-arm64" "$OUT/.app-ssmt-amd64" && rm "$OUT/.app-ssmt-arm64" "$OUT/.app-ssmt-amd64"
   SWIFTARCH=(--arch arm64 --arch x86_64)
 else
-  (cd "$ROOT" && go build "${GOARGS[@]}" -o "$OUT/ssmt" ./cmd/ssmt)
+  (cd "$ROOT" && go build "${GOARGS[@]}" -o "$OUT/.app-ssmt" ./cmd/ssmt)
   SWIFTARCH=()
 fi
 
@@ -35,7 +35,8 @@ echo "== 组装 $APP"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers"
 cp "$BIN/SSMTunnel" "$APP/Contents/MacOS/SSMTunnel"
-mv "$OUT/ssmt" "$APP/Contents/Helpers/ssmt"
+# 用临时文件名编译再移进 app 包，不动 make build 产出的命令行版 build/ssmt。
+mv "$OUT/.app-ssmt" "$APP/Contents/Helpers/ssmt"
 
 PLUGIN="$ROOT/third_party/session-manager-plugin/session-manager-plugin"
 if [[ ! -x "$PLUGIN" ]]; then
