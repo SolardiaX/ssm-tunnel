@@ -53,7 +53,17 @@ type Manager struct {
 	clipboard  *clipboard.Board
 	instances  map[string]InstanceInfo // 键是隧道标识
 	instCheck  map[string]time.Time    // 每个 profile 最近一次查询实例状态的时间
+
+	// now 和 checkIdentity 可以在测试里替换。
+	now           func() time.Time
+	checkIdentity func(ctx context.Context, p auth.Profile) (*auth.Identity, error)
 }
+
+// 运行期间的静默续期（4.2）。
+const (
+	RenewCheckEvery = time.Minute
+	RenewBefore     = 5 * time.Minute // 剩不到这么久就续期
+)
 
 // InstanceRefreshEvery 是定时查询实例状态的间隔（只针对已登录的 profile）。
 const InstanceRefreshEvery = 5 * time.Minute
@@ -68,7 +78,8 @@ func NewManager(env *Env, cfgPath string, h Hooks) *Manager {
 	m := &Manager{env: env, cfgPath: cfgPath, SSOOutput: os.Stderr,
 		runs: map[string]*run{}, status: map[string]TunnelStatus{},
 		identities: map[string]*auth.Identity{}, scans: map[string]*ScanResult{}, clipboard: &clipboard.Board{},
-		instances: map[string]InstanceInfo{}, instCheck: map[string]time.Time{}}
+		instances: map[string]InstanceInfo{}, instCheck: map[string]time.Time{},
+		now: time.Now, checkIdentity: auth.CheckIdentity}
 	data, err := os.ReadFile(cfgPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		data, err = nil, nil
@@ -142,6 +153,64 @@ func (m *Manager) refreshInstances(ctx context.Context, profile string) {
 	}
 }
 
+// renewLoop 定时检查已登录 profile 的凭证。
+func (m *Manager) renewLoop(ctx context.Context) {
+	t := time.NewTicker(RenewCheckEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			m.renewOnce(ctx)
+		}
+	}
+}
+
+// renewOnce 是运行期间的静默续期（4.2）：开了自动登录时，凭证剩不到 RenewBefore 就静默续期
+// （SSO 用缓存的刷新令牌、credential_process 重新运行，**绝不打开浏览器**）；失败、或者没开自动登录而已经过期，
+// 就把账号标成未登录。都不发通知：只在凭证过期导致某个操作真的失败时才通知，避免定时提醒式的噪音。
+// 判断用墙钟差值，睡眠醒来后也正确（4.12）。
+func (m *Manager) renewOnce(ctx context.Context) {
+	st, _ := state.Load(m.env.StateDir)
+	now := m.now()
+	m.mu.Lock()
+	due := map[string]*auth.Identity{}
+	for name, id := range m.identities {
+		if id.CanExpire && !id.Expires.IsZero() && id.Expires.Sub(now) < RenewBefore {
+			due[name] = id
+		}
+	}
+	m.mu.Unlock()
+	for name, id := range due {
+		expired := !id.Expires.After(now)
+		if st.AutoLogin {
+			if p, ok := auth.Find(m.env.Profiles, name); ok && p.Allowed {
+				cctx, cancel := context.WithTimeout(ctx, auth.IdentityTimeout)
+				fresh, err := m.checkIdentity(cctx, p)
+				cancel()
+				if err == nil {
+					m.setIdentity(name, fresh)
+					if m.env.Log != nil {
+						m.env.Log.Info("凭证已静默续期", "profile", name, "expires", fresh.Expires)
+					}
+					continue
+				}
+				if m.env.Log != nil {
+					m.env.Log.Warn("静默续期失败", "profile", name, "err", err)
+				}
+				expired = true // 续不上：不等到点，直接标成未登录，免得菜单显示"已登录"误导人
+			}
+		}
+		if expired {
+			m.mu.Lock()
+			delete(m.identities, name)
+			m.mu.Unlock()
+			m.hooks.emit(Event{AccountsChanged: true})
+		}
+	}
+}
+
 // refreshLoggedIn 在后台刷新所有已登录 profile 的实例状态。
 func (m *Manager) refreshLoggedIn() {
 	m.mu.Lock()
@@ -189,6 +258,7 @@ func (m *Manager) Run(ctx context.Context) {
 	StartupCleanup(ctx, m.env.StateDir, m.hooks)
 	RegenSSHConfig(m.config(), m.hooks)
 	go m.refreshLoop(ctx)
+	go m.renewLoop(ctx)
 	if err := m.watcher.Run(ctx); err != nil && ctx.Err() == nil {
 		m.hooks.emit(Event{Level: Warn, Text: "配置文件监听失败，改了配置请手动重新加载：" + err.Error()})
 	}
