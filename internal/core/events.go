@@ -46,6 +46,10 @@ type TunnelStatus struct {
 	LastError  string `json:"lastError,omitempty"`
 	RDPUser    string `json:"rdpUser,omitempty"`
 	RDPReady   bool   `json:"rdpReady,omitempty"`
+	// LastKeyPush 是最近一次推送公钥的时间（RFC 3339），菜单"详情"里显示（4.4）。
+	LastKeyPush string `json:"lastKeyPush,omitempty"`
+	// Instance 是实例的状态（离线、未注册、已不存在、旧版 agent），没查过时为 nil。
+	Instance *InstanceInfo `json:"instance,omitempty"`
 }
 
 // Confirmation 是需要用户确认的操作（4.4 第 12 条：会修改实例的操作要确认）。

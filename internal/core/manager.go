@@ -15,6 +15,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	"github.com/aws/aws-sdk-go-v2/service/ssm"
+
 	"ssm-tunnel/internal/auth"
 	"ssm-tunnel/internal/clipboard"
 	"ssm-tunnel/internal/config"
@@ -48,7 +51,12 @@ type Manager struct {
 	identities map[string]*auth.Identity
 	scans      map[string]*ScanResult
 	clipboard  *clipboard.Board
+	instances  map[string]InstanceInfo // 键是隧道标识
+	instCheck  map[string]time.Time    // 每个 profile 最近一次查询实例状态的时间
 }
+
+// InstanceRefreshEvery 是定时查询实例状态的间隔（只针对已登录的 profile）。
+const InstanceRefreshEvery = 5 * time.Minute
 
 type run struct {
 	cancel context.CancelFunc
@@ -59,7 +67,8 @@ type run struct {
 func NewManager(env *Env, cfgPath string, h Hooks) *Manager {
 	m := &Manager{env: env, cfgPath: cfgPath, SSOOutput: os.Stderr,
 		runs: map[string]*run{}, status: map[string]TunnelStatus{},
-		identities: map[string]*auth.Identity{}, scans: map[string]*ScanResult{}, clipboard: &clipboard.Board{}}
+		identities: map[string]*auth.Identity{}, scans: map[string]*ScanResult{}, clipboard: &clipboard.Board{},
+		instances: map[string]InstanceInfo{}, instCheck: map[string]time.Time{}}
 	data, err := os.ReadFile(cfgPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		data, err = nil, nil
@@ -81,8 +90,91 @@ func NewManager(env *Env, cfgPath string, h Hooks) *Manager {
 func (m *Manager) setIdentity(profile string, id *auth.Identity) {
 	m.mu.Lock()
 	m.identities[profile] = id
+	recent := time.Since(m.instCheck[profile]) < time.Minute
 	m.mu.Unlock()
 	m.hooks.emit(Event{AccountsChanged: true})
+	if !recent {
+		go m.refreshInstances(context.Background(), profile)
+	}
+}
+
+// refreshInstances 查询配置里这个 profile 下所有实例的状态，按 region 分组，每个 region 两个只读 API。
+func (m *Manager) refreshInstances(ctx context.Context, profile string) {
+	m.mu.Lock()
+	m.instCheck[profile] = time.Now()
+	m.mu.Unlock()
+	byRegion := map[string][]*config.Tunnel{}
+	for _, t := range m.config().Tunnels() {
+		if t.Profile == profile {
+			byRegion[t.Region] = append(byRegion[t.Region], t)
+		}
+	}
+	changed := false
+	for region, ts := range byRegion {
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		awsCfg, err := auth.LoadConfig(cctx, profile, region)
+		var got map[string]InstanceInfo
+		if err == nil {
+			var targets []string
+			for _, t := range ts {
+				targets = append(targets, t.Target)
+			}
+			got, err = FetchInstances(cctx, InstanceAPIs{EC2: ec2.NewFromConfig(awsCfg), SSM: ssm.NewFromConfig(awsCfg)}, targets)
+		}
+		cancel()
+		if err != nil {
+			if m.env.Log != nil {
+				m.env.Log.Warn("查询实例状态失败", "profile", profile, "region", region, "err", err)
+			}
+			continue
+		}
+		m.mu.Lock()
+		for _, t := range ts {
+			if info, ok := got[t.Target]; ok {
+				m.instances[t.ID().String()] = info
+				changed = true
+			}
+		}
+		m.mu.Unlock()
+	}
+	if changed {
+		m.emitAll()
+	}
+}
+
+// refreshLoggedIn 在后台刷新所有已登录 profile 的实例状态。
+func (m *Manager) refreshLoggedIn() {
+	m.mu.Lock()
+	var profiles []string
+	for p := range m.identities {
+		profiles = append(profiles, p)
+	}
+	m.mu.Unlock()
+	for _, p := range profiles {
+		go m.refreshInstances(context.Background(), p)
+	}
+}
+
+// refreshLoop 定时刷新已登录 profile 的实例状态。
+func (m *Manager) refreshLoop(ctx context.Context) {
+	t := time.NewTicker(InstanceRefreshEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			m.mu.Lock()
+			var profiles []string
+			for p := range m.identities {
+				profiles = append(profiles, p)
+			}
+			m.mu.Unlock()
+			for _, p := range profiles {
+				m.refreshInstances(ctx, p)
+			}
+		}
+	}
 }
 
 func (m *Manager) configOptions() config.Options {
@@ -96,6 +188,7 @@ func (m *Manager) configOptions() config.Options {
 func (m *Manager) Run(ctx context.Context) {
 	StartupCleanup(ctx, m.env.StateDir, m.hooks)
 	RegenSSHConfig(m.config(), m.hooks)
+	go m.refreshLoop(ctx)
 	if err := m.watcher.Run(ctx); err != nil && ctx.Err() == nil {
 		m.hooks.emit(Event{Level: Warn, Text: "配置文件监听失败，改了配置请手动重新加载：" + err.Error()})
 	}
@@ -138,6 +231,9 @@ func (m *Manager) onConfigEvent(e config.Event) {
 	}
 	if e.Diff.SSHConfigAffected {
 		RegenSSHConfig(e.Config, m.hooks)
+	}
+	if len(e.Diff.Added) > 0 {
+		m.refreshLoggedIn() // 新加的隧道还没有实例状态
 	}
 	m.hooks.emit(Event{Notify: true, Text: "配置已重新加载：" + e.Diff.Summary()})
 	m.emitAll()
@@ -206,6 +302,10 @@ func (m *Manager) Snapshot() Snapshot {
 	for k, v := range m.status {
 		status[k] = v
 	}
+	instances := make(map[string]InstanceInfo, len(m.instances))
+	for k, v := range m.instances {
+		instances[k] = v
+	}
 	m.mu.Unlock()
 
 	st, _ := state.Load(m.env.StateDir)
@@ -239,6 +339,9 @@ func (m *Manager) Snapshot() Snapshot {
 			}
 		}
 		s.Name, s.LocalPort = t.Name, t.LocalPort
+		if info, ok := instances[tid]; ok {
+			s.Instance = &info
+		}
 		snap.Tunnels = append(snap.Tunnels, s)
 		key := t.Profile + "\x00" + t.Region
 		if groups[key] == nil {
@@ -288,9 +391,18 @@ func (m *Manager) Connect(id string, opts ConnectOptions) error {
 	h := m.hooks
 	h.Emit = func(e Event) {
 		if e.Status != nil {
+			// 合并实例状态和上一次推送公钥的时间：Connect 只知道隧道本身，事件直接转给界面会把它们覆盖掉。
+			s := *e.Status
 			m.mu.Lock()
-			m.status[id] = *e.Status
+			if s.LastKeyPush == "" {
+				s.LastKeyPush = m.status[id].LastKeyPush
+			}
+			if info, ok := m.instances[id]; ok {
+				s.Instance = &info
+			}
+			m.status[id] = s
 			m.mu.Unlock()
+			e.Status = &s
 		}
 		m.hooks.emit(e)
 	}
@@ -525,6 +637,7 @@ func (m *Manager) Apply(scanID string, instanceIDs []string) (int, error) {
 	m.mu.Unlock()
 	RegenSSHConfig(newCfg, m.hooks)
 	m.emitAll()
+	go m.refreshInstances(context.Background(), res.Profile)
 	return n, nil
 }
 

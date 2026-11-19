@@ -48,6 +48,19 @@ struct TunnelStatus: Decodable {
     var lastError: String?
     var rdpUser: String?
     var rdpReady: Bool?
+    var lastKeyPush: String?
+    var instance: InstanceInfo?
+}
+
+/// 实例的状态（4.4 的 ⊘ ⚠ ①）。PingStatus 是 SSM 的缓存值，只是提示，不是保证。
+struct InstanceInfo: Decodable {
+    var gone: Bool?
+    var state: String?
+    var registered: Bool?
+    var pingStatus: String?
+    var agentVersion: String?
+    var oldAgent: Bool?
+    var platform: String?
 }
 
 struct Group: Decodable {

@@ -87,7 +87,16 @@
   "reason": "",               // 结束或重试的原因（人话）
   "lastError": "",            // 只有算错误的原因才有
   "rdpUser": "ssmt-alice",    // 开了凭据下发、已经下发成功时
-  "rdpReady": true            // 菜单显示"•••••••• 已就绪"，界面看不到明文
+  "rdpReady": true,           // 菜单显示"•••••••• 已就绪"，界面看不到明文
+  "lastKeyPush": "2026-11-19T13:40:11+08:00",  // 最近一次推送公钥的时间
+  "instance": {               // 实例的状态；没查过时没有这个字段。登录、连接、扫描成功时和每 5 分钟查一次
+    "gone": false,            // EC2 里已经没有这台实例（或已终止）
+    "state": "running",       // EC2 状态
+    "registered": true,       // 是否注册到了 SSM
+    "pingStatus": "Online",   // SSM 的缓存值，只是提示，不是保证
+    "agentVersion": "3.3.4793.0", "oldAgent": false,   // oldAgent：低于 3.0.222，只支持单条连接
+    "platform": "Ubuntu 24.04", "checkedAt": "…"
+  }
 }
 
 // SelfCheck
@@ -118,7 +127,7 @@
 
 `Info` 的字段见 `internal/connectinfo`。
 
-`state` 与菜单图标的对应（4.4）：`connected` ●、`disconnected` ○、`idle` ◌ 已空闲断开、`server_idle` ◌ 服务端空闲断开（要和本地空闲断开区分显示，4.7）、`error` ⚠、`no_access` ⊗、`retrying` 显示"重试中"。实例离线（⊘）、未注册到 SSM（⚠）、旧版 agent（①）来自实例发现的结果，以后加进快照。
+`state` 与菜单图标的对应（4.4）：`connected` ●、`disconnected` ○、`idle` ◌ 已空闲断开、`server_idle` ◌ 服务端空闲断开（要和本地空闲断开区分显示，4.7）、`error` ⚠、`no_access` ⊗、`retrying` 显示"重试中"。隧道没在运行时，`instance` 里的问题优先显示：已不存在 > 已停止 > 未注册到 SSM（⚠）> 离线（⊘）；`oldAgent` 在任何状态下都加上 ①。
 
 ## 错误码
 

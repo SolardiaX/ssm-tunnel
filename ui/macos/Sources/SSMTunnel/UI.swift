@@ -44,6 +44,29 @@ enum UI {
         }
     }
 
+    /// 菜单行的图标和文字（4.4）。隧道在运行时显示隧道状态；没在运行时，实例层面的问题优先：
+    /// 已不存在 > 已停止 > 未注册到 SSM > 离线 > 隧道自己的状态（无权连接、空闲断开、出错……）。
+    static func display(_ t: TunnelStatus) -> (icon: NSImage?, text: String, color: NSColor, dim: Bool) {
+        let running = ["connected", "connecting", "retrying"].contains(t.state)
+        if !running, let i = t.instance {
+            if i.gone == true { return (symbol("nosign", .tertiaryLabelColor), "实例已不存在", .tertiaryLabelColor, true) }
+            if i.state == "stopped" { return (symbol("slash.circle", .systemGray), "实例已停止", .secondaryLabelColor, true) }
+            if i.registered == false { return (symbol("exclamationmark.triangle.fill", .systemOrange), "未注册到 SSM", .systemRed, false) }
+            if let p = i.pingStatus, p != "Online" { return (symbol("slash.circle", .systemGray), "实例离线", .secondaryLabelColor, true) }
+        }
+        let color: NSColor = t.state == "error" ? .systemOrange : (["idle", "server_idle"].contains(t.state) ? .systemYellow : .secondaryLabelColor)
+        return (stateIcon(t.state), stateText(t), color, t.state == "no_access")
+    }
+
+    /// 实例离线或未注册时，连接前要提醒（PingStatus 是缓存值，提供"仍然尝试连接"，4.5）。
+    static func offlineReason(_ t: TunnelStatus) -> String? {
+        guard let i = t.instance, i.gone != true else { return nil }
+        if i.state == "stopped" { return "实例已停止" }
+        if i.registered == false { return "实例没有注册到 SSM" }
+        if let p = i.pingStatus, p != "Online" { return "实例的 SSM Agent 状态是 \(p)" }
+        return nil
+    }
+
     static func stateText(_ t: TunnelStatus) -> String {
         switch t.state {
         case "connected": return t.active > 0 ? "\(t.active) 个连接" : "已连接"

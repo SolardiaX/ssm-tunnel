@@ -35,6 +35,7 @@ plugin 优先用 `third_party/session-manager-plugin/` 里锁定的版本；开�
 Debug 构建里有一个测试驱动（`SelfTest.swift`，`#if DEBUG`，发布构建里没有）。它用 `NSMenu.performActionForItem` 触发菜单项——和用户点击走同一条路径——检查菜单随状态的变化。两个场景：
 
 - `SSMT_UI_SELFTEST=<隧道名>`：菜单加载与连接信息 → 菜单打开期间刷新不清空菜单 → 通过菜单连接 → 账号区显示已登录 → 通过隧道 SSH，观察连接数 → 通过菜单断开 → 通过菜单退出（应在 core 收尾后立刻退出）。
+- `SSMT_UI_SELFTEST=@instances`：实例状态。配置里放一台正常的实例和一台不存在的实例（`gone-box`，随便写一个实例 ID），状态文件里预置自动登录（`{"logged_in_profiles":["<profile>"],"auto_login":true}`）。检查所有隧道都拿到实例状态、不存在的实例显示"实例已不存在"且不能连接。只读查询，不建立会话。
 - `SSMT_UI_SELFTEST=@empty`：配置里还没有隧道（新用户的初始状态，配置文件不存在或 profile 下没有隧道）。启动瞬间菜单不为空、快照能正常加载、菜单提示"配置里还没有隧道"、通过菜单退出。不连 AWS 实例。
 
 两个场景开头都会检查"启动瞬间菜单不为空"：空菜单 AppKit 根本不会显示，用户点了图标没反应。

@@ -315,6 +315,8 @@ func tunnelEvent(e tunnel.Event, say func(Level, bool, string, ...any), publish 
 		say(Info, false, "SSM 会话 %s 已建立", e.SessionID)
 	case tunnel.EventKeyPushed:
 		say(Info, false, "新连接 · 公钥已就绪 %s（45 秒内的连接复用同一次推送）", e.Fingerprint)
+		now := time.Now().Format(time.RFC3339)
+		publish(func(s *TunnelStatus) { s.LastKeyPush = now })
 	case tunnel.EventKeyPushFailed:
 		// 公钥推送失败要单独提示具体原因，不要让用户只看到 Permission denied (publickey)（4.6）。
 		say(Error, true, "公钥推送失败，已关闭这个连接：%v", e.Err)

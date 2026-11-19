@@ -335,16 +335,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func tunnelItem(_ t: TunnelStatus) -> NSMenuItem {
         let item = NSMenuItem()
-        item.image = UI.stateIcon(t.state)
+        let shown = UI.display(t)
+        item.image = shown.icon
         let target = infos[t.id]?.target ?? String(t.id.split(separator: "/").last?.split(separator: ":").first ?? "")
         let short = target.count > 6 ? String(target.prefix(6)) + "…" : target
-        var status = UI.stateText(t)
+        var status = shown.text
         if t.rdpReady == true { status = "RDP 凭据已就绪" + (status.isEmpty ? "" : " · " + status) }
+        if t.instance?.oldAgent == true { status += (status.isEmpty ? "" : " · ") + "① 仅支持单条连接" }
+        let healthy = ["connected", "disconnected"].contains(t.state) && !shown.dim && shown.text == UI.stateText(t)
         item.attributedTitle = UI.row([
-            (t.name, UI.bold, .labelColor),
+            (t.name, UI.bold, shown.dim ? .tertiaryLabelColor : .labelColor),
             (short, UI.mono, .secondaryLabelColor),
-            (t.state == "connected" || t.state == "disconnected" ? "127.0.0.1:\(t.localPort)" : "", UI.mono, .labelColor),
-            (status, UI.small, t.state == "error" ? .systemOrange : .secondaryLabelColor),
+            (healthy ? "127.0.0.1:\(t.localPort)" : "", UI.mono, .labelColor),
+            (status, UI.small, shown.color),
         ], tabs: [110, 180, 310])
         if let err = t.lastError, !err.isEmpty { item.toolTip = err }
 
@@ -356,7 +359,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.core.call("tunnel.disconnect", ["id": t.id], as: Empty.self) { _ in }
             })
         } else {
-            sub.addItem(ActionItem("连接") { [weak self] in self?.connect(t, force: t.state == "no_access") })
+            if t.instance?.gone != true {
+                sub.addItem(ActionItem("连接") { [weak self] in
+                    if let why = UI.offlineReason(t) {
+                        // PingStatus 是缓存值：实例也可能其实能连，提供"仍然尝试连接"，不能把用户堵死（4.5）。
+                        guard UI.confirm("\(why)，仍然尝试连接？", "这是 SSM 的缓存状态，实例也可能其实能连。", ok: "仍然连接") else { return }
+                        self?.connect(t, force: true)
+                    } else {
+                        self?.connect(t, force: t.state == "no_access")
+                    }
+                })
+            } else {
+                // 实例已不存在：配置里保留，由用户自己决定要不要删（4.3）。
+                sub.addItem(ActionItem("实例已不存在，可以在配置里删掉这条隧道", nil))
+            }
         }
         sub.addItem(infoMenuItem(t))
         sub.addItem(ActionItem("详情…") { [weak self] in self?.details(t) })
@@ -512,6 +528,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let info = infos[t.id]
         var lines = ["实例 ID  \(info?.target ?? "")", "Region   \(info?.region ?? "")", "Profile  \(info?.profile ?? "")",
                      "状态     \(UI.stateText(t).isEmpty ? t.state : UI.stateText(t))"]
+        if let i = t.instance {
+            if let p = i.platform, !p.trimmingCharacters(in: .whitespaces).isEmpty { lines.append("平台     \(p)") }
+            if let a = i.agentVersion, !a.isEmpty { lines.append("Agent    \(a)\(i.oldAgent == true ? "（低于 3.0.222，只支持单条连接）" : "")") }
+            lines.append("SSM      \(i.gone == true ? "实例已不存在" : (i.registered == true ? (i.pingStatus ?? "") : "未注册"))\(i.state.map { " · EC2 \($0)" } ?? "")")
+        }
+        if let k = t.lastKeyPush, let d = ISO8601DateFormatter().date(from: k) {
+            lines.append("最近一次推送公钥  \(DateFormatter.localizedString(from: d, dateStyle: .short, timeStyle: .medium))")
+        }
         if let r = t.reason, !r.isEmpty { lines.append("原因     \(r)") }
         if let e = t.lastError, !e.isEmpty { lines.append("最近一次错误\n\(e)") }
         for w in info?.warnings ?? [] { lines.append("注意：\(w)") }

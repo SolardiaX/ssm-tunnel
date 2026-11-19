@@ -61,6 +61,7 @@ final class UISelfTest {
         // 第一份快照到达之前菜单就不能是空的：空菜单 AppKit 根本不会显示，用户点了图标没反应。
         check(app.menu.items.count > 0, "启动瞬间菜单不为空（\(app.menu.items.map(title).joined(separator: "、"))）")
         if tunnel == "@empty" { return runEmpty() }
+        if tunnel == "@instances" { return runInstances() }
         log("== 等菜单加载")
         wait(30, "菜单加载", { self.tunnelItem() != nil && self.app.infos.count == (self.app.snapshot?.tunnels.count ?? -1) }) { ok in
             self.check(ok, "菜单里出现了隧道 \(self.tunnel)，连接信息已加载")
@@ -112,6 +113,27 @@ final class UISelfTest {
                            "其余 \(accounts.count - used.count) 个收进\"更多 profile\"")
             }
             self.dump(self.app.menu)
+            self.finish()
+        }
+    }
+
+    /// 实例状态（4.4）：自动登录后查询配置里实例的状态，菜单行按实例层面的问题显示。
+    /// 配置里放一台正常的实例和一台不存在的实例（gone-box）。
+    func runInstances() {
+        log("== 实例状态：等静默登录和实例查询")
+        wait(60, "实例状态", { (self.app.snapshot?.tunnels ?? []).allSatisfy { $0.instance != nil } && !(self.app.snapshot?.tunnels.isEmpty ?? true) }) { ok in
+            self.check(ok, "所有隧道都拿到了实例状态")
+            guard ok else { return self.finish() }
+            let row = { (name: String) in self.app.menu.items.first { self.title($0).hasPrefix(name + " |") } }
+            let good = row("docker-test"), gone = row("gone-box")
+            self.check(good.map { !self.title($0).contains("实例已不存在") && !self.title($0).contains("离线") } ?? false,
+                       "正常的实例不显示离线或已不存在：\(good.map(self.title) ?? "无")")
+            self.check(good?.submenu?.items.contains { self.title($0) == "连接" } ?? false, "正常的实例可以连接")
+            self.check(gone.map { self.title($0).contains("实例已不存在") } ?? false, "不存在的实例显示\"实例已不存在\"：\(gone.map(self.title) ?? "无")")
+            self.check(!(gone?.submenu?.items.contains { self.title($0) == "连接" } ?? true), "不存在的实例没有\"连接\"")
+            let s = self.app.snapshot?.tunnels.first { $0.name == "docker-test" }?.instance
+            self.check(s?.registered == true && s?.pingStatus == "Online" && (s?.agentVersion ?? "").count > 0,
+                       "docker-test 的实例信息：\(s?.pingStatus ?? "?") · agent \(s?.agentVersion ?? "?") · \(s?.platform ?? "?")")
             self.finish()
         }
     }
