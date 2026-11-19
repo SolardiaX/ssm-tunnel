@@ -235,12 +235,15 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 		curMu.Unlock()
 		connects++
 		port := tn.PluginPort()
-		publish(func(s *TunnelStatus) { s.State, s.PluginPort, s.Reason, s.LastError = "connected", port, "", "" })
 		if connects > 1 {
 			say(Info, false, "已重新连接 · plugin 端口 %d", port)
+		} else {
+			say(Info, false, "监听 127.0.0.1:%d 和 [::1]:%d · plugin 端口 %d", t.LocalPort, t.LocalPort, port)
+		}
+		publish(func(s *TunnelStatus) { s.State, s.PluginPort, s.Reason, s.LastError = "connected", port, "", "" })
+		if connects > 1 {
 			return
 		}
-		say(Info, false, "监听 127.0.0.1:%d 和 [::1]:%d · plugin 端口 %d", t.LocalPort, t.LocalPort, port)
 		if plan != nil {
 			// 第 6 步：隧道已经可用，在后台下发凭据，失败只降级提示（4.5、4.11）。
 			go plan.provision(ctx, env, tid, h, publish)
@@ -298,7 +301,7 @@ func stateFor(r tunnel.Reason) string {
 func tunnelEvent(e tunnel.Event, say func(Level, bool, string, ...any), publish func(func(*TunnelStatus))) {
 	switch e.Kind {
 	case tunnel.EventKeyPushed:
-		say(Info, false, "新连接 · 已推送公钥 %s", e.Fingerprint)
+		say(Info, false, "新连接 · 公钥已就绪 %s（45 秒内的连接复用同一次推送）", e.Fingerprint)
 	case tunnel.EventKeyPushFailed:
 		// 公钥推送失败要单独提示具体原因，不要让用户只看到 Permission denied (publickey)（4.6）。
 		say(Error, true, "公钥推送失败，已关闭这个连接：%v", e.Err)

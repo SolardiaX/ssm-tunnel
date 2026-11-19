@@ -218,6 +218,9 @@ func (t *Tunnel) Connect(ctx context.Context) error {
 		return fail(err, ReasonNone, func() { ls.Close(); terminate(sess.ID); t.setSessionID("") })
 	}
 	proc.OnSessionChange(func(id string) {
+		if id == t.currentSessionID() {
+			return // plugin 打印的第一个 banner 就是 StartSession 返回的那个 ID，不算变化
+		}
 		t.setSessionID(id)
 		t.deps.OnEvent(Event{Kind: EventSessionChanged, SessionID: id})
 	})

@@ -99,10 +99,15 @@ func cmdUp(args []string) (int, error) {
 	// 第一次 Ctrl-C 优雅退出，第二次强制退出。
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
+	finished := make(chan struct{})
+	defer close(finished)
 	go func() {
-		<-ctx.Done()
-		stopSignals() // 再按一次 Ctrl-C 走默认行为：立即退出
-		fmt.Println("\n正在断开…（再按一次 Ctrl-C 强制退出）")
+		select {
+		case <-ctx.Done():
+			stopSignals() // 再按一次 Ctrl-C 走默认行为：立即退出
+			fmt.Println("\n正在断开…（再按一次 Ctrl-C 强制退出）")
+		case <-finished: // 隧道自己结束了（比如空闲断开），不是用户按了 Ctrl-C
+		}
 	}()
 
 	fmt.Println(t.Name)

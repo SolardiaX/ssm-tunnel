@@ -1310,7 +1310,8 @@ net localgroup Administrators devadmin /add
 | `StartSession` 的参数是否进 CloudTrail | 以后 | 本设计已假定会进，所以无论如何都走加密往返。但值得实测确认，以便在文档里给出准确结论 |
 | ~~Fleet Manager 能否满足 Windows 的需求~~ | **已决定** | **Windows 用户需要本地客户端**，所以 RDP 隧道和 4.11 的凭据下发都要做。Fleet Manager 保留为 9.1.1 里的参考路径（免密码，但只能在浏览器里用、60 分钟上限、不支持多显示器和磁盘重定向、只支持英文输入） |
 | 服务端是否真的会把 banner 切断 | 4.5 要求按行缓冲扫描 plugin 输出。要构造一次 banner 被管道切成两次写入的情形，验证行缓冲确实不漏抓 | 阶段 1 |
-| `StartSession` 的 `Reason` 字段 | 清理逻辑已改为只依赖本地记录，不再依赖它。仍要确认 `ssmt/<主机名>/<隧道名>` 这种格式能被接受（字符集、长度上限），否则 `StartSession` 会失败 | 阶段 1（端到端测试时确认） |
+| ~~`StartSession` 的 `Reason` 字段~~ | **已实测**：`ssmt/<主机名>/<隧道名>` 被接受，`DescribeSessions` 原样返回 | 已完成 |
+| ~~`ssmt up` 端到端~~ | **macOS 上已实测**（Ubuntu 24.04 实例）：SSO 登录、实例发现、建隧道、每个连接推送公钥、IPv4 和 `::1`、两条并发连接、SSH 半关闭（2 MB 上传后服务端回写）、`HostKeyAlias` 按实例 ID 记录、空闲断开（退出码 4）、Ctrl-C 优雅断开（退出码 0）、断开后立即 `Connection refused`、`TerminateSession` 在断开那一刻生效、无残留进程和进程记录 | 已完成；RDP、Linux、Windows 待测 |
 | ~~双栈 bind 的 errno 实测~~ | **macOS 已完成**（`internal/tunnel/listen_test.go`）：IPv6 正常时双栈都能连上；`[::1]:port` 被占时报 `PortInUseError` 并回滚 IPv4，错误链保留 `EADDRINUSE`；`127.0.0.1:port` 被占同样报错。"系统禁用 IPv6"在真机上不好复现，用注入 `EAFNOSUPPORT` / `EADDRNOTAVAIL` 覆盖；未知 errno 按失败处理（fail closed）。附带发现：别的进程占着**通配地址**（`[::]`、`0.0.0.0`）时，macOS 上我们对具体回环地址的 bind 照样成功，而且连接全部落到我们这边，不会被截获。**还没验证**：Linux（预期通配占用会直接报 `EADDRINUSE`）和 Windows（错误码是 Winsock 的 10047/10048/10049，已单独映射；监听设了 `SO_EXCLUSIVEADDRUSE`，防止同一用户的进程用 `SO_REUSEADDR` 绑定完全相同的地址抢连接） | 阶段 1（Linux、Windows 待验证） |
 | GUI 工具能否跟随 `Include` | 阶段 2 | Termius、Royal TSX 等号称支持从 `~/.ssh/config` 导入主机，要实测它们会不会读 `Include` 引入的片段（见 4.10、9.4） |
 | `HashKnownHosts` 的实际分布 | 阶段 1 | 确认常见 Linux 发行版和 macOS 的默认值（本机实测 macOS 是 `no`），以及用户已有哈希条目时的提示文案 |
