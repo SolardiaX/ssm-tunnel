@@ -32,19 +32,23 @@ plugin 优先用 `third_party/session-manager-plugin/` 里锁定的版本；开�
 
 ## GUI 测试
 
-Debug 构建里有一个测试驱动（`SelfTest.swift`，`#if DEBUG`，发布构建里没有）。它用 `NSMenu.performActionForItem` 触发菜单项——和用户点击走同一条路径——检查菜单随状态的变化：
-菜单加载与连接信息 → 通过菜单连接 → 账号区显示已登录 → 通过隧道 SSH，观察连接数 → 通过菜单断开 → 通过菜单退出（应在 core 收尾后立刻退出）。
+Debug 构建里有一个测试驱动（`SelfTest.swift`，`#if DEBUG`，发布构建里没有）。它用 `NSMenu.performActionForItem` 触发菜单项——和用户点击走同一条路径——检查菜单随状态的变化。两个场景：
+
+- `SSMT_UI_SELFTEST=<隧道名>`：菜单加载与连接信息 → 菜单打开期间刷新不清空菜单 → 通过菜单连接 → 账号区显示已登录 → 通过隧道 SSH，观察连接数 → 通过菜单断开 → 通过菜单退出（应在 core 收尾后立刻退出）。
+- `SSMT_UI_SELFTEST=@empty`：配置里还没有隧道（新用户的初始状态，配置文件不存在或 profile 下没有隧道）。启动瞬间菜单不为空、快照能正常加载、菜单提示"配置里还没有隧道"、通过菜单退出。不连 AWS 实例。
+
+两个场景开头都会检查"启动瞬间菜单不为空"：空菜单 AppKit 根本不会显示，用户点了图标没反应。
 不碰系统剪贴板，不发系统通知（未打包运行时不请求通知权限）。
 
 ```sh
 make macos-app && (cd ui/macos && swift build)
 HOME=<临时目录，.aws 软链接到真实的 ~/.aws> \
 SSMT_PATH="$PWD/build/SSM Tunnel.app/Contents/Helpers/ssmt" \
-SSMT_UI_SELFTEST=<隧道名> ui/macos/.build/debug/SSMTunnel
+SSMT_UI_SELFTEST=<隧道名 或 @empty> ui/macos/.build/debug/SSMTunnel
 # 加 SSMT_UI_SELFTEST_QUIT_CONNECTED=1：隧道还连着时直接退出，验证退出前会断开隧道、结束会话
 ```
 
-会对真实实例建立 SSM 会话并推送公钥，跑之前确认目标实例可以用来测试。
+`<隧道名>` 场景会对真实实例建立 SSM 会话并推送公钥，跑之前确认目标实例可以用来测试；`@empty` 场景不连实例。
 
 ## 尚未做
 

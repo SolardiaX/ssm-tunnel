@@ -58,6 +58,9 @@ final class UISelfTest {
     func status() -> TunnelStatus? { app.snapshot?.tunnels.first { $0.name == tunnel } }
 
     func run() {
+        // 第一份快照到达之前菜单就不能是空的：空菜单 AppKit 根本不会显示，用户点了图标没反应。
+        check(app.menu.items.count > 0, "启动瞬间菜单不为空（\(app.menu.items.map(title).joined(separator: "、"))）")
+        if tunnel == "@empty" { return runEmpty() }
         log("== 等菜单加载")
         wait(30, "菜单加载", { self.tunnelItem() != nil && self.app.infos.count == (self.app.snapshot?.tunnels.count ?? -1) }) { ok in
             self.check(ok, "菜单里出现了隧道 \(self.tunnel)，连接信息已加载")
@@ -74,6 +77,24 @@ final class UISelfTest {
                 self.check(false, "隧道子菜单里有连接信息")
             }
             self.menuOpenRefresh()
+        }
+    }
+
+    /// 配置里还没有隧道（新用户最常见的初始状态）：快照要能正常加载，菜单要有内容。
+    func runEmpty() {
+        log("== 空配置：等快照加载")
+        wait(30, "快照", { self.app.snapshot != nil }) { ok in
+            self.check(ok, "快照加载成功")
+            let titles = self.app.menu.items.map(self.title)
+            self.check(!titles.contains { $0.contains("读取状态失败") }, "菜单里没有\"读取状态失败\"")
+            self.check(self.app.snapshot?.tunnels.isEmpty == true && self.app.snapshot?.groups.isEmpty == true, "快照里隧道和分组都是空列表")
+            self.check(titles.contains { $0.hasPrefix("账号") }, "菜单有账号区")
+            self.check(titles.contains { $0.contains("配置里还没有隧道") }, "菜单提示配置里还没有隧道")
+            for name in ["SSH 密钥", "SSH 配置", "编辑配置", "退出"] {
+                self.check(titles.contains(name), "菜单有\"\(name)\"")
+            }
+            self.dump(self.app.menu)
+            self.finish()
         }
     }
 
