@@ -35,6 +35,8 @@ echo "== 组装 $APP"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources/session-manager-plugin"
 cp "$BIN/SSMTunnel" "$APP/Contents/MacOS/SSMTunnel"
+# 图标由 tools/gen-icon.swift 生成后提交在仓库里；改图案时重新生成。
+cp "$ROOT/ui/macos/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 # 用临时文件名编译再移进 app 包，不动 make build 产出的命令行版 build/ssmt。
 mv "$OUT/.app-ssmt" "$APP/Contents/Helpers/ssmt"
 
@@ -65,6 +67,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
   <key>CFBundleName</key><string>SSM Tunnel</string>
   <key>CFBundleDisplayName</key><string>SSM Tunnel</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleExecutable</key><string>SSMTunnel</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
