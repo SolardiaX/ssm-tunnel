@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"ssm-tunnel/internal/proc"
 )
 
 // TestMain 让测试二进制在 FAKE_PLUGIN 环境变量存在时扮演 session-manager-plugin。
@@ -193,8 +195,8 @@ func TestStopKillsProcessGroup(t *testing.T) {
 	p.Stop()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if syscall.Kill(child, 0) != nil {
-			return // 已经不存在
+		if !proc.Alive(child) {
+			return // 已经不存在（僵尸也算：容器里的 1 号进程可能不回收）
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

@@ -72,3 +72,22 @@ func TestSleepHelper(t *testing.T) {
 	}
 	time.Sleep(10 * time.Second)
 }
+
+// 已经退出、但还没被回收的子进程（僵尸）不算存活。
+func TestZombieIsNotAlive(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip()
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer cmd.Wait() // 测试结束时才回收
+	deadline := time.Now().Add(5 * time.Second)
+	for Alive(cmd.Process.Pid) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if Alive(cmd.Process.Pid) {
+		t.Fatal("子进程已退出（僵尸），不应判为存活")
+	}
+}

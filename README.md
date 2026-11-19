@@ -58,7 +58,7 @@ ssmt serve --stdio                            界面用的 JSON-RPC 服务，见
 
 ## 尚未验证
 
-阶段 1 的代码都有单元测试，但还没有对真实 AWS 做端到端测试；Linux、Windows 只做了交叉编译的 `go vet`。
+macOS 上做过对真实 AWS 的端到端测试（SSH 隧道）；Linux 在容器里跑过全部单元测试；Windows 只做了交叉编译的 `go vet`，要靠 CI 第一次真正运行。
 需要实测的项目见设计文档第 10 节，其中 RDP 凭据下发（4.11）必须有一台 Windows 实例。
 
 ## 构建
@@ -67,7 +67,11 @@ ssmt serve --stdio                            界面用的 JSON-RPC 服务，见
 make build   # 产物在 build/ssmt，版本号取自 git describe
 make test    # go test -race ./...
 make lint    # gofmt + go vet
+make test-linux  # 在 Linux 容器里跑测试（需要 Docker）
+make macos-app   # macOS 托盘 app（需要 Xcode）
 ```
+
+CI（`.github/workflows/ci.yml`）在 Linux、macOS、Windows 上跑 `go test -race`，并完整打包一次 macOS app。
 
 ## 推进顺序
 
