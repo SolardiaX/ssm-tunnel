@@ -4,7 +4,15 @@
 // 3 实例不可达，4 会话异常结束。
 package cli
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+	"time"
+
+	"ssm-tunnel/internal/auth"
+	"ssm-tunnel/internal/paths"
+	"ssm-tunnel/internal/state"
+)
 
 // 退出码常量，见设计文档 5.5。
 const (
@@ -42,7 +50,38 @@ func Run(args []string) (int, error) {
 		usage()
 		return ExitUsage, fmt.Errorf("未知命令 %q", args[0])
 	}
+	if args[0] != "serve" {
+		noteAWSFiles()
+	}
 	return cmd(args[1:])
+}
+
+// noteAWSFiles 记下命令行实际用的 AWS 配置文件（只在设了 AWS_CONFIG_FILE / AWS_SHARED_CREDENTIALS_FILE 时），
+// 供界面版自检比对。内容没变就不写状态文件。
+func noteAWSFiles() {
+	stateDir, err := paths.StateDir()
+	if err != nil {
+		return
+	}
+	st, _ := state.Load(stateDir)
+	var want *state.AWSFiles
+	if os.Getenv("AWS_CONFIG_FILE") != "" || os.Getenv("AWS_SHARED_CREDENTIALS_FILE") != "" {
+		if f, err := auth.DefaultFiles(); err == nil {
+			want = &state.AWSFiles{Config: f.Config, Credentials: f.Credentials}
+		}
+	}
+	cur := st.CLIAWSFiles
+	switch {
+	case want == nil && cur == nil:
+		return
+	case want != nil && cur != nil && want.Config == cur.Config && want.Credentials == cur.Credentials:
+		return
+	}
+	if want != nil {
+		want.SeenAt = time.Now().UTC()
+	}
+	st.CLIAWSFiles = want
+	st.Save(stateDir)
 }
 
 func notImplemented(name string) func([]string) (int, error) {

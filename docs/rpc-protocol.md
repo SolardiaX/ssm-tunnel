@@ -65,8 +65,9 @@
 ```jsonc
 // Snapshot
 {
-  "accounts": [{"profile":"global","kind":"sso","allowed":true,"loggedIn":true,"accountId":"123456789012","expiresIn":"7h 后过期"},
-               {"profile":"legacy","kind":"static","allowed":false,"reason":"静态密钥不受支持","loggedIn":false}],
+  "accounts": [{"profile":"global","kind":"sso","allowed":true,"loggedIn":true,"accountId":"123456789012","expiresIn":"7h 后过期","inConfig":true},
+               {"profile":"legacy","kind":"static","allowed":false,"reason":"静态密钥不受支持","loggedIn":false,"inConfig":false}],
+  // inConfig：config.yaml 里用到了这个 profile。界面的账号区只显示这些，其余收进"更多 profile"；一个都没有时全部显示
   "tunnels":  [TunnelStatus, ...],             // 配置顺序
   "groups":   [{"profile":"global","region":"ap-northeast-1","tunnels":["<隧道标识>", ...]}],
   "sshKey":   {"path":"~/.ssh/ssm-tunnel/id_ed25519","fingerprint":"SHA256:...","publicKey":"ssh-ed25519 AAAA... ssmt@host"},   // 还没生成时没有这个字段

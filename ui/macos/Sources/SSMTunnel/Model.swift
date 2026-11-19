@@ -34,6 +34,7 @@ struct Account: Decodable {
     var loggedIn: Bool
     var accountId: String?
     var expiresIn: String?
+    var inConfig: Bool?
 }
 
 struct TunnelStatus: Decodable {

@@ -273,36 +273,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func addAccounts(_ snap: Snapshot) {
         menu.addItem(UI.header("账号"))
-        for a in snap.accounts {
-            let right: String
-            let mark: (String, NSColor)
-            if !a.allowed {
-                // 不可用的 profile 灰显并写明原因，不要直接隐藏（4.2）。
-                mark = ("✗", .tertiaryLabelColor)
-                right = a.reason ?? "不可用"
-            } else if a.loggedIn {
-                mark = ("✓", .systemGreen)
-                right = ["已登录", a.expiresIn].compactMap { $0 }.joined(separator: " · ")
-            } else {
-                mark = ("✗", .systemRed)
-                right = "未登录 · 登录…"
-            }
-            let item = ActionItem("", a.allowed && !a.loggedIn ? { [weak self] in self?.login(a.profile) } : nil)
-            if a.allowed && a.loggedIn {
-                let sub = NSMenu()
-                sub.addItem(ActionItem("重新登录") { [weak self] in self?.login(a.profile) })
-                sub.addItem(ActionItem("注销") { [weak self] in
-                    self?.core.call("profile.logout", ["profile": a.profile], as: Empty.self) { _ in self?.refresh() }
-                })
-                item.submenu = sub
-                item.isEnabled = true
-            }
-            item.attributedTitle = UI.row([
-                (mark.0, NSFont.menuFont(ofSize: 0), mark.1),
-                (a.profile, UI.bold, a.allowed ? .labelColor : .tertiaryLabelColor),
-                (a.accountId ?? "", UI.mono, .secondaryLabelColor),
-                (right, UI.small, a.allowed ? .secondaryLabelColor : .tertiaryLabelColor),
-            ], tabs: [18, 140, 250])
+        // 只显示 config.yaml 里用到的 profile，其余（别的工具写进 ~/.aws/config 的等）收进"更多 profile"。
+        // 配置里一个 profile 都没有时（新用户第一次用）全部显示，否则没法登录、扫描。
+        let used = snap.accounts.filter { $0.inConfig == true }
+        let main = used.isEmpty ? snap.accounts : used
+        let more = used.isEmpty ? [] : snap.accounts.filter { $0.inConfig != true }
+        for a in main { menu.addItem(accountItem(a)) }
+        if !more.isEmpty {
+            let item = NSMenuItem(title: "更多 profile", action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            sub.autoenablesItems = false
+            sub.addItem(UI.header("~/.aws/config 里其他的 profile；登录后可以刷新实例列表"))
+            for a in more { sub.addItem(accountItem(a)) }
+            item.submenu = sub
             menu.addItem(item)
         }
         let auto = ActionItem("启动时自动登录") { [weak self] in
@@ -310,6 +293,39 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         auto.state = snap.autoLogin ? .on : .off
         menu.addItem(auto)
+    }
+
+    private func accountItem(_ a: Account) -> NSMenuItem {
+        let right: String
+        let mark: (String, NSColor)
+        if !a.allowed {
+            // 不可用的 profile 灰显并写明原因，不要直接隐藏（4.2）。
+            mark = ("✗", .tertiaryLabelColor)
+            right = a.reason ?? "不可用"
+        } else if a.loggedIn {
+            mark = ("✓", .systemGreen)
+            right = ["已登录", a.expiresIn].compactMap { $0 }.joined(separator: " · ")
+        } else {
+            mark = ("✗", .systemRed)
+            right = "未登录 · 登录…"
+        }
+        let item = ActionItem("", a.allowed && !a.loggedIn ? { [weak self] in self?.login(a.profile) } : nil)
+        if a.allowed && a.loggedIn {
+            let sub = NSMenu()
+            sub.addItem(ActionItem("重新登录") { [weak self] in self?.login(a.profile) })
+            sub.addItem(ActionItem("注销") { [weak self] in
+                self?.core.call("profile.logout", ["profile": a.profile], as: Empty.self) { _ in self?.refresh() }
+            })
+            item.submenu = sub
+            item.isEnabled = true
+        }
+        item.attributedTitle = UI.row([
+            (mark.0, NSFont.menuFont(ofSize: 0), mark.1),
+            (a.profile, UI.bold, a.allowed ? .labelColor : .tertiaryLabelColor),
+            (a.accountId ?? "", UI.mono, .secondaryLabelColor),
+            (right, UI.small, a.allowed ? .secondaryLabelColor : .tertiaryLabelColor),
+        ], tabs: [18, 140, 250])
+        return item
     }
 
     private func tunnelItem(_ t: TunnelStatus) -> NSMenuItem {

@@ -41,6 +41,18 @@ type State struct {
 
 	// Prefs 是界面偏好（窗口、菜单），core 不解释其内容。
 	Prefs map[string]string `json:"prefs,omitempty"`
+
+	// CLIAWSFiles 是命令行里通过 AWS_CONFIG_FILE / AWS_SHARED_CREDENTIALS_FILE 指定的 AWS 配置文件。
+	// 从 Finder 或登录项启动的界面版不继承 shell 的环境变量，读的是默认路径；记下来，界面版自检时比对，
+	// 不一致就提示——否则两边看到的 profile 不一样。没有设置这两个变量时为 nil。
+	CLIAWSFiles *AWSFiles `json:"cli_aws_files,omitempty"`
+}
+
+// AWSFiles 是一组 AWS 共享配置文件的路径。
+type AWSFiles struct {
+	Config      string    `json:"config"`
+	Credentials string    `json:"credentials"`
+	SeenAt      time.Time `json:"seen_at"`
 }
 
 // SSHKey 是 app 管理的密钥的元数据。

@@ -151,6 +151,12 @@ app 读取 `~/.aws/config` 和 `~/.aws/credentials`，判断每个 profile 的�
 | AssumeRole | 有 `role_arn` + `source_profile` 或 `credential_source` | ✅ 有条件 | 源 profile 必须是上面两类之一，或者配了 `mfa_serial` |
 | 静态密钥 | 自己或源 profile 有 `aws_access_key_id` | ❌ 不可用 | 菜单里**灰显并写明原因**（"静态密钥不受支持"），不要直接隐藏——否则只有静态密钥 profile 的用户会看到一个空列表，不知道为什么自己的 profile 不见了 |
 
+**凭证来源：只用 `~/.aws/`，不另起一套**
+- profile 定义和 SSO 令牌缓存都用 AWS CLI / SDK 的共享文件（`~/.aws/config`、`~/.aws/credentials`、`~/.aws/sso/cache`），和 `aws` CLI 完全互通：任何一边登录，另一边都能用。这样 app 始终只记 profile 名、不保存任何凭证（第 2 节）；自己维护一套就得自己存令牌，安全评审范围随之扩大，还要重抄一遍 credential_process 的配置。
+- 代价一：`~/.aws/config` 里常有别的工具写进去的 profile。**菜单的账号区只显示 `config.yaml` 里用到的 profile**，其余收进"更多 profile"子菜单；配置里一个 profile 都没有时（第一次使用）全部显示。
+- 代价二：**从 Finder 或登录项启动的界面版不继承 shell 的环境变量**。shell 里设了 `AWS_CONFIG_FILE` / `AWS_SHARED_CREDENTIALS_FILE` 时，命令行和界面会读到不同的文件。界面版不能去执行 shell 读环境（第 7 节第 8 条），所以由命令行在每次运行时把实际路径记进状态文件，界面版自检时比对，不一致就在菜单顶部提示；`ssmt doctor` 发现设了这两个变量时也会提醒。
+- 以后如果要团队统一下发 profile，用 SDK 的多配置文件（`config.WithSharedConfigFiles`）在 `~/.aws/config` 之外**叠加**一个只含 profile 定义、不含任何令牌的文件，令牌缓存仍然共用。
+
 **登录和状态**
 - **用户选的是 profile，不是 sso-session**。凭证是按 profile 换取的，选好 profile 后，app 再找到它对应的 sso-session 去登录。
 - 可以同时登录多个 profile，菜单按 profile 分组。

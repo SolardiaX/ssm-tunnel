@@ -93,6 +93,19 @@ final class UISelfTest {
             for name in ["SSH 密钥", "SSH 配置", "编辑配置", "退出"] {
                 self.check(titles.contains(name), "菜单有\"\(name)\"")
             }
+            // 账号区只显示 config.yaml 里用到的 profile，其余收进"更多 profile"；一个都没有时全部显示。
+            let accounts = self.app.snapshot?.accounts ?? []
+            let used = accounts.filter { $0.inConfig == true }
+            let rows = titles.filter { t in accounts.contains { t.contains("| \($0.profile) |") } }
+            if used.isEmpty {
+                self.check(rows.count == accounts.count && !titles.contains("更多 profile"),
+                           "配置里没有 profile：账号区列出全部 \(accounts.count) 个，没有\"更多 profile\"")
+            } else {
+                let more = self.app.menu.items.first { self.title($0) == "更多 profile" }?.submenu?.items.map(self.title) ?? []
+                self.check(rows.count == used.count, "账号区只列出配置里用到的 \(used.count) 个 profile（\(rows.count)）")
+                self.check(accounts.count == used.count || more.filter { $0.contains(" | ") }.count == accounts.count - used.count,
+                           "其余 \(accounts.count - used.count) 个收进\"更多 profile\"")
+            }
             self.dump(self.app.menu)
             self.finish()
         }

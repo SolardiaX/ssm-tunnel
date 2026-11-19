@@ -159,6 +159,8 @@ type Account struct {
 	LoggedIn  bool   `json:"loggedIn"`
 	AccountID string `json:"accountId,omitempty"`
 	ExpiresIn string `json:"expiresIn,omitempty"`
+	// InConfig 表示 config.yaml 里用到了这个 profile。界面的账号区只显示这些，其余收进"更多 profile"。
+	InConfig bool `json:"inConfig"`
 }
 
 // Snapshot 是界面需要的完整状态（state.get）。**不含任何 token、凭证、私钥或 RDP 密码**（5.4）。
@@ -214,8 +216,12 @@ func (m *Manager) Snapshot() Snapshot {
 		snap.Config.Error = cfgErr.Error()
 	}
 	now := time.Now()
+	used := map[string]bool{}
+	for _, p := range cfg.Profiles {
+		used[p.Name] = true
+	}
 	for _, p := range m.env.Profiles {
-		a := Account{Profile: p.Name, Kind: string(p.Kind), Allowed: p.Allowed, Reason: p.Reason}
+		a := Account{Profile: p.Name, Kind: string(p.Kind), Allowed: p.Allowed, Reason: p.Reason, InConfig: used[p.Name]}
 		if id, ok := ids[p.Name]; ok {
 			a.LoggedIn, a.AccountID, a.ExpiresIn = true, id.Account, id.ExpiresIn(now)
 		}
@@ -558,7 +564,26 @@ func (m *Manager) Check(ctx context.Context) SelfCheck {
 			sc.Warnings = append(sc.Warnings, fmt.Sprintf("plugin 版本 %s 未经验证（已验证 %s）", v, plugin.TestedVersion))
 		}
 	}
+	if w := awsFilesMismatch(m.env.StateDir); w != "" {
+		sc.Warnings = append(sc.Warnings, w)
+	}
 	return sc
+}
+
+// awsFilesMismatch 比对命令行记下的 AWS 配置文件和本进程读的是否一致。
+// 界面版从 Finder 或登录项启动，不继承 shell 的 AWS_CONFIG_FILE 等环境变量。
+func awsFilesMismatch(stateDir string) string {
+	st, _ := state.Load(stateDir)
+	cli := st.CLIAWSFiles
+	if cli == nil {
+		return ""
+	}
+	mine, err := auth.DefaultFiles()
+	if err != nil || (mine.Config == cli.Config && mine.Credentials == cli.Credentials) {
+		return ""
+	}
+	return fmt.Sprintf("命令行用的 AWS 配置是 %s，界面版读的是 %s（界面不继承 shell 的 AWS_CONFIG_FILE 等环境变量），两边看到的 profile 可能不一样",
+		cli.Config, mine.Config)
 }
 
 func rememberLogin(stateDir, profile string, remember bool) {

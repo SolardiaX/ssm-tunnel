@@ -55,6 +55,11 @@ func cmdDoctor(args []string) (int, error) {
 	if os.Getenv("AWS_ACCESS_KEY_ID") != "" {
 		c.fail("环境变量里设置了 AWS_ACCESS_KEY_ID，ssmt 会拒绝运行；请 unset")
 	}
+	for _, env := range []string{"AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"} {
+		if v := os.Getenv(env); v != "" {
+			c.warn("设置了 %s=%s：从 Finder 或登录项启动的界面版不继承这个变量，读的是默认路径，两边看到的 profile 可能不一样", env, v)
+		}
+	}
 
 	fmt.Println("AWS profile")
 	files, _ := auth.DefaultFiles()

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +54,61 @@ func TestSnapshotEmptyListsAreArrays(t *testing.T) {
 	}
 	if strings.Contains(string(raw), "null") {
 		t.Errorf("快照里不应有 null：%s", raw)
+	}
+}
+
+// 账号区只显示 config.yaml 里用到的 profile：快照里要标出 inConfig。
+func TestSnapshotMarksProfilesInConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cfgPath := filepath.Join(home, "config.yaml")
+	os.WriteFile(cfgPath, []byte("profiles:\n  - profile: global\n    tunnels: []\n"), 0o600)
+	env := &core.Env{StateDir: filepath.Join(home, "state"), PluginPath: "/nonexistent", Secrets: &core.Secrets{},
+		Profiles: []auth.Profile{{Name: "global", Kind: auth.KindSSO, Allowed: true}, {Name: "other", Kind: auth.KindProcess, Allowed: true}}}
+	snap := core.NewManager(env, cfgPath, core.Hooks{}).Snapshot()
+	got := map[string]bool{}
+	for _, a := range snap.Accounts {
+		got[a.Profile] = a.InConfig
+	}
+	if !got["global"] || got["other"] {
+		t.Fatalf("%v", got)
+	}
+}
+
+// 命令行用 AWS_CONFIG_FILE 指定了别的文件时，界面版（读默认路径）的自检要提示。
+func TestSelfCheckWarnsOnAWSFilesMismatch(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("AWS_CONFIG_FILE", "")
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", "")
+	stateDir := filepath.Join(home, "Library", "Application Support", "ssm-tunnel")
+	if runtime.GOOS != "darwin" {
+		t.Skip("状态目录路径按 macOS 写")
+	}
+	env := &core.Env{StateDir: stateDir, PluginPath: "/nonexistent", Secrets: &core.Secrets{}}
+	m := core.NewManager(env, filepath.Join(home, "missing.yaml"), core.Hooks{})
+	hasWarning := func() bool {
+		for _, w := range m.Check(context.Background()).Warnings {
+			if strings.Contains(w, "界面版读的是") {
+				return true
+			}
+		}
+		return false
+	}
+
+	noteAWSFiles() // 没设环境变量：什么都不记
+	if hasWarning() {
+		t.Fatal("没设环境变量时不应提示")
+	}
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(home, "work", "aws-config"))
+	noteAWSFiles() // 命令行设了：记下来
+	t.Setenv("AWS_CONFIG_FILE", "")
+	if !hasWarning() {
+		t.Fatal("命令行和界面读的 AWS 配置不一致时应提示")
+	}
+	noteAWSFiles() // 命令行又不设了：清掉记录
+	if hasWarning() {
+		t.Fatal("记录清掉后不应再提示")
 	}
 }
 
