@@ -32,6 +32,5 @@ plugin 优先用 `third_party/session-manager-plugin/` 里锁定的版本；开�
 
 ## 尚未做
 
-- `tunnel.copySecret`：由 core 写剪贴板（设计文档 4.11），目前 core 返回"尚未实现"
 - 开机自启（`SMAppService`）
 - 菜单的交互只做过编译和启动验证，没有自动化 UI 测试

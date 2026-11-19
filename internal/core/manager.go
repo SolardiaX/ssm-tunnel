@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"ssm-tunnel/internal/auth"
+	"ssm-tunnel/internal/clipboard"
 	"ssm-tunnel/internal/config"
 	"ssm-tunnel/internal/connectinfo"
 	"ssm-tunnel/internal/knownhosts"
@@ -46,6 +47,7 @@ type Manager struct {
 	status     map[string]TunnelStatus
 	identities map[string]*auth.Identity
 	scans      map[string]*ScanResult
+	clipboard  *clipboard.Board
 }
 
 type run struct {
@@ -57,7 +59,7 @@ type run struct {
 func NewManager(env *Env, cfgPath string, h Hooks) *Manager {
 	m := &Manager{env: env, cfgPath: cfgPath, hooks: h, SSOOutput: os.Stderr,
 		runs: map[string]*run{}, status: map[string]TunnelStatus{},
-		identities: map[string]*auth.Identity{}, scans: map[string]*ScanResult{}}
+		identities: map[string]*auth.Identity{}, scans: map[string]*ScanResult{}, clipboard: &clipboard.Board{}}
 	data, err := os.ReadFile(cfgPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		data, err = nil, nil
@@ -517,12 +519,14 @@ func (m *Manager) Settings(key, value string) error {
 	return st.Save(m.env.StateDir)
 }
 
-// CopySecret 让 core 自己把 RDP 密码写进系统剪贴板（4.11）。原生剪贴板 API 随各平台界面一起做（阶段 2）。
+// CopySecret 让 core 自己把 RDP 密码写进系统剪贴板，60 秒后在没被改过的前提下清除（4.11）。
+// 界面只发指令，拿不到明文。
 func (m *Manager) CopySecret(id string) error {
-	if _, _, ok := m.env.Secrets.Get(id); !ok {
+	_, pw, ok := m.env.Secrets.Get(id)
+	if !ok {
 		return &UsageError{errors.New("这条隧道没有可复制的 RDP 密码")}
 	}
-	return errors.New("core 写剪贴板尚未实现（阶段 2，第 10 节待验证项）")
+	return m.clipboard.WriteSecret(pw)
 }
 
 // Shutdown 断开所有隧道。界面退出（管道关闭）时调用：core 生命周期跟随界面（第 2 节）。

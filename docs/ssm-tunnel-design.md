@@ -1302,7 +1302,7 @@ net localgroup Administrators devadmin /add
 | ~~第 6 节策略的端到端实测~~ | **已完成** | 用只挂这份策略的临时角色实测通过，没有缺失的 action（见第 6 节「已实测确认」）。4.11 用到的 `AWS-StartNonInteractiveCommand` 还没验——账号里没有 Windows 实例 |
 | `::1` 监听的实际表现 | 阶段 1 | plugin 只监听 IPv4 已经实测确认（见 4.5）。还要确认各客户端（Termius、Windows App、WinSCP）在 app 双栈监听下的行为 |
 | 4.11 的 PowerShell 兼容性 | 阶段 1 | Windows PowerShell 5.1（.NET Framework）没有 `ImportSubjectPublicKeyInfo`，导入 RSA 公钥要用 `RSACryptoServiceProvider.FromXmlString`，所以公钥可能得以 .NET XML 格式传入。要在 Server 2016/2019/2022 上分别验证脚本 |
-| core 写剪贴板是否可行 | 阶段 2 | core 是被界面启动的子进程，没有自己的窗口。要确认 macOS 上这样的进程能否写 `NSPasteboard`（在用户图形会话里应该可以），Windows 上 `SetClipboardData` 是否需要消息循环；以及 60 秒后清除时怎么判断剪贴板内容未被替换 |
+| core 写剪贴板是否可行 | macOS 已实现，Windows 待阶段 3 | **macOS**：没有窗口的命令行进程能通过 cgo 写 `NSPasteboard`（测试用私有命名剪贴板验证）；写入时带 `org.nspasteboard.ConcealedType`。60 秒后清除前用 `changeCount` 判断剪贴板有没有被别人写过，不需要把内容读出来比对。**Windows**：`SetClipboardData` 是否需要消息循环仍待验证 |
 | 4.11 的 RSA 填充方式 | 阶段 1 | 两端必须对齐。PS 5.1 的 `RSACryptoServiceProvider.Encrypt($bytes, $true)` 是 **OAEP-SHA1**，而 Go 侧 `rsa.DecryptOAEP` 常用 SHA-256。确认用哪种，或者在实例侧改用 `RSACng` 以支持 SHA-256 |
 | 4.11 的输出读取 | 阶段 1 | 确认 `AWS-StartNonInteractiveCommand` 配合 `separateOutputStream` 能稳定取回 base64 密文，以及超时该设多少 |
 | `credential_process` 类企业凭证工具能否自定义窄角色 | 阶段 0 | 如果不行，这些账号只能继续用预置的 Admin 角色，最小权限策略只在 Identity Center 的账号里落得了地（见附录 9.5） |

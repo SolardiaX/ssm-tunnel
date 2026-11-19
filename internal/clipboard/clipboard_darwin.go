@@ -1,0 +1,113 @@
+//go:build darwin && cgo
+
+package clipboard
+
+/*
+#cgo CFLAGS: -x objective-c -fobjc-arc
+#cgo LDFLAGS: -framework AppKit
+#import <AppKit/AppKit.h>
+#include <stdlib.h>
+
+static NSPasteboard *board(const char *name) {
+	if (name == NULL || name[0] == 0) return [NSPasteboard generalPasteboard];
+	return [NSPasteboard pasteboardWithName:[NSString stringWithUTF8String:name]];
+}
+
+// 写入后返回新的 changeCount；失败返回 -1。
+// org.nspasteboard.ConcealedType 告诉剪贴板管理工具这是机密内容，不要记进历史（nspasteboard.org 的约定）。
+static long writeConcealed(const char *name, const char *text) {
+	@autoreleasepool {
+		NSPasteboard *pb = board(name);
+		[pb clearContents];
+		NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
+		[item setString:[NSString stringWithUTF8String:text] forType:NSPasteboardTypeString];
+		[item setString:@"" forType:@"org.nspasteboard.ConcealedType"];
+		if (![pb writeObjects:@[item]]) return -1;
+		return (long)[pb changeCount];
+	}
+}
+
+static long changeCount(const char *name) {
+	@autoreleasepool { return (long)[board(name) changeCount]; }
+}
+
+static void clearBoard(const char *name) {
+	@autoreleasepool { [board(name) clearContents]; }
+}
+
+// 只给测试用：读出内容。生产代码从不读剪贴板。
+static char *readString(const char *name) {
+	@autoreleasepool {
+		NSString *s = [board(name) stringForType:NSPasteboardTypeString];
+		return s == nil ? NULL : strdup([s UTF8String]);
+	}
+}
+
+static void releaseBoard(const char *name) {
+	@autoreleasepool {
+		if (name != NULL && name[0] != 0) [board(name) releaseGlobally];
+	}
+}
+*/
+import "C"
+
+import (
+	"errors"
+	"unsafe"
+)
+
+func cstr(s string) (*C.char, func()) {
+	if s == "" {
+		return nil, func() {}
+	}
+	c := C.CString(s)
+	return c, func() { C.free(unsafe.Pointer(c)) }
+}
+
+func writeConcealed(name, s string) (int64, error) {
+	n, freeN := cstr(name)
+	defer freeN()
+	t := C.CString(s)
+	defer func() {
+		// 尽量不在 Go 堆以外留下明文副本。
+		b := unsafe.Slice((*byte)(unsafe.Pointer(t)), len(s))
+		for i := range b {
+			b[i] = 0
+		}
+		C.free(unsafe.Pointer(t))
+	}()
+	gen := C.writeConcealed(n, t)
+	if gen < 0 {
+		return 0, errors.New("写剪贴板失败")
+	}
+	return int64(gen), nil
+}
+
+func changeCount(name string) (int64, error) {
+	n, freeN := cstr(name)
+	defer freeN()
+	return int64(C.changeCount(n)), nil
+}
+
+func clear(name string) {
+	n, freeN := cstr(name)
+	defer freeN()
+	C.clearBoard(n)
+}
+
+func readForTest(name string) (string, bool) {
+	n, freeN := cstr(name)
+	defer freeN()
+	p := C.readString(n)
+	if p == nil {
+		return "", false
+	}
+	defer C.free(unsafe.Pointer(p))
+	return C.GoString(p), true
+}
+
+func releaseForTest(name string) {
+	n, freeN := cstr(name)
+	defer freeN()
+	C.releaseBoard(n)
+}

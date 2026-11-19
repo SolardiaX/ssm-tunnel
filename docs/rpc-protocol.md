@@ -31,7 +31,7 @@
 | `tunnel.disconnect` | `{id}` | `{}` | 等收尾完成才返回（最多约 40 秒） |
 | `tunnel.disconnectAll` | `{}` | `{}` | |
 | `tunnel.info` | `{id}` | `Info` | 连接信息，**不含 RDP 密码**；由界面复制到剪贴板 |
-| `tunnel.copySecret` | `{id}` | `{}` | 由 core 把 RDP 密码写进剪贴板，60 秒后核对后清除。**阶段 2 实现**，目前返回错误 |
+| `tunnel.copySecret` | `{id}` | `{}` | 由 core 把 RDP 密码写进剪贴板（带 `org.nspasteboard.ConcealedType`，剪贴板管理工具不记历史），60 秒后剪贴板没被改过才清除。目前只有 macOS 实现，其他平台返回错误 |
 | `sshkey.generate` | `{}` | `{path, fingerprint}` | 已有密钥时直接返回 |
 | `sshkey.rotate` | `{}` | `{path, fingerprint}` | |
 | `hostkey.preview` | `{scope, id?}` | `HostKeyView` | 列出将要从 `~/.ssh/known_hosts` 删除的记录，不改文件。`scope` 是 `tunnel`（需要 `id`，实例重装系统后用）、`all`（配置里所有实例）或 `stale`（配置里有、但实例已不存在，要扫描各 profile，较慢） |

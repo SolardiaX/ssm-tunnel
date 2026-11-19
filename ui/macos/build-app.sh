@@ -15,9 +15,11 @@ APP="$OUT/SSM Tunnel.app"
 echo "== core（Go）"
 GOARGS=(-ldflags "-X ssm-tunnel/internal/cli.Version=$VERSION")
 mkdir -p "$OUT"
+# core 写剪贴板（4.11）用 cgo 调 NSPasteboard：交叉编译另一个架构时 Go 默认关掉 cgo，这里必须显式打开。
+export CGO_ENABLED=1
 if [[ "${UNIVERSAL:-}" == 1 ]]; then
-  (cd "$ROOT" && GOARCH=arm64 go build "${GOARGS[@]}" -o "$OUT/ssmt-arm64" ./cmd/ssmt \
-              && GOARCH=amd64 go build "${GOARGS[@]}" -o "$OUT/ssmt-amd64" ./cmd/ssmt)
+  (cd "$ROOT" && GOARCH=arm64 CC="clang -arch arm64" go build "${GOARGS[@]}" -o "$OUT/ssmt-arm64" ./cmd/ssmt \
+              && GOARCH=amd64 CC="clang -arch x86_64" go build "${GOARGS[@]}" -o "$OUT/ssmt-amd64" ./cmd/ssmt)
   lipo -create -output "$OUT/ssmt" "$OUT/ssmt-arm64" "$OUT/ssmt-amd64" && rm "$OUT/ssmt-arm64" "$OUT/ssmt-amd64"
   SWIFTARCH=(--arch arm64 --arch x86_64)
 else
