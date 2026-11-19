@@ -62,11 +62,13 @@ final class CoreClient {
         let inPipe = Pipe(), outPipe = Pipe()
         p.standardInput = inPipe
         p.standardOutput = outPipe
-        // stderr 只用于 core 自己的日志：写进日志目录，不解析。
+        // core 自己写 core.log（按大小轮转、脱敏）。stderr 只剩崩溃信息（比如 panic），记到 core-stderr.log，
+        // 超过 1 MB 就从头开始，不让它无限变大。
         try FileManager.default.createDirectory(at: Self.logDir, withIntermediateDirectories: true)
-        let logURL = Self.logDir.appendingPathComponent("core.log")
-        if !FileManager.default.fileExists(atPath: logURL.path) {
-            FileManager.default.createFile(atPath: logURL.path, contents: nil)
+        let logURL = Self.logDir.appendingPathComponent("core-stderr.log")
+        let size = (try? FileManager.default.attributesOfItem(atPath: logURL.path)[.size] as? Int) ?? 0
+        if size > 1 << 20 || !FileManager.default.fileExists(atPath: logURL.path) {
+            FileManager.default.createFile(atPath: logURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
         }
         let log = try FileHandle(forWritingTo: logURL)
         log.seekToEndOfFile()

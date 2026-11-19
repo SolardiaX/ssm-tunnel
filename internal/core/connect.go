@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,8 @@ type Env struct {
 	PluginPath string
 	Profiles   []auth.Profile
 	Secrets    *Secrets
+	// Log 是 core 的日志（转发层、清理等内部事件）。为 nil 时丢弃。
+	Log *slog.Logger
 }
 
 // NewEnv 查找 plugin、读取 profile。
@@ -186,6 +189,7 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 			}
 		},
 		OnEvent: func(e tunnel.Event) { tunnelEvent(e, say, publish) },
+		Log:     env.Log,
 	}
 	if t.SSH != nil {
 		push, err := keyPusher(awsCfg, t, env.StateDir, cfg.Defaults.SSHKeyRotation, h)
@@ -306,6 +310,9 @@ func stateFor(r tunnel.Reason) string {
 
 func tunnelEvent(e tunnel.Event, say func(Level, bool, string, ...any), publish func(func(*TunnelStatus))) {
 	switch e.Kind {
+	case tunnel.EventConnected:
+		// 会话 ID 不是秘密：记下来，可以和 CloudTrail 里的 StartSession / TerminateSession 对应。
+		say(Info, false, "SSM 会话 %s 已建立", e.SessionID)
 	case tunnel.EventKeyPushed:
 		say(Info, false, "新连接 · 公钥已就绪 %s（45 秒内的连接复用同一次推送）", e.Fingerprint)
 	case tunnel.EventKeyPushFailed:

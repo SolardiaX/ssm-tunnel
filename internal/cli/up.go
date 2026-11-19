@@ -92,7 +92,11 @@ func cmdUp(args []string) (int, error) {
 	if err != nil {
 		return ExitUsage, err
 	}
-	h := terminalHooks(t)
+	log, closeLog := core.OpenLog("up-" + t.Name)
+	defer closeLog()
+	env.Log = log
+	log.Info("ssmt up 启动", "tunnel", t.Name, "target", t.Target, "region", t.Region, "profile", t.Profile, "pid", os.Getpid())
+	h := core.WithLog(terminalHooks(t), log)
 	// 每次 ssmt up 启动时检查一次 ssh_config：纯 CLI 用户不跑 serve 也能拿到最新的片段（4.10.2）。
 	core.RegenSSHConfig(cfg, h)
 

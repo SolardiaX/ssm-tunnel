@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"os/signal"
 	"sync/atomic"
@@ -27,7 +26,9 @@ func cmdServe(args []string) (int, error) {
 	if len(args) != 1 || args[0] != "--stdio" {
 		return ExitUsage, errors.New("用法：ssmt serve --stdio（给界面用，不面向用户）")
 	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	// 日志写进 LogDir/core.log（按大小轮转、脱敏）；stderr 只留给崩溃信息。
+	log, closeLog := core.OpenLog("core")
+	defer closeLog()
 	cfgPath, err := paths.ConfigFile()
 	if err != nil {
 		return ExitUsage, err
@@ -40,6 +41,9 @@ func cmdServe(args []string) (int, error) {
 	if err != nil {
 		return ExitUsage, err
 	}
+	env.Log = log
+	log.Info("core 启动", "version", Version, "plugin", env.PluginPath, "pid", os.Getpid())
+	defer log.Info("core 退出")
 
 	conn := rpc.NewConn(os.Stdin, os.Stdout, log)
 	hooks := core.Hooks{
@@ -67,7 +71,7 @@ func cmdServe(args []string) (int, error) {
 		},
 		// ShowSecret 留空：RDP 密码只留在 core 的内存里，绝不经过 RPC（5.4）。
 	}
-	m := core.NewManager(env, cfgPath, hooks)
+	m := core.NewManager(env, cfgPath, core.WithLog(hooks, log))
 	registerMethods(conn, m)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
