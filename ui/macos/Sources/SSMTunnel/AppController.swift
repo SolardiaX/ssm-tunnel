@@ -4,14 +4,14 @@ import ServiceManagement
 /// 托盘 app 的主体：显示菜单、把用户操作转成 RPC 调用、显示 core 推送的状态和通知。
 /// **界面不读写配置文件，不调用 AWS，不处理任何凭证或密钥**（5.2）。
 final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private let core = CoreClient()
+    let core = CoreClient()
     private let notifier = Notifier()
     private var statusItem: NSStatusItem!
-    private let menu = NSMenu()
+    let menu = NSMenu()
 
-    private var snapshot: Snapshot?
+    private(set) var snapshot: Snapshot?
     private var selfCheck: SelfCheck?
-    private var infos: [String: ConnectInfo] = [:]
+    private(set) var infos: [String: ConnectInfo] = [:]
     private var coreVersion = ""
     private var coreDown: String?
     private var scanWindow: ScanWindowController?
@@ -33,7 +33,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         core.onRequest = { [weak self] method, data, reply in self?.coreRequest(method, data, reply) }
         core.onExit = { [weak self] code in self?.coreExited(code) }
         startCore()
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["SSMT_UI_SELFTEST"] != nil { UISelfTest(app: self).run() }
+        #endif
     }
+
+    /// 测试驱动用：主动刷新状态并重建菜单（真实使用时由菜单打开触发）。
+    func refreshForTest() { refresh() }
 
     private func startCore() {
         coreDown = nil
@@ -58,10 +64,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func coreExited(_ code: Int32) {
-        if quitting {
-            NSApp.terminate(nil)
-            return
-        }
+        if quitting { return } // 退出流程由 applicationShouldTerminate 里的计时器收尾
         // core 意外退出：界面显示错误并提供"重新启动"（5.4）。
         coreDown = "core 已退出（退出码 \(code)）"
         snapshot = nil
@@ -69,11 +72,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if quitting || coreDown != nil { return .terminateNow }
+        if quitting || coreDown != nil || core.hasExited { return .terminateNow }
         // 退出：关闭管道，core 断开所有隧道、结束所有子进程后退出，再结束界面（第 3 节第 7 步）。
         quitting = true
         core.stop()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 45) { NSApp.reply(toApplicationShouldTerminate: true) }
+        // 返回 .terminateLater 后主线程处在模态运行循环里，GCD 主队列不会被执行：
+        // 用同时注册在模态模式下的计时器轮询 core 是否已退出，最多等 45 秒。
+        let deadline = Date().addingTimeInterval(45)
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] t in
+            guard let self else { return }
+            if self.core.hasExited || Date() > deadline {
+                t.invalidate()
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .modalPanel)
         return .terminateLater
     }
 
@@ -82,7 +96,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func coreNotification(_ method: String, _ data: Data) {
         switch method {
         case "state.changed":
-            if let wrap = try? JSONDecoder().decode([String: TunnelStatus].self, from: data), let t = wrap["tunnel"],
+            if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], obj["accounts"] != nil {
+                refresh() // 账号的登录状态变了
+            } else if let wrap = try? JSONDecoder().decode([String: TunnelStatus].self, from: data), let t = wrap["tunnel"],
                var snap = snapshot, let i = snap.tunnels.firstIndex(where: { $0.id == t.id }) {
                 snap.tunnels[i] = t
                 snapshot = snap
@@ -126,11 +142,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.snapshot = s.state
             self.selfCheck = s.selfCheck
             self.rebuild()
+            // 连接信息取回后要重建菜单，否则"连接信息"子菜单会一直显示"加载中…"。
+            let group = DispatchGroup()
             for t in s.state.tunnels {
+                group.enter()
                 self.core.call("tunnel.info", ["id": t.id], as: ConnectInfo.self) { [weak self] r in
                     if case .success(let info) = r { self?.infos[t.id] = info }
+                    group.leave()
                 }
             }
+            group.notify(queue: .main) { [weak self] in self?.rebuild() }
         }
     }
 

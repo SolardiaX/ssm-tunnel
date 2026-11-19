@@ -6,6 +6,8 @@ package core
 import (
 	"context"
 	"sync"
+
+	"ssm-tunnel/internal/auth"
 )
 
 // Level 是事件的级别。
@@ -28,6 +30,8 @@ type Event struct {
 	Notify bool
 	// Action 是通知里建议的操作按钮，比如 "force-connect"（仍然尝试连接）、"login"、"edit-config"。
 	Action string
+	// AccountsChanged 表示账号的登录状态变了，界面应重新拉取快照。
+	AccountsChanged bool
 }
 
 // TunnelStatus 是一条隧道对外可见的状态。**不含任何凭证或密码**（5.4）。
@@ -58,6 +62,8 @@ type Hooks struct {
 	// ShowSecret 只给 CLI 用：把 RDP 密码直接显示在终端（4.11）。为 nil 时密码只留在 core 的内存里，
 	// 由 core 自己写剪贴板（tunnel.copySecret），绝不经过 RPC。
 	ShowSecret func(tunnel, user, password string)
+	// OnIdentity 在凭证验证成功时调用，让 Manager 更新账号的登录状态（菜单里显示账号 ID 和剩余时间）。
+	OnIdentity func(profile string, id *auth.Identity)
 }
 
 func (h Hooks) emit(e Event) {

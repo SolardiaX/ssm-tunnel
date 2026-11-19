@@ -18,6 +18,15 @@ final class CoreClient {
     var onExit: ((Int32) -> Void)?
 
     private var process: Process?
+    private let exitLock = NSLock()
+    private var exited = true
+
+    /// core 是否已经退出。在后台线程里设置，不依赖主队列：退出流程里主线程可能处在模态运行循环中。
+    var hasExited: Bool {
+        exitLock.lock()
+        defer { exitLock.unlock() }
+        return exited
+    }
     private var stdin: FileHandle?
     private let queue = DispatchQueue(label: "ssmt.rpc")
     private var nextID = 0
@@ -66,6 +75,9 @@ final class CoreClient {
             self?.queue.async { self?.consume(data) }
         }
         p.terminationHandler = { [weak self] proc in
+            self?.exitLock.lock()
+            self?.exited = true
+            self?.exitLock.unlock()
             self?.queue.async {
                 let waiting = self?.pending ?? [:]
                 self?.pending = [:]
@@ -73,6 +85,9 @@ final class CoreClient {
             }
             DispatchQueue.main.async { self?.onExit?(proc.terminationStatus) }
         }
+        exitLock.lock()
+        exited = false
+        exitLock.unlock()
         try p.run()
         process = p
         stdin = inPipe.fileHandleForWriting

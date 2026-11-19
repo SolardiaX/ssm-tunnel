@@ -47,6 +47,8 @@ func cmdServe(args []string) (int, error) {
 			switch {
 			case e.Status != nil:
 				conn.Notify("state.changed", map[string]any{"tunnel": e.Status})
+			case e.AccountsChanged:
+				conn.Notify("state.changed", map[string]any{"accounts": true})
 			case e.Notify:
 				conn.Notify("notify", map[string]any{"level": levelName[e.Level], "tunnel": e.Tunnel, "text": e.Text, "action": e.Action})
 			default:

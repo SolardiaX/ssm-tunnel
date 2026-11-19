@@ -1,0 +1,157 @@
+#if DEBUG
+import AppKit
+
+/// 只在 Debug 构建里存在的 GUI 测试驱动（SSMT_UI_SELFTEST=<隧道名>）。
+/// 用 NSMenu.performActionForItem 触发菜单项——和用户点击走同一条路径——再检查菜单随状态的变化。
+/// 不碰系统剪贴板，不发系统通知。
+final class UISelfTest {
+    let app: AppController
+    let tunnel: String
+    var failures = 0
+
+    init(app: AppController) {
+        self.app = app
+        tunnel = ProcessInfo.processInfo.environment["SSMT_UI_SELFTEST"] ?? ""
+    }
+
+    func log(_ s: String) { print(s); fflush(stdout) }
+
+    func check(_ ok: Bool, _ what: String) {
+        log((ok ? "PASS  " : "FAIL  ") + what)
+        if !ok { failures += 1 }
+    }
+
+    /// 在主线程上轮询，直到条件成立或超时。
+    func wait(_ timeout: TimeInterval, _ what: String, _ cond: @escaping () -> Bool, then: @escaping (Bool) -> Void) {
+        let deadline = Date().addingTimeInterval(timeout)
+        func tick() {
+            if cond() { then(true); return }
+            if Date() > deadline { then(false); return }
+            app.refreshForTest()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: tick)
+        }
+        DispatchQueue.main.async(execute: tick)
+    }
+
+    func title(_ item: NSMenuItem) -> String {
+        (item.attributedTitle?.string ?? item.title).replacingOccurrences(of: "\t", with: " | ")
+    }
+
+    func dump(_ menu: NSMenu, _ indent: String = "") {
+        for item in menu.items {
+            if item.isSeparatorItem { log(indent + "────"); continue }
+            log(indent + title(item) + (item.isEnabled ? "" : "  (灰)") + (item.state == .on ? "  ☑" : ""))
+            if let sub = item.submenu, indent.count < 4 { dump(sub, indent + "    ") }
+        }
+    }
+
+    func tunnelItem() -> NSMenuItem? {
+        app.menu.items.first { title($0).hasPrefix(tunnel + " |") }
+    }
+
+    func perform(_ menu: NSMenu, _ name: String) -> Bool {
+        guard let i = menu.items.firstIndex(where: { title($0).hasPrefix(name) }) else { return false }
+        menu.performActionForItem(at: i)
+        return true
+    }
+
+    func status() -> TunnelStatus? { app.snapshot?.tunnels.first { $0.name == tunnel } }
+
+    func run() {
+        log("== 等菜单加载")
+        wait(30, "菜单加载", { self.tunnelItem() != nil && self.app.infos.count == (self.app.snapshot?.tunnels.count ?? -1) }) { ok in
+            self.check(ok, "菜单里出现了隧道 \(self.tunnel)，连接信息已加载")
+            guard ok else { return self.finish() }
+            self.dump(self.app.menu)
+            self.check(self.app.menu.items.contains { self.title($0).hasPrefix("账号") }, "菜单有账号区")
+            self.check(self.app.menu.items.contains { self.title($0) == "SSH 密钥" }, "菜单有 SSH 密钥子菜单")
+            self.check(self.app.menu.items.contains { self.title($0) == "退出" }, "菜单有退出")
+            if let info = self.tunnelItem()?.submenu?.items.first(where: { self.title($0) == "连接信息" })?.submenu {
+                self.check(info.items.contains { self.title($0).contains("127.0.0.1") }, "连接信息里有 127.0.0.1")
+                self.check(info.items.contains { self.title($0).hasPrefix("SSH 命令") && self.title($0).contains("HashKnownHosts=no") },
+                           "SSH 命令带 HashKnownHosts=no")
+            } else {
+                self.check(false, "隧道子菜单里有连接信息")
+            }
+            self.connect()
+        }
+    }
+
+    func connect() {
+        log("== 通过菜单连接")
+        guard let sub = tunnelItem()?.submenu, perform(sub, "连接") else {
+            check(false, "子菜单里有\"连接\"")
+            return finish()
+        }
+        wait(60, "连接", { self.status()?.state == "connected" }) { ok in
+            self.check(ok, "状态变成 connected（\(self.status()?.state ?? "?") \(self.status()?.lastError ?? "")）")
+            guard ok else { return self.finish() }
+            self.check(self.tunnelItem().map { self.title($0).contains("已连接") } ?? false, "菜单行显示\"已连接\"")
+            self.check(self.tunnelItem()?.submenu?.items.first.map { self.title($0) == "断开" } ?? false, "子菜单第一项变成\"断开\"")
+            let acct = self.app.menu.items.first { self.title($0).contains("| global |") }.map(self.title) ?? ""
+            self.check(acct.contains("已登录"), "连接成功后账号区显示已登录：\(acct)")
+            self.sshThrough()
+        }
+    }
+
+    func sshThrough() {
+        log("== 通过隧道 SSH，观察连接数")
+        guard let s = status(), let info = app.infos[s.id],
+              let user = info.items.first(where: { $0.key == "user" })?.value else { return finish() }
+        let home = CoreClient.home.path
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+        p.arguments = ["-F", "/dev/null", "-o", "IdentitiesOnly=yes", "-i", home + "/.ssh/ssm-tunnel/id_ed25519",
+                       "-o", "HostKeyAlias=" + info.target, "-o", "UserKnownHostsFile=" + home + "/known_hosts",
+                       "-o", "StrictHostKeyChecking=accept-new", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20",
+                       "-p", String(s.localPort), user + "@127.0.0.1", "hostname; sleep 4"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = out
+        try? p.run()
+        wait(20, "连接数", { (self.status()?.active ?? 0) >= 1 }) { ok in
+            self.check(ok, "菜单状态显示 \(self.status()?.active ?? 0) 个连接")
+            self.check(self.tunnelItem().map { self.title($0).contains("1 个连接") } ?? false, "菜单行显示\"1 个连接\"")
+            DispatchQueue.global().async {
+                p.waitUntilExit()
+                let text = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                DispatchQueue.main.async {
+                    self.check(p.terminationStatus == 0, "SSH 成功：\(text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\n", with: " / "))")
+                    self.wait(10, "连接关闭", { self.status()?.active == 0 }) { ok in
+                        self.check(ok, "SSH 结束后连接数回到 0")
+                        if ProcessInfo.processInfo.environment["SSMT_UI_SELFTEST_QUIT_CONNECTED"] != nil {
+                            self.log("== 隧道还连着，直接退出：界面要等 core 断开隧道、结束会话后才退出")
+                            return self.finish()
+                        }
+                        self.disconnect()
+                    }
+                }
+            }
+        }
+    }
+
+    func disconnect() {
+        log("== 通过菜单断开")
+        guard let sub = tunnelItem()?.submenu, perform(sub, "断开") else {
+            check(false, "子菜单里有\"断开\"")
+            return finish()
+        }
+        wait(30, "断开", { self.status()?.state == "disconnected" }) { ok in
+            self.check(ok, "状态变成 disconnected")
+            self.check(self.tunnelItem()?.submenu?.items.first.map { self.title($0) == "连接" } ?? false, "子菜单第一项变回\"连接\"")
+            self.finish()
+        }
+    }
+
+    func finish() {
+        log("== 结果：\(failures == 0 ? "全部通过" : "\(failures) 项失败")；通过菜单退出（应在 core 收尾后立刻退出）")
+        quitStarted = Date()
+        atexit { if let t = UISelfTest.quitStartedGlobal { print(String(format: "退出用时 %.1f 秒", Date().timeIntervalSince(t))) } }
+        UISelfTest.quitStartedGlobal = quitStarted
+        _ = perform(app.menu, "退出")
+    }
+
+    var quitStarted: Date?
+    static var quitStartedGlobal: Date?
+}
+#endif

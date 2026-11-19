@@ -57,7 +57,7 @@ type run struct {
 
 // NewManager 创建 Manager 并加载配置。配置有错时继续运行，错误放在快照里。
 func NewManager(env *Env, cfgPath string, h Hooks) *Manager {
-	m := &Manager{env: env, cfgPath: cfgPath, hooks: h, SSOOutput: os.Stderr,
+	m := &Manager{env: env, cfgPath: cfgPath, SSOOutput: os.Stderr,
 		runs: map[string]*run{}, status: map[string]TunnelStatus{},
 		identities: map[string]*auth.Identity{}, scans: map[string]*ScanResult{}, clipboard: &clipboard.Board{}}
 	data, err := os.ReadFile(cfgPath)
@@ -72,7 +72,17 @@ func NewManager(env *Env, cfgPath string, h Hooks) *Manager {
 		m.cfg, _ = config.Parse(nil, config.Options{})
 	}
 	m.watcher = config.NewWatcher(cfgPath, m.configOptions(), m.cfg, data, 0, m.onConfigEvent)
+	h.OnIdentity = m.setIdentity
+	m.hooks = h
 	return m
+}
+
+// setIdentity 记下验证过的身份（登录、连接、扫描时都会验证），并通知界面刷新账号区。
+func (m *Manager) setIdentity(profile string, id *auth.Identity) {
+	m.mu.Lock()
+	m.identities[profile] = id
+	m.mu.Unlock()
+	m.hooks.emit(Event{AccountsChanged: true})
 }
 
 func (m *Manager) configOptions() config.Options {
@@ -377,9 +387,7 @@ func (m *Manager) Login(ctx context.Context, profile string) (*auth.Identity, er
 	if err != nil {
 		return nil, err
 	}
-	m.mu.Lock()
-	m.identities[profile] = id
-	m.mu.Unlock()
+	m.setIdentity(profile, id)
 	rememberLogin(m.env.StateDir, profile, true)
 	return id, nil
 }
@@ -401,9 +409,7 @@ func (m *Manager) SilentLogin(ctx context.Context) map[string]error {
 			out[name] = err
 			continue
 		}
-		m.mu.Lock()
-		m.identities[name] = id
-		m.mu.Unlock()
+		m.setIdentity(name, id)
 	}
 	return out
 }

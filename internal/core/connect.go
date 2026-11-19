@@ -113,6 +113,9 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 	if err != nil {
 		return fail(tunnel.ReasonCredentials, fmt.Errorf("%s 的凭证无效，请重新登录：%w", t.Profile, err))
 	}
+	if h.OnIdentity != nil {
+		h.OnIdentity(t.Profile, id)
+	}
 	awsCfg, err := auth.LoadConfig(ctx, t.Profile, t.Region)
 	if err != nil {
 		return fail(tunnel.ReasonCredentials, err)

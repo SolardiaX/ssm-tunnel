@@ -48,7 +48,7 @@
 
 | 方法 | 参数 | 说明 |
 |---|---|---|
-| `state.changed` | `{tunnel: TunnelStatus}` | 一条隧道的状态变了，界面据此刷新菜单 |
+| `state.changed` | `{tunnel: TunnelStatus}` 或 `{accounts: true}` | 一条隧道的状态变了，界面据此刷新菜单；或者账号的登录状态变了（登录、连接、扫描时验证过凭证），界面重新拉取快照 |
 | `notify` | `{level, tunnel, text, action}` | 需要发系统通知的事件。`action` 是建议的按钮：`login`（重新登录）、`force-connect`（仍然尝试连接）、空串表示没有 |
 | `log` | `{level, tunnel, text}` | 不需要通知、但可以显示在日志视图里的事件 |
 
