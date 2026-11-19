@@ -154,7 +154,7 @@ app 读取 `~/.aws/config` 和 `~/.aws/credentials`，判断每个 profile 的�
 
 **凭证来源：只用 `~/.aws/`，不另起一套**
 - profile 定义和 SSO 令牌缓存都用 AWS CLI / SDK 的共享文件（`~/.aws/config`、`~/.aws/credentials`、`~/.aws/sso/cache`），和 `aws` CLI 完全互通：任何一边登录，另一边都能用。这样 app 始终只记 profile 名、不保存任何凭证（第 2 节）；自己维护一套就得自己存令牌，安全评审范围随之扩大，还要重抄一遍 credential_process 的配置。
-- 代价一：`~/.aws/config` 里常有别的工具写进去的 profile。**菜单的账号区只显示 `config.yaml` 里用到的 profile**，其余收进"更多 profile"子菜单；配置里一个 profile 都没有时（第一次使用）全部显示。
+- 代价一：`~/.aws/config` 里常有别的工具写进去的 profile。**菜单的账号区只显示 `config.yaml` 里用到的 profile**，其余收进"其他 profile"子菜单；配置里一个 profile 都没有时（第一次使用）全部显示。
 - 代价二：**从 Finder 或登录项启动的界面版不继承 shell 的环境变量**。shell 里设了 `AWS_CONFIG_FILE` / `AWS_SHARED_CREDENTIALS_FILE` 时，命令行和界面会读到不同的文件。界面版不能去执行 shell 读环境（第 7 节第 8 条），所以由命令行在每次运行时把实际路径记进状态文件，界面版自检时比对，不一致就在菜单顶部提示；`ssmt doctor` 发现设了这两个变量时也会提醒。
 - 以后如果要团队统一下发 profile，用 SDK 的多配置文件（`config.WithSharedConfigFiles`）在 `~/.aws/config` 之外**叠加**一个只含 profile 定义、不含任何令牌的文件，令牌缓存仍然共用。
 
@@ -235,37 +235,43 @@ SSM 这一侧的名字不用：`DescribeInstanceInformation` 的 `Name` 字段�
 ### 4.4 托盘菜单
 
 ```
-账号
-  ✓ global (123456789012)              已登录 · 7h 后过期   ▸
-  ✗ corp-sandbox (210987654321)         未登录               ▸
-  更多 profile ▸（~/.aws/config 里其他的 profile）
-  自动登录 ☑
+⚠ 2 个问题 ▸（自检警告、配置错误；完整内容在子菜单和弹窗里）
 ─────────
-global · ap-northeast-1
-  ● docker-test  i-0a1b…  127.0.0.1:23001  2 个连接 · 12m   ▸
-  ○ win-jump     i-05c3…  127.0.0.1:23002  RDP 凭据已就绪   ▸
-  ◌ db-1         i-0123…  已空闲断开                          ▸
-  ⊘ old-box      i-0456…  实例离线
-  ⚠ new-box      i-0789…  未注册到 SSM
-  ⊗ no-access   i-0fed…  无权连接
-  ● old-agent    i-0abc…  127.0.0.1:23006  ① 仅支持单条连接
-  刷新实例列表
+✓ global       123456789012   7h 后过期        ▸
+    ● docker-test  :23001  apne1 · 2 个连接       ▸
+    ○ win-jump     :23002  apne1 · RDP 凭据已就绪 ▸
+    ◌ db-1                 apne1 · 已空闲断开     ▸
+    ⊘ old-box              apne1 · 实例离线       ▸
+    ⚠ new-box              apse1 · 未注册到 SSM   ▸
+    ⊗ no-access            apse1 · 无权连接       ▸
+    ● old-agent    :23006  apse1 · ①              ▸
 ─────────
-SSH 密钥 ▸（指纹 · 复制公钥 · 轮换 · 打开目录）
-SSH 配置 ▸（复制 Include 行 · 打开 ssh_config · 清理 known_hosts · 清除全部主机密钥记录）
-全部断开 · 编辑配置 · 打开日志目录 · 关于 · 退出
+✗ corp-sandbox 210987654321   未登录           ▸
+    ○ sandbox-1    :23101                         ▸
+─────────
+其他 profile ▸（~/.aws/config 里其他的 profile）
+─────────
+全部断开
+SSH ▸（密钥：指纹 · 复制公钥 · 轮换 · 打开目录 │ ssh_config：复制 Include 行 · 打开 │ known_hosts：清理已不存在的实例 · 清除全部）
+设置 ▸（自动登录上次的 profile · 登录 Mac 时启动 │ 编辑配置 · 重新加载配置 · 打开日志目录）
+关于 · 退出
 ```
 
-每个账号的子菜单（`▸`）：登录… / 重新登录、**刷新实例列表**、注销（已登录时）。账号区只显示 `config.yaml` 里用到的 profile，其余收进"更多 profile"，子菜单相同（见 4.2）。
+菜单按账号分组：账号行显示登录状态、账号 ID 和剩余时间，下面直接列出它的隧道。同一个账号的隧道跨 region 时，状态前标 region 缩写（和 AZ ID 的前缀一致：`ap-northeast-1` → `apne1`），只有一个 region 时不标。只显示 `config.yaml` 里用到的 profile，其余收进"其他 profile"，子菜单相同（见 4.2）；配置里一个 profile 都没有时（新用户）全部显示。菜单行只放最常用的信息：名字、本地端口（`:23001`，完整地址在"连接信息"里）、状态；实例 ID 和完整的错误信息在 tooltip 和"详情"里。长文字（自检警告、不可用的原因）在菜单里截成一行，完整内容放 tooltip 或弹窗，不把菜单撑宽。
+
+每个账号的子菜单（`▸`）：登录… / 重新登录、**刷新实例列表**、注销（已登录时）。"刷新实例列表"只在这里，不在每个分组下重复。
+
+**操作要立刻有反馈**：登录和扫描都要调用 AWS，要几秒到十几秒（实测：验证身份 1～2 秒，扫 2 个 region 约 4 秒，扫全部 18 个 region 约 13 秒）。点下去之后：
+- 账号行立刻显示"登录中…"/"扫描中…"，托盘图标变成进行中，操作结束后恢复；进行中不能重复点。
+- "刷新实例列表"立刻打开扫描窗口显示进度（验证凭证 → 列出 region → 已扫完 3/18 个 region），扫完原地换成结果；扫描中关掉窗口就丢弃结果。
+- "重新登录"直接打开浏览器走 SSO 授权，不先验身份（凭证还有效时验身份会直接成功，用户点了却什么都没发生）。
+- 刚验证过凭证的 profile（菜单显示已登录、离过期还早）扫描时不再重复验身份；全部 region 都失败时补查一次，凭证失效就照常提示登录。
 
 每个实例的子菜单（`▸`）：
 - 连接 / 断开
 - 连接信息 ▸：手动配置工具时需要的所有信息，每一项点击即可复制（见 4.10）
-- 详情：实例 ID、region、平台、agent 版本、最近一次推送公钥的时间、最近一次错误
-- 清除主机密钥记录（仅 SSH 隧道，见 4.6）
-- 删除这台实例上的 `ssmt-*` 账号（仅 Windows 隧道，见 4.11）
-
-菜单底部的"SSH 配置 ▸"里有：复制 `Include` 行、打开生成的 `ssh_config`（见 4.10）、清理 `known_hosts` 和清除全部主机密钥记录（见 4.6）。
+- 详情：实例 ID、region、平台、agent 版本、最近一次推送公钥的时间、最近一次错误；SSH 隧道的详情里有"清除主机密钥记录"（见 4.6）
+- 复制 RDP 密码、删除实例上的 `ssmt-*` 账号（仅 Windows 隧道，见 4.11）
 
 状态图标的含义：
 

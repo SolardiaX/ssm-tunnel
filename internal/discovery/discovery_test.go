@@ -233,6 +233,7 @@ func TestScanRegionsClassifiesFailures(t *testing.T) {
 	ok := Clients{EC2: &fakeEC2{pages: []*ec2.DescribeInstancesOutput{{Reservations: []ec2types.Reservation{{Instances: []ec2types.Instance{
 		{InstanceId: aws.String("i-0a"), State: &ec2types.InstanceState{Name: "running"}}}}}}}},
 		SSM: &fakeSSM{out: &ssm.DescribeInstanceInformationOutput{}}}
+	var progressed []string
 	res := ScanRegions(context.Background(), []string{"ap-northeast-1", "eu-west-3", "me-south-1", "us-west-2"}, func(r string) (Clients, error) {
 		switch r {
 		case "eu-west-3":
@@ -241,7 +242,10 @@ func TestScanRegionsClassifiesFailures(t *testing.T) {
 			return Clients{}, errors.New("dial tcp: i/o timeout")
 		}
 		return ok, nil
-	})
+	}, func(r string) { progressed = append(progressed, r) })
+	if len(progressed) != 4 {
+		t.Fatalf("每个 region 都要报一次进度，成败都算：%v", progressed)
+	}
 	if strings.Join(res.Scanned, ",") != "ap-northeast-1,us-west-2" || len(res.Found) != 2 || res.Found[0].Region != "ap-northeast-1" {
 		t.Fatalf("scanned=%v found=%+v", res.Scanned, res.Found)
 	}

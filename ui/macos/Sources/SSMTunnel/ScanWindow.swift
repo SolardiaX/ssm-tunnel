@@ -85,18 +85,81 @@ struct ScanView_: View {
     }
 }
 
-final class ScanWindowController: NSWindowController {
-    convenience init(scan: ScanView, onApply: @escaping ([String]) -> Void, onScanAll: @escaping () -> Void) {
+/// 扫描窗口的内容：点了"刷新实例列表"立刻打开窗口显示进度，扫完再换成结果（4.3）。
+final class ScanModel: ObservableObject {
+    enum Phase { case scanning(String), done(ScanView), failed(String) }
+    @Published var phase: Phase = .scanning("正在验证凭证…")
+    let profile: String
+    init(profile: String) { self.profile = profile }
+
+    /// core 推送的 scan.progress。
+    func progress(_ p: ScanProgress) {
+        guard case .scanning = phase else { return }
+        switch p.stage {
+        case "auth": phase = .scanning("正在验证凭证…")
+        case "regions": phase = .scanning("正在列出账号里已启用的 region…")
+        default:
+            phase = .scanning(p.total == 0 ? "正在扫描…" : "正在扫描 region：\(p.done)/\(p.total)" + (p.region.map { "（\($0) 完成）" } ?? ""))
+        }
+    }
+}
+
+struct ScanWindowView: View {
+    @ObservedObject var model: ScanModel
+    let onApply: (ScanView, Set<String>) -> Void
+    let onCancel: () -> Void
+    let onScanAll: () -> Void
+
+    var body: some View {
+        switch model.phase {
+        case .scanning(let text):
+            VStack(spacing: 14) {
+                ProgressView()
+                Text(text).foregroundStyle(.secondary)
+                Button("取消", action: onCancel).keyboardShortcut(.cancelAction)
+            }
+            .frame(minWidth: 940, minHeight: 400)
+        case .failed(let msg):
+            VStack(spacing: 14) {
+                Image(systemName: "exclamationmark.triangle.fill").font(.largeTitle).foregroundStyle(.orange)
+                Text("扫描失败").font(.headline)
+                Text(msg).foregroundStyle(.secondary).multilineTextAlignment(.center).textSelection(.enabled)
+                Button("关闭", action: onCancel).keyboardShortcut(.defaultAction)
+            }
+            .padding(40)
+            .frame(minWidth: 940, minHeight: 400)
+        case .done(let scan):
+            ScanView_(scan: scan, onApply: { onApply(scan, $0) }, onCancel: onCancel, onScanAll: onScanAll)
+                .id(scan.scanId) // 换成新的扫描结果时重新计算默认勾选
+        }
+    }
+}
+
+final class ScanWindowController: NSWindowController, NSWindowDelegate {
+    let model: ScanModel
+    /// 窗口已关（用户取消）：之后到达的扫描结果直接丢掉。
+    private(set) var closed = false
+
+    init(profile: String, onApply: @escaping (ScanView, [String]) -> Void, onScanAll: @escaping () -> Void) {
+        model = ScanModel(profile: profile)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 480),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        window.title = "实例发现 · \(scan.profile)"
+        window.title = "实例发现 · \(profile)"
         window.isReleasedWhenClosed = false
-        self.init(window: window)
-        let view = ScanView_(scan: scan,
-                             onApply: { [weak self] sel in onApply(Array(sel)); self?.close() },
-                             onCancel: { [weak self] in self?.close() },
-                             onScanAll: { [weak self] in self?.close(); onScanAll() })
+        super.init(window: window)
+        window.delegate = self
+        let view = ScanWindowView(model: model,
+                                  onApply: { [weak self] scan, sel in onApply(scan, Array(sel)); self?.close() },
+                                  onCancel: { [weak self] in self?.close() },
+                                  onScanAll: { [weak self] in
+                                      self?.model.phase = .scanning("正在列出账号里已启用的 region…")
+                                      onScanAll()
+                                  })
         window.contentViewController = NSHostingController(rootView: view)
         window.center()
     }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func windowWillClose(_ notification: Notification) { closed = true }
 }

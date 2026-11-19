@@ -62,13 +62,21 @@ final class UISelfTest {
         check(app.menu.items.count > 0, "启动瞬间菜单不为空（\(app.menu.items.map(title).joined(separator: "、"))）")
         if tunnel == "@empty" { return runEmpty() }
         if tunnel == "@instances" { return runInstances() }
+        if tunnel == "@shot" { return runShot() }
+        if tunnel == "@scan" { return runScan() }
         log("== 等菜单加载")
         wait(30, "菜单加载", { self.tunnelItem() != nil && self.app.infos.count == (self.app.snapshot?.tunnels.count ?? -1) }) { ok in
             self.check(ok, "菜单里出现了隧道 \(self.tunnel)，连接信息已加载")
             guard ok else { return self.finish() }
             self.dump(self.app.menu)
-            self.check(self.app.menu.items.contains { self.title($0).hasPrefix("账号") }, "菜单有账号区")
-            self.check(self.app.menu.items.contains { self.title($0) == "SSH 密钥" }, "菜单有 SSH 密钥子菜单")
+            let accts = self.app.snapshot?.accounts ?? []
+            self.check(self.app.menu.items.contains { r in accts.contains { self.title(r).hasPrefix($0.profile + " |") } }, "菜单有账号行")
+            self.check(self.app.menu.items.first { self.title($0) == "SSH" }?.submenu?.items.contains { self.title($0) == "打开密钥目录" } ?? false,
+                       "SSH 子菜单里有密钥")
+            self.check(self.app.menu.items.first { self.title($0) == "设置" }?.submenu?.items.contains { self.title($0) == "编辑配置" } ?? false,
+                       "设置子菜单里有编辑配置")
+            // 按账号分组：同一个 profile 只有一个账号行，"刷新实例列表"只在账号子菜单里。
+            self.check(!self.app.menu.items.contains { self.title($0) == "刷新实例列表" }, "顶层菜单没有重复的\"刷新实例列表\"")
             self.check(self.app.menu.items.contains { self.title($0) == "退出" }, "菜单有退出")
             if let info = self.tunnelItem()?.submenu?.items.first(where: { self.title($0) == "连接信息" })?.submenu {
                 self.check(info.items.contains { self.title($0).contains("127.0.0.1") }, "连接信息里有 127.0.0.1")
@@ -81,6 +89,78 @@ final class UISelfTest {
         }
     }
 
+    /// 截图：在屏幕左上角弹出菜单，截屏到 SSMT_UI_SHOT（默认 /tmp/ssmt-shot.png）后退出。
+    /// SSMT_UI_SHOT_SUB=<菜单项标题前缀> 改为弹出那一项的子菜单。
+    func runShot() {
+        let env = ProcessInfo.processInfo.environment
+        let out = env["SSMT_UI_SHOT"] ?? "/tmp/ssmt-shot.png"
+        // SSMT_UI_SHOT_LOGIN=<profile>：先登录（只验身份，凭证有效时不开浏览器），截登录后的样子。
+        if let p = env["SSMT_UI_SHOT_LOGIN"], !p.isEmpty, app.snapshot?.accounts.first(where: { $0.profile == p })?.loggedIn != true {
+            wait(30, "快照", { self.app.snapshot != nil }) { _ in
+                self.app.core.call("profile.login", ["profile": p], as: [String: String].self) { _ in }
+                self.wait(30, "登录", { self.app.snapshot?.accounts.first { $0.profile == p }?.loggedIn == true }) { ok in
+                    if !ok { self.log("登录没有成功") ; exit(1) }
+                    self.runShot()
+                }
+            }
+            return
+        }
+        wait(30, "快照", { self.app.snapshot != nil && self.app.infos.count == (self.app.snapshot?.tunnels.count ?? -1) }) { _ in
+            self.dump(self.app.menu)
+            var menu = self.app.menu
+            if let sub = env["SSMT_UI_SHOT_SUB"], !sub.isEmpty, let m = menu.items.first(where: { self.title($0).hasPrefix(sub) })?.submenu { menu = m }
+            let t = Timer(timeInterval: 1.5, repeats: false) { _ in
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                // 截菜单自己的窗口：屏幕可能不止一块，全屏截图不一定截得到。
+                let wins = NSApp.windows.filter { $0.isVisible && $0.className.contains("Menu") }
+                for w in NSApp.windows { self.log("窗口 \(w.className) \(w.frame) visible=\(w.isVisible)") }
+                p.arguments = wins.isEmpty ? ["-x", out] : ["-x", "-o", "-l", String(wins.last!.windowNumber), out]
+                try? p.run(); p.waitUntilExit()
+                self.log("截图 \(out)")
+                exit(0)
+            }
+            RunLoop.main.add(t, forMode: .eventTracking)
+            let screen = NSScreen.main!.visibleFrame
+            menu.popUp(positioning: nil, at: NSPoint(x: screen.minX + 20, y: screen.maxY - 4), in: nil)
+        }
+    }
+
+    func shootWindow(_ w: NSWindow, _ out: String) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        p.arguments = ["-x", "-o", "-l", String(w.windowNumber), out]
+        try? p.run(); p.waitUntilExit()
+        log("截图 \(out)")
+    }
+
+    /// 刷新实例列表（4.3）：点了立刻打开窗口显示进度，账号行显示"扫描中…"，扫完换成结果。只读，不写入配置。
+    /// SSMT_UI_SCAN_PROFILE 指定 profile（默认 global），需要凭证有效。
+    func runScan() {
+        let profile = ProcessInfo.processInfo.environment["SSMT_UI_SCAN_PROFILE"] ?? "global"
+        wait(30, "快照", { self.app.snapshot != nil }) { _ in
+            guard let acct = self.app.menu.items.first(where: { self.title($0).hasPrefix(profile + " |") }),
+                  let sub = acct.submenu, self.perform(sub, "刷新实例列表") else {
+                self.check(false, "账号 \(profile) 的子菜单里有\"刷新实例列表\"")
+                return self.finish()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                let w = NSApp.windows.first { $0.title.hasPrefix("实例发现") && $0.isVisible }
+                self.check(w != nil, "0.3 秒内打开了扫描窗口")
+                let row = self.app.menu.items.first { self.title($0).hasPrefix(profile + " |") }.map(self.title) ?? ""
+                self.check(row.contains("扫描中"), "账号行显示扫描中：\(row)")
+                if let w { self.shootWindow(w, "/tmp/ssmt-scan-progress.png") }
+                self.wait(90, "扫描完成", { self.app.menu.items.first { self.title($0).hasPrefix(profile + " |") }.map { !self.title($0).contains("扫描中") } ?? false }) { ok in
+                    self.check(ok, "扫描结束后账号行恢复")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        if let w { self.shootWindow(w, "/tmp/ssmt-scan-done.png"); w.close() }
+                        self.finish()
+                    }
+                }
+            }
+        }
+    }
+
     /// 配置里还没有隧道（新用户最常见的初始状态）：快照要能正常加载，菜单要有内容。
     func runEmpty() {
         log("== 空配置：等快照加载")
@@ -89,28 +169,27 @@ final class UISelfTest {
             let titles = self.app.menu.items.map(self.title)
             self.check(!titles.contains { $0.contains("读取状态失败") }, "菜单里没有\"读取状态失败\"")
             self.check(self.app.snapshot?.tunnels.isEmpty == true && self.app.snapshot?.groups.isEmpty == true, "快照里隧道和分组都是空列表")
-            self.check(titles.contains { $0.hasPrefix("账号") }, "菜单有账号区")
-            self.check(titles.contains { $0.contains("配置里还没有隧道") }, "菜单提示配置里还没有隧道")
-            for name in ["SSH 密钥", "SSH 配置", "编辑配置", "退出"] {
+            self.check(titles.contains { $0.contains("还没有隧道") }, "菜单提示还没有隧道")
+            for name in ["SSH", "设置", "退出"] {
                 self.check(titles.contains(name), "菜单有\"\(name)\"")
             }
             // 每个可用的 profile 都能刷新实例列表，不只靠登录触发。
             let allowed = (self.app.snapshot?.accounts ?? []).filter(\.allowed)
-            let accountItems = self.app.menu.items + (self.app.menu.items.first { self.title($0) == "更多 profile" }?.submenu?.items ?? [])
-            let withRefresh = accountItems.filter { r in allowed.contains { self.title(r).contains("| \($0.profile) |") } && (r.submenu?.items.contains { self.title($0) == "刷新实例列表" } ?? false) }
+            let accountItems = self.app.menu.items + (self.app.menu.items.first { self.title($0) == "其他 profile" }?.submenu?.items ?? [])
+            let withRefresh = accountItems.filter { r in allowed.contains { self.title(r).hasPrefix("\($0.profile) |") } && (r.submenu?.items.contains { self.title($0) == "刷新实例列表" } ?? false) }
             self.check(withRefresh.count == allowed.count, "每个可用 profile 的子菜单都有\"刷新实例列表\"（\(withRefresh.count)/\(allowed.count)）")
-            // 账号区只显示 config.yaml 里用到的 profile，其余收进"更多 profile"；一个都没有时全部显示。
+            // 账号区只显示 config.yaml 里用到的 profile，其余收进"其他 profile"；一个都没有时全部显示。
             let accounts = self.app.snapshot?.accounts ?? []
             let used = accounts.filter { $0.inConfig == true }
-            let rows = titles.filter { t in accounts.contains { t.contains("| \($0.profile) |") } }
+            let rows = titles.filter { t in accounts.contains { t.hasPrefix("\($0.profile) |") } }
             if used.isEmpty {
-                self.check(rows.count == accounts.count && !titles.contains("更多 profile"),
-                           "配置里没有 profile：账号区列出全部 \(accounts.count) 个，没有\"更多 profile\"")
+                self.check(rows.count == accounts.count && !titles.contains("其他 profile"),
+                           "配置里没有 profile：账号区列出全部 \(accounts.count) 个，没有\"其他 profile\"")
             } else {
-                let more = self.app.menu.items.first { self.title($0) == "更多 profile" }?.submenu?.items.map(self.title) ?? []
+                let more = self.app.menu.items.first { self.title($0) == "其他 profile" }?.submenu?.items.map(self.title) ?? []
                 self.check(rows.count == used.count, "账号区只列出配置里用到的 \(used.count) 个 profile（\(rows.count)）")
                 self.check(accounts.count == used.count || more.filter { $0.contains(" | ") }.count == accounts.count - used.count,
-                           "其余 \(accounts.count - used.count) 个收进\"更多 profile\"")
+                           "其余 \(accounts.count - used.count) 个收进\"其他 profile\"")
             }
             self.dump(self.app.menu)
             self.finish()
@@ -163,8 +242,8 @@ final class UISelfTest {
             guard ok else { return self.finish() }
             self.check(self.tunnelItem().map { self.title($0).contains("已连接") } ?? false, "菜单行显示\"已连接\"")
             self.check(self.tunnelItem()?.submenu?.items.first.map { self.title($0) == "断开" } ?? false, "子菜单第一项变成\"断开\"")
-            let acct = self.app.menu.items.first { self.title($0).contains("| global |") }.map(self.title) ?? ""
-            self.check(acct.contains("已登录"), "连接成功后账号区显示已登录：\(acct)")
+            let acct = self.app.menu.items.first { self.title($0).hasPrefix("global |") }.map(self.title) ?? ""
+            self.check(acct.contains("过期") || acct.contains("已登录"), "连接成功后账号行显示已登录：\(acct)")
             self.sshThrough()
         }
     }

@@ -120,6 +120,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 snapshot = snap
                 rebuild()
             }
+        case "scan.progress":
+            if let p = try? JSONDecoder().decode(ScanProgress.self, from: data), let wc = scanWindow, wc.model.profile == p.profile {
+                wc.model.progress(p)
+            }
         case "notify":
             if let e = try? JSONDecoder().decode(NotifyEvent.self, from: data) {
                 notifier.post(e)
@@ -142,7 +146,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let t = snapshot?.tunnels.first(where: { $0.name == tunnel }) else { return }
         switch action {
         case "login":
-            if let g = snapshot?.groups.first(where: { $0.tunnels.contains(t.id) }) { login(g.profile) }
+            if let g = snapshot?.groups.first(where: { $0.tunnels.contains(t.id) }) { login(g.profile, force: true) }
         case "force-connect":
             connect(t, force: true)
         default:
@@ -197,7 +201,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateIcon() {
         let connected = snapshot?.tunnels.contains { $0.state == "connected" } ?? false
-        let name = connected ? "point.3.filled.connected.trianglepath.dotted" : "point.3.connected.trianglepath.dotted"
+        let working = !busy.isEmpty || (snapshot?.tunnels.contains { ["connecting", "retrying"].contains($0.state) } ?? false)
+        let name = working ? "arrow.triangle.2.circlepath" : (connected ? "point.3.filled.connected.trianglepath.dotted" : "point.3.connected.trianglepath.dotted")
         let img = NSImage(systemSymbolName: name, accessibilityDescription: "SSM Tunnel")
         img?.isTemplate = true
         statusItem.button?.image = img
@@ -218,7 +223,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         defer { log.info("重建菜单：\(self.menu.items.count) 项，coreDown=\(self.coreDown ?? "nil", privacy: .public)") }
         menu.removeAllItems()
         if let down = coreDown {
-            menu.addItem(ActionItem("⚠ \(down)", nil))
+            menu.addItem(ActionItem("⚠ \(UI.short(down))", nil))
             menu.addItem(ActionItem("重新启动") { [weak self] in self?.startCore() })
             menu.addItem(ActionItem("打开日志目录") { NSWorkspace.shared.open(CoreClient.logDir) })
             menu.addItem(.separator())
@@ -238,118 +243,146 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
 
-        // 自检和配置错误放在菜单顶部（4.9）。
-        for w in selfCheck?.warnings ?? [] { menu.addItem(ActionItem("⚠ \(w)", nil)) }
-        if let err = snap.config.error {
-            let item = ActionItem("⚠ 配置有错误，仍使用上一份配置") { [weak self] in self?.editConfig() }
-            item.toolTip = err
-            menu.addItem(item)
-        }
-
-        addAccounts(snap)
-        menu.addItem(.separator())
-        let byID = Dictionary(uniqueKeysWithValues: snap.tunnels.map { ($0.id, $0) })
-        for g in snap.groups {
-            menu.addItem(UI.header("\(g.profile) · \(g.region)"))
-            for id in g.tunnels { if let t = byID[id] { menu.addItem(tunnelItem(t)) } }
-            menu.addItem(ActionItem("刷新实例列表") { [weak self] in self?.scan(g.profile) })
+        // 自检警告和配置错误收成一行放在顶部（4.9），完整内容在子菜单和弹窗里，不把菜单撑宽。
+        if let p = problemsItem(snap) {
+            menu.addItem(p)
             menu.addItem(.separator())
         }
-        if snap.groups.isEmpty {
-            menu.addItem(ActionItem("配置里还没有隧道：登录 profile 后会扫描实例", nil))
-            menu.addItem(.separator())
-        }
-        menu.addItem(sshKeyMenu(snap))
-        menu.addItem(sshConfigMenu())
+        addAccountSections(snap)
         menu.addItem(.separator())
-        menu.addItem(ActionItem("全部断开") { [weak self] in self?.core.call("tunnel.disconnectAll", as: Empty.self) { _ in } })
-        menu.addItem(ActionItem("编辑配置", key: "e") { [weak self] in self?.editConfig() })
-        menu.addItem(ActionItem("重新加载", key: "r") { [weak self] in self?.core.call("config.reload", as: Empty.self) { _ in } })
-        menu.addItem(ActionItem("打开日志目录") { NSWorkspace.shared.open(CoreClient.logDir) })
-        menu.addItem(loginItem())
+        let running = snap.tunnels.contains { ["connected", "connecting", "retrying"].contains($0.state) }
+        let all = ActionItem("全部断开", running ? { [weak self] in self?.core.call("tunnel.disconnectAll", as: Empty.self) { _ in } } : nil)
+        menu.addItem(all)
+        menu.addItem(sshMenu(snap))
+        menu.addItem(settingsMenu(snap))
+        menu.addItem(.separator())
         menu.addItem(ActionItem("关于 SSM Tunnel") { [weak self] in self?.about() })
         menu.addItem(ActionItem("退出", key: "q") { NSApp.terminate(nil) })
     }
 
-    private func addAccounts(_ snap: Snapshot) {
-        menu.addItem(UI.header("账号"))
-        // 只显示 config.yaml 里用到的 profile，其余（别的工具写进 ~/.aws/config 的等）收进"更多 profile"。
-        // 配置里一个 profile 都没有时（新用户第一次用）全部显示，否则没法登录、扫描。
+    private func problemsItem(_ snap: Snapshot) -> NSMenuItem? {
+        var rows: [(String, () -> Void)] = []
+        for w in selfCheck?.warnings ?? [] { rows.append((w, { UI.inform("SSM Tunnel 自检", w, style: .warning) })) }
+        if let err = snap.config.error {
+            rows.append(("配置有错误，仍使用上一份配置：\(err)", { [weak self] in self?.editConfig() }))
+        }
+        guard !rows.isEmpty else { return nil }
+        let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        item.attributedTitle = NSAttributedString(string: "⚠ \(rows.count) 个问题", attributes: [.foregroundColor: NSColor.systemOrange])
+        let sub = NSMenu()
+        sub.autoenablesItems = false
+        for (text, act) in rows {
+            let r = ActionItem(UI.short(text), act)
+            r.toolTip = text
+            sub.addItem(r)
+        }
+        item.submenu = sub
+        return item
+    }
+
+    /// 按账号分组（4.4）：账号行（登录状态、账号 ID、剩余时间）下面直接列出它的隧道。
+    /// 只显示 config.yaml 里用到的 profile，其余收进"其他 profile"；一个都没有时（新用户）全部显示。
+    private func addAccountSections(_ snap: Snapshot) {
         let used = snap.accounts.filter { $0.inConfig == true }
         let main = used.isEmpty ? snap.accounts : used
         let more = used.isEmpty ? [] : snap.accounts.filter { $0.inConfig != true }
-        for a in main { menu.addItem(accountItem(a)) }
+        let byID = Dictionary(uniqueKeysWithValues: snap.tunnels.map { ($0.id, $0) })
+        var profiles = main.map(\.profile)
+        // 配置里写了、但 ~/.aws/config 里找不到的 profile：隧道照样列出，账号行说明原因。
+        for g in snap.groups where !profiles.contains(g.profile) { profiles.append(g.profile) }
+        for (n, name) in profiles.enumerated() {
+            if n > 0 { menu.addItem(.separator()) }
+            menu.addItem(accountItem(snap.accounts.first { $0.profile == name }, name))
+            let groups = snap.groups.filter { $0.profile == name }
+            let multiRegion = Set(groups.map(\.region)).count > 1
+            for g in groups {
+                for id in g.tunnels { if let t = byID[id] { menu.addItem(tunnelItem(t, region: multiRegion ? g.region : nil)) } }
+            }
+            if groups.isEmpty, snap.accounts.first(where: { $0.profile == name })?.allowed == true {
+                let hint = ActionItem("还没有隧道：刷新实例列表") { [weak self] in self?.scan(name) }
+                hint.indentationLevel = 1
+                menu.addItem(hint)
+            }
+        }
         if !more.isEmpty {
-            let item = NSMenuItem(title: "更多 profile", action: nil, keyEquivalent: "")
+            menu.addItem(.separator())
+            let item = NSMenuItem(title: "其他 profile", action: nil, keyEquivalent: "")
             let sub = NSMenu()
             sub.autoenablesItems = false
-            sub.addItem(UI.header("~/.aws/config 里其他的 profile；登录后可以刷新实例列表"))
-            for a in more { sub.addItem(accountItem(a)) }
+            for a in more { sub.addItem(accountItem(a, a.profile)) }
             item.submenu = sub
             menu.addItem(item)
         }
-        let auto = ActionItem("启动时自动登录") { [weak self] in
-            self?.core.call("settings.set", ["key": "autoLogin", "value": snap.autoLogin ? "false" : "true"], as: Empty.self) { _ in self?.refresh() }
-        }
-        auto.state = snap.autoLogin ? .on : .off
-        menu.addItem(auto)
     }
 
-    private func accountItem(_ a: Account) -> NSMenuItem {
+    private func accountItem(_ a: Account?, _ profile: String) -> NSMenuItem {
         let right: String
         let mark: (String, NSColor)
-        if !a.allowed {
+        let allowed = a?.allowed ?? false
+        if let op = busy[profile] {
+            mark = ("ellipsis.circle.fill", .systemBlue)
+            right = op
+        } else if let a, !a.allowed {
             // 不可用的 profile 灰显并写明原因，不要直接隐藏（4.2）。
-            mark = ("✗", .tertiaryLabelColor)
-            right = a.reason ?? "不可用"
-        } else if a.loggedIn {
-            mark = ("✓", .systemGreen)
-            right = ["已登录", a.expiresIn].compactMap { $0 }.joined(separator: " · ")
+            mark = ("xmark.circle", .tertiaryLabelColor)
+            right = UI.short(a.reason ?? "不可用", 16)
+        } else if a == nil {
+            mark = ("xmark.circle", .tertiaryLabelColor)
+            right = "不在 ~/.aws/config 里"
+        } else if a!.loggedIn {
+            mark = ("checkmark.circle.fill", .systemGreen)
+            right = a!.expiresIn ?? "已登录"
         } else {
-            mark = ("✗", .systemRed)
+            mark = ("xmark.circle", .systemRed)
             right = "未登录"
         }
         let item = ActionItem("", nil)
-        if a.allowed {
+        if allowed, let a {
             // 每个可用的 profile 都能刷新实例列表，不管登录没有：凭证无效时会提示先登录（4.3）。
             let sub = NSMenu()
             sub.autoenablesItems = false
-            sub.addItem(ActionItem(a.loggedIn ? "重新登录" : "登录…") { [weak self] in self?.login(a.profile) })
-            sub.addItem(ActionItem("刷新实例列表") { [weak self] in self?.scan(a.profile) })
+            let idle = busy[profile] == nil
+            sub.addItem(ActionItem(a.loggedIn ? "重新登录" : "登录…", idle ? { [weak self] in self?.login(profile, force: a.loggedIn) } : nil))
+            sub.addItem(ActionItem("刷新实例列表", idle ? { [weak self] in self?.scan(profile) } : nil))
             if a.loggedIn {
+                sub.addItem(.separator())
                 sub.addItem(ActionItem("注销") { [weak self] in
-                    self?.core.call("profile.logout", ["profile": a.profile], as: Empty.self) { _ in self?.refresh() }
+                    self?.core.call("profile.logout", ["profile": profile], as: Empty.self) { _ in self?.refresh() }
                 })
             }
             item.submenu = sub
             item.isEnabled = true
         }
+        if let r = a?.reason, !allowed { item.toolTip = r }
+        item.image = UI.symbol(mark.0, mark.1)
         item.attributedTitle = UI.row([
-            (mark.0, NSFont.menuFont(ofSize: 0), mark.1),
-            (a.profile, UI.bold, a.allowed ? .labelColor : .tertiaryLabelColor),
-            (a.accountId ?? "", UI.mono, .secondaryLabelColor),
-            (right, UI.small, a.allowed ? .secondaryLabelColor : .tertiaryLabelColor),
-        ], tabs: [18, 140, 250])
+            (profile, UI.bold, allowed ? .labelColor : .tertiaryLabelColor),
+            (a?.accountId ?? "", UI.mono, .secondaryLabelColor),
+            (right, UI.small, busy[profile] != nil ? .systemBlue : (allowed ? .secondaryLabelColor : .tertiaryLabelColor)),
+        ], tabs: [124, 230])
         return item
     }
 
-    private func tunnelItem(_ t: TunnelStatus) -> NSMenuItem {
+    private func tunnelItem(_ t: TunnelStatus, region: String?) -> NSMenuItem {
         let item = NSMenuItem()
         let shown = UI.display(t)
         item.image = shown.icon
-        let target = infos[t.id]?.target ?? String(t.id.split(separator: "/").last?.split(separator: ":").first ?? "")
-        let short = target.count > 6 ? String(target.prefix(6)) + "…" : target
+        item.indentationLevel = 1
         var status = shown.text
         if t.rdpReady == true { status = "RDP 凭据已就绪" + (status.isEmpty ? "" : " · " + status) }
-        if t.instance?.oldAgent == true { status += (status.isEmpty ? "" : " · ") + "① 仅支持单条连接" }
+        if t.instance?.oldAgent == true { status += (status.isEmpty ? "" : " · ") + "①" }
+        // 同一个账号的隧道跨 region 时才标 region，用 AZ ID 那样的缩写（apne1、apse1）。
+        if let region { status = UI.regionCode(region) + (status.isEmpty ? "" : " · " + status) }
         let healthy = ["connected", "disconnected"].contains(t.state) && !shown.dim && shown.text == UI.stateText(t)
         item.attributedTitle = UI.row([
             (t.name, UI.bold, shown.dim ? .tertiaryLabelColor : .labelColor),
-            (short, UI.mono, .secondaryLabelColor),
-            (healthy ? "127.0.0.1:\(t.localPort)" : "", UI.mono, .labelColor),
+            (healthy ? ":\(t.localPort)" : "", UI.mono, .labelColor),
             (status, UI.small, shown.color),
-        ], tabs: [110, 180, 310])
-        if let err = t.lastError, !err.isEmpty { item.toolTip = err }
+        ], tabs: [110, 168])
+        var tip = [infos[t.id]?.target, region].compactMap { $0 }.joined(separator: " · ")
+        if t.instance?.oldAgent == true { tip += "\n① SSM Agent 低于 3.0.222，同时只支持一条连接" }
+        if let err = t.lastError, !err.isEmpty { tip += "\n" + err }
+        item.toolTip = tip.isEmpty ? nil : tip
 
         let sub = NSMenu()
         sub.autoenablesItems = false
@@ -358,29 +391,26 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sub.addItem(ActionItem("断开") { [weak self] in
                 self?.core.call("tunnel.disconnect", ["id": t.id], as: Empty.self) { _ in }
             })
+        } else if t.instance?.gone != true {
+            sub.addItem(ActionItem("连接") { [weak self] in
+                if let why = UI.offlineReason(t) {
+                    // PingStatus 是缓存值：实例也可能其实能连，提供"仍然尝试连接"，不能把用户堵死（4.5）。
+                    guard UI.confirm("\(why)，仍然尝试连接？", "这是 SSM 的缓存状态，实例也可能其实能连。", ok: "仍然连接") else { return }
+                    self?.connect(t, force: true)
+                } else {
+                    self?.connect(t, force: t.state == "no_access")
+                }
+            })
         } else {
-            if t.instance?.gone != true {
-                sub.addItem(ActionItem("连接") { [weak self] in
-                    if let why = UI.offlineReason(t) {
-                        // PingStatus 是缓存值：实例也可能其实能连，提供"仍然尝试连接"，不能把用户堵死（4.5）。
-                        guard UI.confirm("\(why)，仍然尝试连接？", "这是 SSM 的缓存状态，实例也可能其实能连。", ok: "仍然连接") else { return }
-                        self?.connect(t, force: true)
-                    } else {
-                        self?.connect(t, force: t.state == "no_access")
-                    }
-                })
-            } else {
-                // 实例已不存在：配置里保留，由用户自己决定要不要删（4.3）。
-                sub.addItem(ActionItem("实例已不存在，可以在配置里删掉这条隧道", nil))
-            }
+            // 实例已不存在：配置里保留，由用户自己决定要不要删（4.3）。
+            let gone = ActionItem("实例已不存在", nil)
+            gone.toolTip = "可以在配置里删掉这条隧道"
+            sub.addItem(gone)
         }
         sub.addItem(infoMenuItem(t))
         sub.addItem(ActionItem("详情…") { [weak self] in self?.details(t) })
-        let kind = infos[t.id]?.kind
-        if kind == "ssh" {
-            sub.addItem(ActionItem("清除主机密钥记录") { [weak self] in self?.forgetHostKey(t) })
-        }
-        if kind == "rdp" {
+        if infos[t.id]?.kind == "rdp" {
+            sub.addItem(.separator())
             if t.rdpReady == true {
                 sub.addItem(ActionItem("复制 RDP 密码") { [weak self] in
                     // 界面拿不到明文：由 core 自己写剪贴板（4.11）。
@@ -389,7 +419,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     }
                 })
             }
-            sub.addItem(ActionItem("删除这台实例上的 ssmt-* 账号…") { [weak self] in self?.rdpForget(t) })
+            sub.addItem(ActionItem("删除实例上的 ssmt-* 账号…") { [weak self] in self?.rdpForget(t) })
         }
         item.submenu = sub
         return item
@@ -427,12 +457,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return s
     }
 
-    private func sshKeyMenu(_ snap: Snapshot) -> NSMenuItem {
-        let item = NSMenuItem(title: "SSH 密钥", action: nil, keyEquivalent: "")
+    /// SSH：app 管理的密钥和 ssh_config 片段、known_hosts 清理（4.6、4.10.2）。
+    private func sshMenu(_ snap: Snapshot) -> NSMenuItem {
+        let item = NSMenuItem(title: "SSH", action: nil, keyEquivalent: "")
         let sub = NSMenu()
         sub.autoenablesItems = false
+        sub.addItem(UI.header("密钥"))
         if let k = snap.sshKey {
-            sub.addItem(ActionItem(k.fingerprint, nil))
+            let fp = ActionItem(UI.short(k.fingerprint, 26), nil)
+            fp.toolTip = k.fingerprint
+            sub.addItem(fp)
             sub.addItem(ActionItem("复制公钥") { UI.copy(k.publicKey) })
             sub.addItem(ActionItem("轮换…") { [weak self] in
                 guard UI.confirm("轮换 app 管理的 SSH 密钥？",
@@ -447,22 +481,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             })
         } else {
-            sub.addItem(ActionItem("还没有生成（第一次连接 SSH 隧道时自动生成）", nil))
+            let none = ActionItem("尚未生成", nil)
+            none.toolTip = "第一次连接 SSH 隧道时自动生成"
+            sub.addItem(none)
             sub.addItem(ActionItem("现在生成") { [weak self] in
                 self?.core.call("sshkey.generate", as: KeyInfo.self) { _ in self?.refresh() }
             })
         }
-        sub.addItem(ActionItem("打开目录") {
+        sub.addItem(ActionItem("打开密钥目录") {
             NSWorkspace.shared.open(CoreClient.home.appendingPathComponent(".ssh/ssm-tunnel"))
         })
-        item.submenu = sub
-        return item
-    }
-
-    private func sshConfigMenu() -> NSMenuItem {
-        let item = NSMenuItem(title: "SSH 配置", action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        sub.autoenablesItems = false
+        sub.addItem(.separator())
+        sub.addItem(UI.header("ssh_config"))
         // app 不修改用户的 ~/.ssh/config，只提供 Include 行让用户自己添加（4.10.2）。
         sub.addItem(ActionItem("复制 Include 行") {
             UI.copy("Include ~/.ssh/ssm-tunnel/ssh_config")
@@ -472,17 +502,47 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             UI.openInEditor(CoreClient.home.appendingPathComponent(".ssh/ssm-tunnel/ssh_config").path)
         })
         sub.addItem(.separator())
-        sub.addItem(ActionItem("清理 known_hosts…") { [weak self] in self?.hostKeyBatch("stale") })
+        sub.addItem(UI.header("known_hosts"))
+        sub.addItem(ActionItem("清理已不存在的实例…") { [weak self] in self?.hostKeyBatch("stale") })
         sub.addItem(ActionItem("清除全部主机密钥记录…") { [weak self] in self?.hostKeyBatch("all") })
+        item.submenu = sub
+        return item
+    }
+
+    private func settingsMenu(_ snap: Snapshot) -> NSMenuItem {
+        let item = NSMenuItem(title: "设置", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        sub.autoenablesItems = false
+        let auto = ActionItem("自动登录上次的 profile") { [weak self] in
+            self?.core.call("settings.set", ["key": "autoLogin", "value": snap.autoLogin ? "false" : "true"], as: Empty.self) { _ in self?.refresh() }
+        }
+        auto.state = snap.autoLogin ? .on : .off
+        sub.addItem(auto)
+        sub.addItem(loginItem())
+        sub.addItem(.separator())
+        sub.addItem(ActionItem("编辑配置", key: "e") { [weak self] in self?.editConfig() })
+        sub.addItem(ActionItem("重新加载配置", key: "r") { [weak self] in self?.core.call("config.reload", as: Empty.self) { _ in } })
+        sub.addItem(ActionItem("打开日志目录") { NSWorkspace.shared.open(CoreClient.logDir) })
         item.submenu = sub
         return item
     }
 
     // MARK: - 操作
 
-    private func login(_ profile: String, thenScan: Bool = false) {
+    /// 正在进行的账号操作（"登录中…"、"扫描中…"）：点了立刻在账号行和托盘图标上看得到，不用干等。
+    private var busy: [String: String] = [:]
+
+    private func setBusy(_ profile: String, _ op: String?) {
+        busy[profile] = op
+        rebuild()
+    }
+
+    private func login(_ profile: String, force: Bool = false, thenScan: Bool = false) {
         let hadTunnels = snapshot?.groups.contains { $0.profile == profile } ?? false
-        core.call("profile.login", ["profile": profile], as: [String: String].self) { [weak self] r in
+        let sso = snapshot?.accounts.first { $0.profile == profile }?.kind == "sso"
+        setBusy(profile, sso ? "登录中…（在浏览器里完成）" : "登录中…")
+        core.call("profile.login", ["profile": profile, "force": force], as: [String: String].self) { [weak self] r in
+            self?.setBusy(profile, nil)
             switch r {
             case .success:
                 self?.refresh()
@@ -500,26 +560,38 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func scan(_ profile: String, allRegions: Bool = false) {
-        core.call("discovery.scan", ["profile": profile, "allRegions": allRegions], as: ScanView.self) { [weak self] r in
+    /// 刷新实例列表：立刻打开窗口显示进度（core 推送 scan.progress），扫完换成结果（4.3）。
+    private func scan(_ profile: String, allRegions: Bool = false, window: ScanWindowController? = nil) {
+        let wc = window ?? ScanWindowController(profile: profile, onApply: { [weak self] v, ids in
+            self?.core.call("discovery.apply", ["scanId": v.scanId, "instanceIds": ids], as: [String: Int].self) { r in
+                if case .failure(let e) = r { UI.inform("写入失败", e.localizedDescription, style: .warning) }
+                self?.refresh()
+            }
+        }, onScanAll: { [weak self] in
+            guard let self, let wc = self.scanWindow else { return }
+            self.scan(profile, allRegions: true, window: wc)
+        })
+        if scanWindow !== wc { scanWindow?.close() }
+        scanWindow = wc
+        if window == nil {
+            NSApp.activate(ignoringOtherApps: true)
+            wc.showWindow(nil)
+        }
+        setBusy(profile, "扫描中…")
+        core.call("discovery.scan", ["profile": profile, "allRegions": allRegions], as: ScanView.self) { [weak self, weak wc] r in
+            self?.setBusy(profile, nil)
+            guard let self, let wc, !wc.closed else { return } // 用户已经关掉窗口：结果丢掉
             switch r {
             case .success(let v):
-                let wc = ScanWindowController(scan: v, onApply: { ids in
-                    self?.core.call("discovery.apply", ["scanId": v.scanId, "instanceIds": ids], as: [String: Int].self) { r in
-                        if case .failure(let e) = r { UI.inform("写入失败", e.localizedDescription, style: .warning) }
-                        self?.refresh()
-                    }
-                }, onScanAll: { self?.scan(profile, allRegions: true) })
-                self?.scanWindow = wc
-                NSApp.activate(ignoringOtherApps: true)
-                wc.showWindow(nil)
+                wc.model.phase = .done(v)
             case .failure(let e as RPCError) where e.code == CoreClient.needsLogin:
                 // 凭证无效或过期：不只是报错，直接提供登录，登录成功后接着扫描。
+                wc.close()
                 if UI.confirm("\(profile) 需要先登录", "刷新实例列表要用 \(profile) 的凭证，但它现在无效或已过期。", ok: "登录") {
-                    self?.login(profile, thenScan: true)
+                    self.login(profile, thenScan: true)
                 }
             case .failure(let e):
-                UI.inform("扫描失败", e.localizedDescription, style: .warning)
+                wc.model.phase = .failed(e.localizedDescription)
             }
         }
     }
@@ -539,7 +611,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let r = t.reason, !r.isEmpty { lines.append("原因     \(r)") }
         if let e = t.lastError, !e.isEmpty { lines.append("最近一次错误\n\(e)") }
         for w in info?.warnings ?? [] { lines.append("注意：\(w)") }
-        UI.inform(t.name, lines.joined(separator: "\n"))
+        if info?.kind == "ssh" {
+            // 清除主机密钥记录用得少，放在详情里（实例重装系统后主机密钥会变，4.6）。
+            if UI.confirm(t.name, lines.joined(separator: "\n"), ok: "好", other: "清除主机密钥记录") == false { forgetHostKey(t) }
+        } else {
+            UI.inform(t.name, lines.joined(separator: "\n"))
+        }
     }
 
     private func forgetHostKey(_ t: TunnelStatus) {
@@ -617,7 +694,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 开机自启（4.9，可选）：SMAppService 把 app 自己注册为登录项。默认关闭。
     private func loginItem() -> NSMenuItem {
         let svc = SMAppService.mainApp
-        let item = ActionItem("登录时启动") { [weak self] in
+        let item = ActionItem("登录 Mac 时启动") { [weak self] in
             do {
                 if svc.status == .enabled { try svc.unregister() } else { try svc.register() }
             } catch {

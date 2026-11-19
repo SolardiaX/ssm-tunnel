@@ -36,6 +36,24 @@ type ScanResult struct {
 type ScanOptions struct {
 	// AllRegions：配置里写了 regions 也扫描所有已启用的 region（新实例开在别的 region 时用）。
 	AllRegions bool
+	// Progress 不为 nil 时报告进度，供界面显示"正在扫描 3/18 个 region"（4.3）。
+	Progress func(ScanProgress)
+	// Verified：调用方刚验证过这个 profile 的凭证（Manager 里有未过期的身份），跳过扫描前的身份检查，省 1～2 秒。
+	Verified bool
+}
+
+// ScanProgress 是扫描进度。Stage：auth（验证凭证）、regions（列出 region）、scan（逐个 region 扫描）。
+type ScanProgress struct {
+	Stage  string `json:"stage"`
+	Done   int    `json:"done"`
+	Total  int    `json:"total"`
+	Region string `json:"region,omitempty"`
+}
+
+func (o ScanOptions) report(p ScanProgress) {
+	if o.Progress != nil {
+		o.Progress(p)
+	}
 }
 
 // CredentialsError 表示 profile 的凭证无效或过期。界面据此提示"需要先登录"并提供登录按钮。
@@ -101,20 +119,35 @@ func Scan(ctx context.Context, env *Env, cfg *config.Config, profile string, opt
 	if !prof.Allowed {
 		return nil, &UsageError{fmt.Errorf("profile %q 不可用：%s", profile, prof.Reason)}
 	}
-	if _, err := auth.CheckIdentity(ctx, prof); err != nil {
-		return nil, &CredentialsError{Profile: profile, Err: err}
+	if !opts.Verified {
+		opts.report(ScanProgress{Stage: "auth"})
+		if _, err := auth.CheckIdentity(ctx, prof); err != nil {
+			return nil, &CredentialsError{Profile: profile, Err: err}
+		}
 	}
+	opts.report(ScanProgress{Stage: "regions"})
 	regions, all, note, err := regionsToScan(ctx, cfg, prof, opts)
 	if err != nil {
 		return nil, err
 	}
+	done := 0
+	opts.report(ScanProgress{Stage: "scan", Total: len(regions)})
 	rr := discovery.ScanRegions(ctx, regions, func(r string) (discovery.Clients, error) {
 		awsCfg, err := auth.LoadConfig(ctx, profile, r)
 		if err != nil {
 			return discovery.Clients{}, err
 		}
 		return discovery.Clients{EC2: ec2.NewFromConfig(awsCfg), SSM: ssm.NewFromConfig(awsCfg)}, nil
+	}, func(r string) {
+		done++ // ScanRegions 持锁调用，不需要再加锁
+		opts.report(ScanProgress{Stage: "scan", Done: done, Total: len(regions), Region: r})
 	})
+	if opts.Verified && len(rr.Scanned) == 0 && len(rr.Failed) > 0 {
+		// 跳过了身份检查而全部失败：多半是凭证刚失效，补查一次，好让界面提示登录而不是报一堆 region 错误。
+		if _, err := auth.CheckIdentity(ctx, prof); err != nil {
+			return nil, &CredentialsError{Profile: profile, Err: err}
+		}
+	}
 	res := &ScanResult{Profile: profile, Regions: rr.Scanned, Skipped: rr.Skipped, Failed: rr.Failed,
 		AllRegions: all, RegionNote: note, Found: rr.Found}
 	st, _ := state.Load(env.StateDir)

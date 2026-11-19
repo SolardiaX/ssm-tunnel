@@ -23,7 +23,7 @@
 |---|---|---|---|
 | `hello` | `{protocol, client}` | `{protocol, version}` | 见上 |
 | `state.get` | `{}` | `{state: Snapshot, selfCheck: SelfCheck}` | 完整状态快照 |
-| `profile.login` | `{profile}` | `{accountId}` | SSO 无效时会打开浏览器授权——只在用户点了"登录"时调用 |
+| `profile.login` | `{profile, force?}` | `{accountId}` | SSO 无效时会打开浏览器授权——只在用户点了"登录"时调用。`force` 为 true（"重新登录"）时 SSO profile 不先验身份，直接打开浏览器 |
 | `profile.logout` | `{profile}` | `{}` | 从自动登录列表中移除；凭证缓存在 AWS CLI / SDK 里 |
 | `discovery.scan` | `{profile, allRegions?}` | `ScanView` | 只读；结果暂存在 core 里。配置里没写 `regions` 时扫描所有已启用的 region；`allRegions` 为 true 时写了也扫全部。凭证无效时返回 `-32004`，界面提示先登录 |
 | `discovery.apply` | `{scanId, instanceIds: [...]}` | `{written}` | 只追加勾选的新实例，并把这个 profile 下有隧道的 region 记进它的 `regions`；扫描结果过期时报错 |
@@ -51,6 +51,7 @@
 | `state.changed` | `{tunnel: TunnelStatus}` 或 `{accounts: true}` | 一条隧道的状态变了，界面据此刷新菜单；或者账号的登录状态变了（登录、连接、扫描时验证过凭证），界面重新拉取快照 |
 | `notify` | `{level, tunnel, text, action}` | 需要发系统通知的事件。`action` 是建议的按钮：`login`（重新登录）、`force-connect`（仍然尝试连接）、空串表示没有 |
 | `log` | `{level, tunnel, text}` | 不需要通知、但可以显示在日志视图里的事件 |
+| `scan.progress` | `{profile, stage, done, total, region?}` | `discovery.scan` 进行中的进度。`stage`：`auth`（验证凭证）、`regions`（列出已启用的 region）、`scan`（逐个 region 扫描，`done`/`total` 是已完成/总数，`region` 是刚完成的那个）。界面据此在扫描窗口里显示进度 |
 
 `level` 是 `info`、`warn` 或 `error`。
 
@@ -67,7 +68,7 @@
 {
   "accounts": [{"profile":"global","kind":"sso","allowed":true,"loggedIn":true,"accountId":"123456789012","expiresIn":"7h 后过期","inConfig":true},
                {"profile":"legacy","kind":"static","allowed":false,"reason":"静态密钥不受支持","loggedIn":false,"inConfig":false}],
-  // inConfig：config.yaml 里用到了这个 profile。界面的账号区只显示这些，其余收进"更多 profile"；一个都没有时全部显示
+  // inConfig：config.yaml 里用到了这个 profile。界面的账号区只显示这些，其余收进"其他 profile"；一个都没有时全部显示
   "tunnels":  [TunnelStatus, ...],             // 配置顺序
   "groups":   [{"profile":"global","region":"ap-northeast-1","tunnels":["<隧道标识>", ...]}],
   "sshKey":   {"path":"~/.ssh/ssm-tunnel/id_ed25519","fingerprint":"SHA256:...","publicKey":"ssh-ed25519 AAAA... ssmt@host"},   // 还没生成时没有这个字段

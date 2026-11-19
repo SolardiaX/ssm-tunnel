@@ -62,7 +62,8 @@ type RegionResult struct {
 }
 
 // ScanRegions 并行扫描多个 region。clients 为每个 region 创建客户端（必须显式带上这个 region）。
-func ScanRegions(ctx context.Context, regions []string, clients func(region string) (Clients, error)) *RegionResult {
+// done 不为 nil 时每扫完一个 region（不管成败）调用一次，供界面显示进度；调用时持有内部锁，不要阻塞。
+func ScanRegions(ctx context.Context, regions []string, clients func(region string) (Clients, error), done func(region string)) *RegionResult {
 	res := &RegionResult{Failed: map[string]string{}}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -88,6 +89,9 @@ func ScanRegions(ctx context.Context, regions []string, clients func(region stri
 				res.Skipped = append(res.Skipped, r)
 			default:
 				res.Failed[r] = err.Error()
+			}
+			if done != nil {
+				done(r)
 			}
 		}()
 	}

@@ -118,6 +118,15 @@ struct ConnectInfo: Decodable {
     var warnings: [String]?
 }
 
+/// scan.progress 通知（4.3）。
+struct ScanProgress: Decodable {
+    var profile: String
+    var stage: String
+    var done: Int
+    var total: Int
+    var region: String?
+}
+
 struct ScanView: Decodable {
     var scanId: String
     var profile: String

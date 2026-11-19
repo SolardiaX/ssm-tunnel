@@ -16,7 +16,7 @@ final class ActionItem: NSMenuItem {
 }
 
 enum UI {
-    /// 菜单里的小标题（"账号"、"global · ap-northeast-1"）。
+    /// 菜单里的小标题（"密钥"、"ssh_config"）。
     static func header(_ text: String) -> NSMenuItem {
         let item = NSMenuItem()
         item.attributedTitle = NSAttributedString(string: text, attributes: [
@@ -89,6 +89,7 @@ enum UI {
             if i > 0 { s.append(NSAttributedString(string: "\t")) }
             s.append(NSAttributedString(string: c.0, attributes: [.font: c.1, .foregroundColor: c.2, .paragraphStyle: p]))
         }
+        s.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: s.length))
         return s
     }
 
@@ -110,6 +111,36 @@ enum UI {
         a.addButton(withTitle: ok)
         a.addButton(withTitle: "取消")
         return a.runModal() == .alertFirstButtonReturn
+    }
+
+    /// 两个按钮的弹窗：点第一个返回 true，第二个返回 false。
+    static func confirm(_ title: String, _ body: String, ok: String, other: String) -> Bool {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = body
+        a.addButton(withTitle: ok)
+        a.addButton(withTitle: other)
+        return a.runModal() == .alertFirstButtonReturn
+    }
+
+    /// 菜单里的长文字截短到一行（完整内容放 tooltip 或弹窗）。
+    static func short(_ s: String, _ max: Int = 28) -> String {
+        let line = s.split(separator: "\n").first.map(String.init) ?? s
+        // 优先在第一个句读处断开
+        if let cut = line.firstIndex(where: { "，。；：（(".contains($0) }), line.distance(from: line.startIndex, to: cut) <= max, line.distance(from: line.startIndex, to: cut) >= 6 {
+            return String(line[..<cut]) + "…"
+        }
+        return line.count > max ? String(line.prefix(max)) + "…" : line
+    }
+
+    /// region 的缩写，和 AZ ID 的前缀一致：ap-northeast-1 → apne1、us-east-2 → use2、eu-central-1 → euc1。
+    static func regionCode(_ region: String) -> String {
+        let dirs = ["northeast": "ne", "northwest": "nw", "southeast": "se", "southwest": "sw",
+                    "north": "n", "south": "s", "east": "e", "west": "w", "central": "c"]
+        let parts = region.split(separator: "-").map(String.init)
+        guard parts.count == 3, let d = dirs[parts[1]] else { return region }
+        return parts[0] + d + parts[2]
     }
 
     static func inform(_ title: String, _ body: String = "", style: NSAlert.Style = .informational) {

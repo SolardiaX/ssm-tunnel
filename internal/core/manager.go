@@ -325,7 +325,7 @@ type Account struct {
 	LoggedIn  bool   `json:"loggedIn"`
 	AccountID string `json:"accountId,omitempty"`
 	ExpiresIn string `json:"expiresIn,omitempty"`
-	// InConfig 表示 config.yaml 里用到了这个 profile。界面的账号区只显示这些，其余收进"更多 profile"。
+	// InConfig 表示 config.yaml 里用到了这个 profile。界面的账号区只显示这些，其余收进"其他 profile"。
 	InConfig bool `json:"inConfig"`
 }
 
@@ -559,7 +559,9 @@ func (m *Manager) Info(id string) (*connectinfo.Info, error) {
 
 // Login 登录一个 profile。SSO 无效时调用 aws sso login 在浏览器里授权——只在用户明确点了"登录"时才这样做，
 // 绝不在启动或静默续期时自动打开浏览器（4.2）。
-func (m *Manager) Login(ctx context.Context, profile string) (*auth.Identity, error) {
+// force 为 true（菜单里的"重新登录"）时 SSO profile 跳过身份检查直接打开浏览器：
+// 凭证还有效时检查会直接成功，用户点了却什么都没发生；检查本身也要 1～2 秒。
+func (m *Manager) Login(ctx context.Context, profile string, force bool) (*auth.Identity, error) {
 	p, ok := auth.Find(m.env.Profiles, profile)
 	if !ok {
 		return nil, &UsageError{fmt.Errorf("没有 profile %q", profile)}
@@ -567,7 +569,13 @@ func (m *Manager) Login(ctx context.Context, profile string) (*auth.Identity, er
 	if !p.Allowed {
 		return nil, &UsageError{fmt.Errorf("profile %q 不可用：%s", p.Name, p.Reason)}
 	}
-	id, err := auth.CheckIdentity(ctx, p)
+	var id *auth.Identity
+	var err error
+	if force && p.Kind == auth.KindSSO {
+		err = errors.New("重新登录")
+	} else {
+		id, err = auth.CheckIdentity(ctx, p)
+	}
 	if err != nil && p.Kind == auth.KindSSO && !errors.Is(err, auth.ErrEnvCredentials) {
 		if lerr := auth.SSOLogin(ctx, p, m.SSOOutput); lerr != nil {
 			return nil, lerr
@@ -645,6 +653,11 @@ type CandidateView struct {
 // Scan 扫描实例，结果暂存在 core 里，等用户确认后用 ScanID 写入。
 func (m *Manager) Scan(ctx context.Context, profile string, opts ScanOptions) (*ScanView, error) {
 	cfg := m.config()
+	m.mu.Lock()
+	id := m.identities[profile]
+	m.mu.Unlock()
+	// 菜单里显示已登录、离过期还早：不用再验一遍身份。
+	opts.Verified = id != nil && (!id.CanExpire || id.Expires.IsZero() || time.Until(id.Expires) > RenewBefore)
 	res, err := Scan(ctx, m.env, cfg, profile, opts)
 	if err != nil {
 		return nil, err

@@ -155,11 +155,14 @@ func registerMethods(conn *rpc.Conn, m *core.Manager) {
 		return map[string]any{"state": m.Snapshot(), "selfCheck": m.Check(ctx)}, nil
 	})
 	handle("profile.login", func(ctx context.Context, p json.RawMessage) (any, error) {
-		var in byProfile
+		var in struct {
+			Profile string `json:"profile"`
+			Force   bool   `json:"force"`
+		}
 		if err := rpc.Decode(p, &in); err != nil {
 			return nil, err
 		}
-		id, err := m.Login(ctx, in.Profile)
+		id, err := m.Login(ctx, in.Profile, in.Force)
 		if err != nil {
 			return nil, err
 		}
@@ -181,7 +184,14 @@ func registerMethods(conn *rpc.Conn, m *core.Manager) {
 		if err := rpc.Decode(p, &in); err != nil {
 			return nil, err
 		}
-		return m.Scan(ctx, in.Profile, core.ScanOptions{AllRegions: in.AllRegions})
+		// 扫描要几秒到十几秒（扫全部 region 时）：逐步推送进度，界面立即打开窗口显示（4.3）。
+		progress := func(sp core.ScanProgress) {
+			conn.Notify("scan.progress", struct {
+				Profile string `json:"profile"`
+				core.ScanProgress
+			}{in.Profile, sp})
+		}
+		return m.Scan(ctx, in.Profile, core.ScanOptions{AllRegions: in.AllRegions, Progress: progress})
 	})
 	handle("discovery.apply", func(_ context.Context, p json.RawMessage) (any, error) {
 		var in struct {
