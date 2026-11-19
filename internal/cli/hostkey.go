@@ -6,103 +6,88 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
-	"time"
 
 	"ssm-tunnel/internal/config"
 	"ssm-tunnel/internal/core"
-	"ssm-tunnel/internal/filelock"
 	"ssm-tunnel/internal/knownhosts"
 	"ssm-tunnel/internal/paths"
 )
 
-const hostkeyUsage = "用法：ssmt hostkey forget <name> | --all [--yes] | --stale"
+const hostkeyUsage = "用法：ssmt hostkey forget <name> | --all | --stale [--yes]"
 
 func cmdHostkey(args []string) (int, error) {
 	if len(args) == 0 || args[0] != "forget" {
 		return ExitUsage, errors.New(hostkeyUsage)
 	}
 	var name string
-	all, stale, yes := false, false, false
+	var scope core.HostKeyScope
+	yes := false
 	for _, a := range args[1:] {
 		switch {
-		case a == "--all":
-			all = true
-		case a == "--stale":
-			stale = true
+		case a == "--all" && scope == "":
+			scope = core.ScopeAll
+		case a == "--stale" && scope == "":
+			scope = core.ScopeStale
 		case a == "--yes" || a == "-y":
 			yes = true
-		case name == "" && !strings.HasPrefix(a, "-"):
-			name = a
+		case name == "" && scope == "" && !strings.HasPrefix(a, "-"):
+			name, scope = a, core.ScopeTunnel
 		default:
 			return ExitUsage, fmt.Errorf("无法识别的参数 %q\n%s", a, hostkeyUsage)
 		}
 	}
-	modes := 0
-	for _, b := range []bool{name != "", all, stale} {
-		if b {
-			modes++
-		}
-	}
-	if modes != 1 {
+	if scope == "" {
 		return ExitUsage, errors.New(hostkeyUsage)
 	}
 	cfg, err := loadConfig()
 	if err != nil {
 		return ExitUsage, err
 	}
-	var ids []string
-	switch {
-	case stale:
-		// "已经不存在"指配置里还有这条隧道、但实例在 AWS 上已经没了（4.3、4.6），要靠实例发现判定。
-		var skipped int
-		if ids, skipped, err = staleTargets(cfg); err != nil {
-			return ExitUsage, err
-		}
-		if len(ids) == 0 {
-			if skipped > 0 {
-				fmt.Printf("没有找到已不存在的实例，但有 %d 个 profile 没能扫描（见上面的提示）\n", skipped)
-				return ExitCredentials, nil
-			}
-			fmt.Println("配置里的实例都还在，无需清理")
-			return ExitOK, nil
-		}
-		all = true // 和 --all 一样：先列出条目再确认
-	case name != "":
-		t, ok := cfg.TunnelByName(name)
-		if !ok {
+	var t *config.Tunnel
+	if scope == core.ScopeTunnel {
+		var ok bool
+		if t, ok = cfg.TunnelByName(name); !ok {
 			return ExitUsage, fmt.Errorf("配置里没有名为 %q 的隧道", name)
 		}
-		ids = []string{t.Target}
-	default:
-		seen := map[string]bool{}
-		for _, t := range cfg.Tunnels() {
-			if !seen[t.Target] {
-				seen[t.Target] = true
-				ids = append(ids, t.Target)
-			}
-		}
 	}
-	khPath, err := paths.KnownHosts()
+	stateDir, err := paths.StateDir()
 	if err != nil {
 		return ExitUsage, err
 	}
-
-	if all {
-		data, err := os.ReadFile(khPath)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+	var env *core.Env
+	if scope == core.ScopeStale {
+		if env, err = core.NewEnv(stateDir); err != nil {
 			return ExitUsage, err
 		}
-		preview, err := knownhosts.Prepare(data, ids)
+	}
+	ids, skipped, err := core.HostKeyTargets(context.Background(), env, cfg, scope, t)
+	if err != nil {
+		return ExitUsage, err
+	}
+	for p, why := range skipped {
+		fmt.Fprintf(os.Stderr, "注意：%s 没能扫描，那里的实例不判定：%s\n", p, why)
+	}
+	if len(ids) == 0 {
+		if len(skipped) > 0 {
+			fmt.Printf("没有找到已不存在的实例，但有 %d 处没能扫描（见上面的提示）\n", len(skipped))
+			return ExitCredentials, nil
+		}
+		fmt.Println("配置里的实例都还在，无需清理")
+		return ExitOK, nil
+	}
+
+	// --all 和 --stale 先列出条目再确认；单台实例（重装系统后）直接删。
+	if scope != core.ScopeTunnel {
+		preview, path, err := core.HostKeyPreview(ids)
 		if err != nil {
 			return ExitUsage, err
 		}
 		if len(preview.Remove) == 0 {
-			fmt.Printf("%s 里没有配置中实例的记录，无需清理\n", khPath)
+			fmt.Printf("%s 里没有这些实例的记录，无需清理\n", path)
 			return ExitOK, nil
 		}
-		fmt.Printf("将从 %s 删除以下 %d 条记录：\n", khPath, len(preview.Remove))
+		fmt.Printf("将从 %s 删除以下 %d 条记录：\n", path, len(preview.Remove))
 		for _, e := range preview.Remove {
 			fmt.Printf("  第 %d 行  %s  %s\n", e.Line, e.Host, e.KeyType)
 		}
@@ -117,27 +102,14 @@ func cmdHostkey(args []string) (int, error) {
 			}
 		}
 	}
-
-	stateDir, err := paths.StateDir()
-	if err != nil {
-		return ExitUsage, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	lock, err := filelock.Acquire(ctx, filepath.Join(stateDir, filelock.FileName))
-	if err != nil {
-		return ExitUsage, err
-	}
-	defer lock.Release()
-
-	plan, err := knownhosts.Forget(khPath, ids)
+	plan, path, err := core.HostKeyForget(stateDir, ids)
 	if err != nil {
 		return ExitUsage, err
 	}
 	if len(plan.Remove) == 0 {
 		fmt.Println("没有需要删除的记录")
 	} else {
-		fmt.Printf("已删除 %d 条记录，原文件备份在 %s\n", len(plan.Remove), khPath+knownhosts.BackupSuffix)
+		fmt.Printf("已删除 %d 条记录，原文件备份在 %s\n", len(plan.Remove), path+knownhosts.BackupSuffix)
 	}
 	if plan.Hashed > 0 {
 		fmt.Printf("另有 %d 条哈希形式的记录（HashKnownHosts），无法判断是否属于这些实例，需要时请用 ssh-keygen -R 手工处理\n", plan.Hashed)

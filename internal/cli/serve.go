@@ -227,13 +227,13 @@ func registerMethods(conn *rpc.Conn, m *core.Manager) {
 			if err != nil {
 				return nil, err
 			}
-			return core.KeyInfo{Path: paths.ManagedKeyDisplay, Fingerprint: k.Fingerprint}, nil
+			return core.KeyInfo{Path: paths.ManagedKeyDisplay, Fingerprint: k.Fingerprint, PublicKey: k.Authorized}, nil
 		}
 		k, _, err := core.EnsureKey(stateDir)
 		if err != nil {
 			return nil, err
 		}
-		return core.KeyInfo{Path: paths.ManagedKeyDisplay, Fingerprint: k.Fingerprint}, nil
+		return core.KeyInfo{Path: paths.ManagedKeyDisplay, Fingerprint: k.Fingerprint, PublicKey: k.Authorized}, nil
 	}
 	for method, rotate := range map[string]bool{"sshkey.generate": false, "sshkey.rotate": true} {
 		handle(method, func(_ context.Context, p json.RawMessage) (any, error) {
@@ -247,6 +247,58 @@ func registerMethods(conn *rpc.Conn, m *core.Manager) {
 			return keyResult(stateDir, rotate)
 		})
 	}
+	type byScope struct {
+		Scope string `json:"scope"`
+		ID    string `json:"id"`
+	}
+	scopeOf := func(in byScope) (core.HostKeyScope, error) {
+		switch sc := core.HostKeyScope(in.Scope); sc {
+		case core.ScopeTunnel, core.ScopeAll, core.ScopeStale:
+			return sc, nil
+		}
+		return "", &rpc.Error{Code: rpc.CodeInvalidParams, Message: "scope 只能是 tunnel、all 或 stale"}
+	}
+	handle("hostkey.preview", func(ctx context.Context, p json.RawMessage) (any, error) {
+		var in byScope
+		if err := rpc.Decode(p, &in); err != nil {
+			return nil, err
+		}
+		sc, err := scopeOf(in)
+		if err != nil {
+			return nil, err
+		}
+		return m.HostKeyPreview(ctx, sc, in.ID)
+	})
+	handle("hostkey.forget", func(ctx context.Context, p json.RawMessage) (any, error) {
+		var in byScope
+		if err := rpc.Decode(p, &in); err != nil {
+			return nil, err
+		}
+		sc, err := scopeOf(in)
+		if err != nil {
+			return nil, err
+		}
+		return m.HostKeyForget(ctx, sc, in.ID)
+	})
+	handle("rdp.list", func(ctx context.Context, p json.RawMessage) (any, error) {
+		var in byID
+		if err := rpc.Decode(p, &in); err != nil {
+			return nil, err
+		}
+		users, err := m.RDPList(ctx, in.ID)
+		return map[string]any{"users": users}, err
+	})
+	handle("rdp.forget", func(ctx context.Context, p json.RawMessage) (any, error) {
+		var in struct {
+			ID    string   `json:"id"`
+			Users []string `json:"users"`
+		}
+		if err := rpc.Decode(p, &in); err != nil {
+			return nil, err
+		}
+		deleted, err := m.RDPForget(ctx, in.ID, in.Users)
+		return map[string]any{"deleted": deleted}, err
+	})
 	handle("config.reload", func(_ context.Context, p json.RawMessage) (any, error) {
 		if err := rpc.Decode(p, &none{}); err != nil {
 			return nil, err

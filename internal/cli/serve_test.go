@@ -110,4 +110,33 @@ func TestServeMethods(t *testing.T) {
 	if c.call(12, "state.get", nil)["result"].(map[string]any)["state"].(map[string]any)["autoLogin"] != true {
 		t.Fatal("autoLogin 应已保存")
 	}
+
+	// known_hosts 预览和清理：只认配置里的实例 ID，配置之外的条目原样保留。
+	os.MkdirAll(filepath.Join(home, ".ssh"), 0o700)
+	kh := filepath.Join(home, ".ssh", "known_hosts")
+	os.WriteFile(kh, []byte("github.com ssh-ed25519 AAAAa\ni-0a1b2c3d4e5f67890 ssh-ed25519 AAAAb\ni-0fff0000aaaa11112 ssh-ed25519 AAAAc\n"), 0o600)
+	prev := c.call(13, "hostkey.preview", map[string]any{"scope": "all"})["result"].(map[string]any)
+	if len(prev["entries"].([]any)) != 1 {
+		t.Fatalf("%v", prev)
+	}
+	if got, _ := os.ReadFile(kh); strings.Count(string(got), "\n") != 3 {
+		t.Fatal("预览不能改文件")
+	}
+	done := c.call(14, "hostkey.forget", map[string]any{"scope": "tunnel", "id": id})["result"].(map[string]any)
+	if len(done["entries"].([]any)) != 1 || done["backup"] == "" {
+		t.Fatalf("%v", done)
+	}
+	if got, _ := os.ReadFile(kh); string(got) != "github.com ssh-ed25519 AAAAa\ni-0fff0000aaaa11112 ssh-ed25519 AAAAc\n" {
+		t.Fatalf("配置之外的条目必须保留：%q", got)
+	}
+	if r := c.call(15, "hostkey.forget", map[string]any{"scope": "everything"}); r["error"] == nil {
+		t.Fatal("未知的范围应拒绝")
+	}
+	if r := c.call(16, "rdp.list", map[string]any{"id": id}); r["error"] == nil {
+		t.Fatal("Linux 隧道没有 RDP 账号可列")
+	}
+	r := c.call(17, "rdp.forget", map[string]any{"id": "global/ap-northeast-1/i-05c3e9a7b1d2f4e68:3389", "users": []string{"Administrator"}})
+	if e, _ := r["error"].(map[string]any); e == nil || !strings.Contains(e["message"].(string), "ssmt-") {
+		t.Fatalf("只删 ssmt- 前缀的账号，在连接实例之前就要拒绝：%v", r)
+	}
 }

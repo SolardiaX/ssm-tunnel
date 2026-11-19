@@ -34,6 +34,10 @@
 | `tunnel.copySecret` | `{id}` | `{}` | 由 core 把 RDP 密码写进剪贴板，60 秒后核对后清除。**阶段 2 实现**，目前返回错误 |
 | `sshkey.generate` | `{}` | `{path, fingerprint}` | 已有密钥时直接返回 |
 | `sshkey.rotate` | `{}` | `{path, fingerprint}` | |
+| `hostkey.preview` | `{scope, id?}` | `HostKeyView` | 列出将要从 `~/.ssh/known_hosts` 删除的记录，不改文件。`scope` 是 `tunnel`（需要 `id`，实例重装系统后用）、`all`（配置里所有实例）或 `stale`（配置里有、但实例已不存在，要扫描各 profile，较慢） |
+| `hostkey.forget` | `{scope, id?}` | `HostKeyView` | 实际删除。`all` 和 `stale` **必须先预览、让用户确认**再调用 |
+| `rdp.list` | `{id}` | `{users: [...]}` | 列出实例上的 `ssmt-` 账号（需要凭证，会在实例上跑一段只读脚本） |
+| `rdp.forget` | `{id, users: [...]}` | `{deleted: [...]}` | 删除这些账号。破坏性操作，**每次都要确认**；不是 `ssmt-` 前缀的账号直接拒绝 |
 | `config.reload` | `{}` | `{}` | 结果通过 `notify` 推送；内容没变也会回报一次 |
 | `config.path` | `{}` | `{path}` | 由界面用系统编辑器打开 |
 | `settings.set` | `{key, value}` | `{}` | `key` 是 `autoLogin`（值 `"true"`/`"false"`）或 `ui.<名字>`（界面自己的偏好，core 不解释） |
@@ -65,7 +69,7 @@
                {"profile":"legacy","kind":"static","allowed":false,"reason":"静态密钥不受支持","loggedIn":false}],
   "tunnels":  [TunnelStatus, ...],             // 配置顺序
   "groups":   [{"profile":"global","region":"ap-northeast-1","tunnels":["<隧道标识>", ...]}],
-  "sshKey":   {"path":"~/.ssh/ssm-tunnel/id_ed25519","fingerprint":"SHA256:..."},   // 还没生成时没有这个字段
+  "sshKey":   {"path":"~/.ssh/ssm-tunnel/id_ed25519","fingerprint":"SHA256:...","publicKey":"ssh-ed25519 AAAA... ssmt@host"},   // 还没生成时没有这个字段
   "config":   {"path":"/Users/x/.config/ssm-tunnel/config.yaml","error":"第 18 行：..."}, // 有错时继续用上一份正确的配置
   "autoLogin": true,
   "plugin":   "/Applications/SSM Tunnel.app/Contents/Helpers/session-manager-plugin"
@@ -87,6 +91,14 @@
 
 // SelfCheck
 {"plugin":"/usr/local/bin/session-manager-plugin","pluginVersion":"1.2.835.0","warnings":[]}
+```
+
+```jsonc
+// HostKeyView
+{"path":"/Users/x/.ssh/known_hosts","entries":[{"line":12,"host":"i-0a1b2c3d4e5f67890","keyType":"ssh-ed25519"}],
+ "hashed":0,                          // 无法判断归属的哈希条目数，提示用户手工处理
+ "skipped":{"global":"凭证无效…"},    // stale 时没能扫描的 profile
+ "backup":"/Users/x/.ssh/known_hosts.ssm-tunnel-bak"}  // 实际删除后才有
 ```
 
 `ScanView` 和 `Info` 的字段见 `internal/core/manager.go` 和 `internal/connectinfo`。

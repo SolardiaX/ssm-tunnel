@@ -6,11 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/aws/aws-sdk-go-v2/service/ssm"
-
-	"ssm-tunnel/internal/auth"
+	"ssm-tunnel/internal/core"
 	"ssm-tunnel/internal/paths"
-	"ssm-tunnel/internal/plugin"
 	"ssm-tunnel/internal/rdp"
 	"ssm-tunnel/internal/state"
 	"ssm-tunnel/internal/tunnel"
@@ -39,19 +36,19 @@ func cmdRDP(args []string) (int, error) {
 	if !ok {
 		return ExitUsage, fmt.Errorf("配置里没有名为 %q 的隧道", name)
 	}
-	if t.RemotePort != 3389 && t.RDP == nil {
-		return ExitUsage, fmt.Errorf("%s 不是 Windows 隧道", name)
+	stateDir, err := paths.StateDir()
+	if err != nil {
+		return ExitUsage, err
 	}
-	pluginPath, err := plugin.Find()
+	env, err := core.NewEnv(stateDir)
 	if err != nil {
 		return ExitUsage, err
 	}
 	ctx := context.Background()
-	awsCfg, err := auth.LoadConfig(ctx, t.Profile, t.Region)
+	run, err := core.RDPRunner(ctx, env, t)
 	if err != nil {
-		return ExitCredentials, err
+		return ExitUsage, err
 	}
-	run := rdp.SessionRunner(ssm.NewFromConfig(awsCfg), pluginPath, t.Profile, t.Region, t.Target, t.Name)
 	users, err := rdp.List(ctx, run)
 	if err != nil {
 		return exitFor(tunnel.Classify(err)), fmt.Errorf("列出实例上的 ssmt- 账号失败：%w", err)
@@ -80,7 +77,6 @@ func cmdRDP(args []string) (int, error) {
 		return ExitSession, err
 	}
 	fmt.Printf("已删除 %d 个账号\n", len(deleted))
-	stateDir, _ := paths.StateDir()
 	st, _ := state.Load(stateDir)
 	delete(st.RDPConfirmed, t.ID().String())
 	st.Save(stateDir)

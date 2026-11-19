@@ -18,8 +18,10 @@ import (
 	"ssm-tunnel/internal/auth"
 	"ssm-tunnel/internal/config"
 	"ssm-tunnel/internal/connectinfo"
+	"ssm-tunnel/internal/knownhosts"
 	"ssm-tunnel/internal/paths"
 	"ssm-tunnel/internal/plugin"
+	"ssm-tunnel/internal/rdp"
 	"ssm-tunnel/internal/state"
 	"ssm-tunnel/internal/tunnel"
 )
@@ -165,10 +167,11 @@ type Group struct {
 	Tunnels []string `json:"tunnels"` // 隧道标识，按配置顺序
 }
 
-// KeyInfo 是 app 管理的密钥的公开信息。
+// KeyInfo 是 app 管理的密钥的公开信息。公钥不是秘密，菜单里"复制公钥"用它。
 type KeyInfo struct {
 	Path        string `json:"path"`
 	Fingerprint string `json:"fingerprint"`
+	PublicKey   string `json:"publicKey"`
 }
 
 // ConfigInfo 是配置文件的路径和错误。
@@ -229,7 +232,7 @@ func (m *Manager) Snapshot() Snapshot {
 	}
 	if store, err := KeyStore(); err == nil {
 		if k, err := store.Load(); err == nil {
-			snap.SSHKey = &KeyInfo{Path: paths.ManagedKeyDisplay, Fingerprint: k.Fingerprint}
+			snap.SSHKey = &KeyInfo{Path: paths.ManagedKeyDisplay, Fingerprint: k.Fingerprint, PublicKey: k.Authorized}
 		}
 	}
 	return snap
@@ -560,3 +563,129 @@ func rememberLogin(stateDir, profile string, remember bool) {
 	}
 	st.Save(stateDir)
 }
+
+// HostKeyEntry 是一条将被删除的主机密钥记录。
+type HostKeyEntry struct {
+	Line    int    `json:"line"`
+	Host    string `json:"host"`
+	KeyType string `json:"keyType"`
+}
+
+// HostKeyView 是清理主机密钥记录的预览或结果（4.6）。
+type HostKeyView struct {
+	Path    string            `json:"path"`
+	Entries []HostKeyEntry    `json:"entries"`
+	Hashed  int               `json:"hashed"`            // 无法判断归属的哈希条目，提示用户手工处理
+	Skipped map[string]string `json:"skipped,omitempty"` // stale 时没能扫描的 profile
+	Backup  string            `json:"backup,omitempty"`  // 实际删除后才有
+}
+
+func (m *Manager) hostKeyTargets(ctx context.Context, scope HostKeyScope, id string) ([]string, map[string]string, error) {
+	cfg := m.config()
+	var t *config.Tunnel
+	if scope == ScopeTunnel {
+		var err error
+		if _, t, err = m.tunnelByID(id); err != nil {
+			return nil, nil, err
+		}
+	}
+	return HostKeyTargets(ctx, m.env, cfg, scope, t)
+}
+
+func hostKeyView(plan *knownhostsPlan, path string, skipped map[string]string) *HostKeyView {
+	v := &HostKeyView{Path: path, Skipped: skipped, Entries: []HostKeyEntry{}}
+	if plan != nil {
+		v.Hashed = plan.Hashed
+		for _, e := range plan.Remove {
+			v.Entries = append(v.Entries, HostKeyEntry{Line: e.Line, Host: e.Host, KeyType: e.KeyType})
+		}
+	}
+	return v
+}
+
+// HostKeyPreview 列出将要删除的记录。"全部"和"已不存在"必须先预览、让用户确认，再调用 HostKeyForget。
+func (m *Manager) HostKeyPreview(ctx context.Context, scope HostKeyScope, id string) (*HostKeyView, error) {
+	ids, skipped, err := m.hostKeyTargets(ctx, scope, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		path, _ := paths.KnownHosts()
+		return hostKeyView(nil, path, skipped), nil
+	}
+	plan, path, err := HostKeyPreview(ids)
+	if err != nil {
+		return nil, err
+	}
+	return hostKeyView(plan, path, skipped), nil
+}
+
+// HostKeyForget 删除记录。
+func (m *Manager) HostKeyForget(ctx context.Context, scope HostKeyScope, id string) (*HostKeyView, error) {
+	ids, skipped, err := m.hostKeyTargets(ctx, scope, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		path, _ := paths.KnownHosts()
+		return hostKeyView(nil, path, skipped), nil
+	}
+	plan, path, err := HostKeyForget(m.env.StateDir, ids)
+	if err != nil {
+		return nil, err
+	}
+	v := hostKeyView(plan, path, skipped)
+	if len(plan.Remove) > 0 {
+		v.Backup = path + knownhostsBackupSuffix
+	}
+	return v, nil
+}
+
+// RDPList 列出实例上的 ssmt- 账号（删除前先列出来让用户确认，4.11）。
+func (m *Manager) RDPList(ctx context.Context, id string) ([]string, error) {
+	_, t, err := m.tunnelByID(id)
+	if err != nil {
+		return nil, err
+	}
+	run, err := RDPRunner(ctx, m.env, t)
+	if err != nil {
+		return nil, err
+	}
+	users, err := rdp.List(ctx, run)
+	if users == nil {
+		users = []string{}
+	}
+	return users, err
+}
+
+// RDPForget 删除实例上指定的 ssmt- 账号。只删 ssmt- 前缀的账号；删除是破坏性操作，界面必须每次确认（4.11）。
+func (m *Manager) RDPForget(ctx context.Context, id string, users []string) ([]string, error) {
+	if len(users) == 0 {
+		return nil, &UsageError{fmt.Errorf("没有要删除的账号")}
+	}
+	for _, u := range users {
+		if !rdp.ValidUser(strings.ToLower(u)) {
+			return nil, &UsageError{fmt.Errorf("账号名 %q 不合法：只删 ssmt- 前缀的账号", u)}
+		}
+	}
+	_, t, err := m.tunnelByID(id)
+	if err != nil {
+		return nil, err
+	}
+	run, err := RDPRunner(ctx, m.env, t)
+	if err != nil {
+		return nil, err
+	}
+	deleted, err := rdp.Delete(ctx, run, users)
+	if err != nil {
+		return nil, err
+	}
+	st, _ := state.Load(m.env.StateDir)
+	delete(st.RDPConfirmed, id)
+	st.Save(m.env.StateDir)
+	return deleted, nil
+}
+
+type knownhostsPlan = knownhosts.Plan
+
+const knownhostsBackupSuffix = knownhosts.BackupSuffix
