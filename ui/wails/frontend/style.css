@@ -1,0 +1,14 @@
+:root { color-scheme: light dark; font: 13px -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif; }
+body { margin: 0; padding: 16px 20px; }
+header { display: flex; align-items: baseline; gap: 12px; }
+h1 { font-size: 18px; margin: 0 0 12px; }
+#status { color: GrayText; }
+section { margin-bottom: 18px; }
+h2 { font-size: 13px; margin: 0 0 6px; }
+h2 .meta { font-weight: normal; color: GrayText; margin-left: 8px; font-family: ui-monospace, Menlo, monospace; }
+table { border-collapse: collapse; width: 100%; }
+td { padding: 5px 8px; border-bottom: 1px solid color-mix(in srgb, GrayText 25%, transparent); }
+td.port, td.id { font-family: ui-monospace, Menlo, monospace; }
+td.state { color: GrayText; }
+td.state.connected { color: #1a7f37; }
+button { font: inherit; }
