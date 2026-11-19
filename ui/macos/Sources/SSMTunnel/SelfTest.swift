@@ -73,6 +73,20 @@ final class UISelfTest {
             } else {
                 self.check(false, "隧道子菜单里有连接信息")
             }
+            self.menuOpenRefresh()
+        }
+    }
+
+    /// 菜单打开期间收到状态刷新，菜单不能被清空（否则 AppKit 会把打开的菜单直接关掉）。
+    func menuOpenRefresh() {
+        log("== 菜单打开期间刷新状态")
+        let before = app.menu.items.count
+        app.menuWillOpen(app.menu)
+        app.refreshForTest()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            self.check(self.app.menu.items.count == before && before > 0, "菜单打开期间菜单项没被清空（\(self.app.menu.items.count)/\(before)）")
+            self.app.menuDidClose(self.app.menu)
+            self.check(self.app.menu.items.count > 0, "菜单关闭后补上重建")
             self.connect()
         }
     }

@@ -16,6 +16,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var coreDown: String?
     private var scanWindow: ScanWindowController?
     private var quitting = false
+    /// 菜单打开期间不能重建：removeAllItems 让菜单一瞬间变空，AppKit 会直接把打开的菜单关掉。
+    private var menuOpen = false
+    private var needsRebuild = false
 
     // MARK: - 启动
 
@@ -33,6 +36,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         core.onRequest = { [weak self] method, data, reply in self?.coreRequest(method, data, reply) }
         core.onExit = { [weak self] code in self?.coreExited(code) }
         startCore()
+        // 菜单关着的时候定时刷新（剩余时间、配置错误等），打开时直接显示最新内容。
+        Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            guard let self, !self.menuOpen, self.coreDown == nil else { return }
+            self.refresh()
+        }
         #if DEBUG
         if ProcessInfo.processInfo.environment["SSMT_UI_SELFTEST"] != nil { UISelfTest(app: self).run() }
         #endif
@@ -155,7 +163,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    func menuWillOpen(_ menu: NSMenu) { refresh() }
+    func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
+
+    func menuDidClose(_ menu: NSMenu) {
+        menuOpen = false
+        // 打开期间到达的状态变化，关闭后一次性补上；顺便刷新，下次打开时就是最新的（剩余时间等）。
+        if needsRebuild { rebuild() }
+        refresh()
+    }
 
     private func updateIcon() {
         let connected = snapshot?.tunnels.contains { $0.state == "connected" } ?? false
@@ -172,6 +187,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func rebuild() {
         updateIcon()
+        if menuOpen {
+            needsRebuild = true
+            return
+        }
+        needsRebuild = false
         menu.removeAllItems()
         if let down = coreDown {
             menu.addItem(ActionItem("⚠ \(down)", nil))
