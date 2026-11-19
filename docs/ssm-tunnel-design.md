@@ -887,7 +887,8 @@ li.wei.devrole-admin   → ssmt-li.wei.dev-aea7    # 前 10 字符尾部不是 .
 界面层只负责：显示菜单和窗口、把用户操作转成 RPC 调用、显示 core 推送的状态和通知。**界面不读写配置文件，不调用 AWS，不处理任何凭证或密钥**——连 RDP 密码也拿不到，复制密码是让 core 自己写剪贴板（见 4.11）。
 
 **打包**
-- macOS：`SSM Tunnel.app/Contents/MacOS/` 下放界面程序，`Contents/Helpers/` 下放 `ssmt` 和 `session-manager-plugin`。所有二进制都要签名，整个 app 要公证。
+- macOS：`SSM Tunnel.app/Contents/MacOS/` 下放界面程序，`Contents/Helpers/` 下放 `ssmt` 和 `session-manager-plugin`（只放可执行代码，放了普通文件会破坏签名的封装），plugin 的 NOTICE、LICENSE、THIRD-PARTY 放 `Contents/Resources/session-manager-plugin/`。所有二进制都要签名，整个 app 要公证。
+- **plugin 的锁定版本**：`third_party/session-manager-plugin/VERSION`（当前 1.2.835.0，就是 4.5 实测过参数格式的版本），由 `tools/fetch-plugin.sh` 按版本号从 AWS 下载 arm64 和 x86_64 两个包，三层校验——下载包的 SHA-256 与入库的 `SHA256SUMS` 一致、二进制是 Amazon 的 Developer ID 签名（Team ID `94KV3E626L`）且 `codesign` 严格校验通过、包里的版本号一致——再用 `lipo` 合成通用二进制（每个架构保留各自原有的签名，不重签）。升级版本时 `VERSION` 和代码里的 `plugin.TestedVersion` 要一起改（有测试检查），并重新验证参数格式。
 - Windows：MSIX 或 MSI 安装包，三个程序都做 Authenticode 签名。
 - CLI 单独分发时（比如通过 Homebrew 或组织内部的工具分发渠道），`ssmt` 和 `session-manager-plugin` 一起分发。
 - `session-manager-plugin` 遵守 Apache 2.0 许可证，保留 NOTICE 文件。默认使用自带的锁定版本，也可以通过配置改用系统里安装的版本。

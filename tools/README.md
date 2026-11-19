@@ -13,6 +13,7 @@
 
 | 文件 | 用途 |
 |---|---|
+| `fetch-plugin.sh` | 下载并校验随 app 打包的 session-manager-plugin（锁定版本、哈希、Amazon 签名），见 `third_party/session-manager-plugin/README.md` |
 | `gen-mockup.py` | 生成 `ssm-tunnel-mockup.html`。改界面示意稿时改这个脚本，然后：`python3 tools/gen-mockup.py docs/ssm-tunnel-mockup.html` |
 | `verify-plugin.sh` | 验证 `session-manager-plugin` 的直接启动参数、`localPortNumber=0`、`HostKeyAlias` 行为。结论已写入设计文档 4.5 / 4.6 |
 | `verify-iam-policy.sh` | 建一个只挂最小权限策略的临时 IAM 角色，跑完整流程验证策略够不够用，测完自动删除角色。结论已写入设计文档第 6 节 |

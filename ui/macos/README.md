@@ -27,7 +27,8 @@ UNIVERSAL=1 make macos-app  # arm64 + x86_64
 ## 打包
 
 `Contents/MacOS/SSMTunnel`（界面）、`Contents/Helpers/ssmt`（core）、`Contents/Helpers/session-manager-plugin`。
-plugin 优先用 `third_party/session-manager-plugin/` 里锁定的版本；开发构建时没有的话复制本机安装的那份，保留 AWS 自己的签名。
+plugin 用 `third_party/session-manager-plugin/` 里锁定的版本（缺少时自动调用 `tools/fetch-plugin.sh` 下载并校验，见那里的 README），保留 AWS 自己的签名；许可证文件放在 `Contents/Resources/session-manager-plugin/`。
+下载失败时才退回复制本机安装的那份（会提示）；`FETCH_PLUGIN=0` 可以跳过下载。
 正式分发要换成 Developer ID 签名并公证。
 
 ## GUI 测试

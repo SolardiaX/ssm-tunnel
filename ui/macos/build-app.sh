@@ -33,19 +33,26 @@ BIN=$(cd "$ROOT/ui/macos" && swift build -c release ${SWIFTARCH[@]+"${SWIFTARCH[
 
 echo "== 组装 $APP"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources/session-manager-plugin"
 cp "$BIN/SSMTunnel" "$APP/Contents/MacOS/SSMTunnel"
 # 用临时文件名编译再移进 app 包，不动 make build 产出的命令行版 build/ssmt。
 mv "$OUT/.app-ssmt" "$APP/Contents/Helpers/ssmt"
 
 PLUGIN="$ROOT/third_party/session-manager-plugin/session-manager-plugin"
+if [[ ! -x "$PLUGIN" && "${FETCH_PLUGIN:-1}" == 1 ]]; then
+  echo "== 下载锁定版本的 plugin"
+  "$ROOT/tools/fetch-plugin.sh" || echo "注意：下载 plugin 失败"
+fi
 if [[ ! -x "$PLUGIN" ]]; then
   PLUGIN=$(command -v session-manager-plugin || true)
   [[ -n "$PLUGIN" ]] && echo "注意：third_party 里没有锁定版本的 plugin，开发构建先用本机安装的 $PLUGIN"
 fi
 if [[ -n "$PLUGIN" ]]; then
   cp "$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$PLUGIN")" "$APP/Contents/Helpers/session-manager-plugin"
-  [[ -f "$(dirname "$PLUGIN")/NOTICE" ]] && cp "$(dirname "$PLUGIN")/NOTICE" "$APP/Contents/Helpers/session-manager-plugin.NOTICE" || true
+  # 许可证文件放 Resources：Helpers 只能放可执行代码，放了普通文件会破坏签名的封装。
+  for f in NOTICE LICENSE THIRD-PARTY; do
+    [[ -f "$(dirname "$PLUGIN")/$f" ]] && cp "$(dirname "$PLUGIN")/$f" "$APP/Contents/Resources/session-manager-plugin/$f" || true
+  done
 else
   echo "注意：找不到 session-manager-plugin，app 启动后会在菜单顶部提示"
 fi
@@ -72,5 +79,6 @@ PLIST
 echo "== 签名（ad-hoc；正式分发要换成 Developer ID 并公证）"
 codesign --force --sign - --options runtime "$APP/Contents/Helpers/ssmt"
 codesign --force --sign - --options runtime "$APP"
-codesign --verify --strict "$APP" && echo "签名校验通过"
+codesign --verify --strict --deep "$APP"   # 失败时 set -e 让脚本直接退出
+echo "签名校验通过"
 echo "$APP"
