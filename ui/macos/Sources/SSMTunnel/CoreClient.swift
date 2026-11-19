@@ -11,6 +11,8 @@ struct RPCError: Error, LocalizedError {
 /// 不监听任何 socket。界面退出时管道关闭，core 断开所有隧道后退出（core 生命周期跟随界面）。
 final class CoreClient {
     static let protocolVersion = 1
+    /// profile 的凭证无效或过期（docs/rpc-protocol.md 的错误码）。
+    static let needsLogin = -32004
 
     var onNotification: ((String, Data) -> Void)?
     /// core 发来的请求（目前只有 confirm.request），返回要回复的结果。

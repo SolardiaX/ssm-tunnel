@@ -99,6 +99,10 @@ func rpcError(err error) error {
 	if errors.As(err, &ue) {
 		return &rpc.Error{Code: rpc.CodeInvalidParams, Message: err.Error()}
 	}
+	var ce *core.CredentialsError
+	if errors.As(err, &ce) {
+		return &rpc.Error{Code: rpc.CodeNeedsLogin, Message: err.Error(), Data: map[string]string{"profile": ce.Profile}}
+	}
 	return err
 }
 
@@ -166,11 +170,14 @@ func registerMethods(conn *rpc.Conn, m *core.Manager) {
 		return none{}, nil
 	})
 	handle("discovery.scan", func(ctx context.Context, p json.RawMessage) (any, error) {
-		var in byProfile
+		var in struct {
+			Profile    string `json:"profile"`
+			AllRegions bool   `json:"allRegions"`
+		}
 		if err := rpc.Decode(p, &in); err != nil {
 			return nil, err
 		}
-		return m.Scan(ctx, in.Profile)
+		return m.Scan(ctx, in.Profile, core.ScanOptions{AllRegions: in.AllRegions})
 	})
 	handle("discovery.apply", func(_ context.Context, p json.RawMessage) (any, error) {
 		var in struct {

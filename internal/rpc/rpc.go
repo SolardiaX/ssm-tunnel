@@ -30,6 +30,7 @@ const (
 	CodeNeedsHello     = -32001
 	CodeVersion        = -32002
 	CodeNeedsForce     = -32003 // 预检没通过，界面可以提供"仍然尝试连接"
+	CodeNeedsLogin     = -32004 // profile 的凭证无效或过期，界面提示先登录（data.profile）
 )
 
 // Error 是 JSON-RPC 错误对象。

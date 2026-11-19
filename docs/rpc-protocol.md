@@ -25,8 +25,8 @@
 | `state.get` | `{}` | `{state: Snapshot, selfCheck: SelfCheck}` | 完整状态快照 |
 | `profile.login` | `{profile}` | `{accountId}` | SSO 无效时会打开浏览器授权——只在用户点了"登录"时调用 |
 | `profile.logout` | `{profile}` | `{}` | 从自动登录列表中移除；凭证缓存在 AWS CLI / SDK 里 |
-| `discovery.scan` | `{profile}` | `ScanView` | 只读；结果暂存在 core 里 |
-| `discovery.apply` | `{scanId, instanceIds: [...]}` | `{written}` | 只追加勾选的新实例；扫描结果过期时报错 |
+| `discovery.scan` | `{profile, allRegions?}` | `ScanView` | 只读；结果暂存在 core 里。配置里没写 `regions` 时扫描所有已启用的 region；`allRegions` 为 true 时写了也扫全部。凭证无效时返回 `-32004`，界面提示先登录 |
+| `discovery.apply` | `{scanId, instanceIds: [...]}` | `{written}` | 只追加勾选的新实例，并把这个 profile 下有隧道的 region 记进它的 `regions`；扫描结果过期时报错 |
 | `tunnel.connect` | `{id, force?, noIdleTimeout?}` | `{}` | 立即返回，进度通过事件推送。`force` 用于"仍然尝试连接" |
 | `tunnel.disconnect` | `{id}` | `{}` | 等收尾完成才返回（最多约 40 秒） |
 | `tunnel.disconnectAll` | `{}` | `{}` | |
@@ -102,7 +102,21 @@
  "backup":"/Users/x/.ssh/known_hosts.ssm-tunnel-bak"}  // 实际删除后才有
 ```
 
-`ScanView` 和 `Info` 的字段见 `internal/core/manager.go` 和 `internal/connectinfo`。
+```jsonc
+// ScanView（扫描确认框）
+{"scanId":"…","profile":"global",
+ "regions":["ap-northeast-1","us-west-2", …],  // 实际扫描成功的 region
+ "allRegions":true,                           // 扫的是账号里所有已启用的 region；false 时界面提供"扫描全部 region"
+ "skipped":["me-central-1"],                  // 无权访问（SCP 禁掉、opt-in 没开通）、静默跳过的 region
+ "regionNote":"",                             // 比如没有 ec2:DescribeRegions 权限、退回了默认 region 时的说明
+ "newRegions":["ap-northeast-1"],             // 写入时会新记进这个 profile 的 regions
+ "failed":{"eu-west-1":"…"},                  // 真正失败的 region
+ "candidates":[{"instanceId":"i-…","region":"ap-northeast-1","label":"docker test","platform":"Ubuntu 24.04",
+                "name":"docker-test","remotePort":22,"osUser":"ubuntu","localPort":23001,"writable":true}],
+ "gone":["<隧道标识>"]}
+```
+
+`Info` 的字段见 `internal/connectinfo`。
 
 `state` 与菜单图标的对应（4.4）：`connected` ●、`disconnected` ○、`idle` ◌ 已空闲断开、`server_idle` ◌ 服务端空闲断开（要和本地空闲断开区分显示，4.7）、`error` ⚠、`no_access` ⊗、`retrying` 显示"重试中"。实例离线（⊘）、未注册到 SSM（⚠）、旧版 agent（①）来自实例发现的结果，以后加进快照。
 
@@ -116,6 +130,7 @@
 | `-32000` | 业务错误，`message` 是给用户看的一句话 |
 | `-32001` | 还没有 `hello` |
 | `-32002` | 协议版本不一致 |
+| `-32004` | profile 的凭证无效或过期，`data.profile` 是哪个 profile；界面提示先登录，登录后重试 |
 
 ## 版本规则
 

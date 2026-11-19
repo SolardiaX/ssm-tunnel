@@ -96,7 +96,7 @@ func usage() {
 命令（见设计文档 5.5）：
   login [<profile>] / logout <profile>   登录、注销；不带参数列出所有 profile
   ls [--json]                            列出所有隧道及状态
-  scan <profile> [--apply]               扫描实例；--apply 才写入配置
+  scan <profile> [--all-regions] [--apply]  扫描实例；--apply 才写入配置
   up <name> [--no-idle-timeout] [--force] 前台建立隧道并转发，Ctrl-C 退出
   info <name> [--json]                   输出连接信息（不含 RDP 密码）
   key show|rotate                        app 管理的 SSH 密钥

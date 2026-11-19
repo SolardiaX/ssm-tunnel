@@ -93,6 +93,11 @@ final class UISelfTest {
             for name in ["SSH 密钥", "SSH 配置", "编辑配置", "退出"] {
                 self.check(titles.contains(name), "菜单有\"\(name)\"")
             }
+            // 每个可用的 profile 都能刷新实例列表，不只靠登录触发。
+            let allowed = (self.app.snapshot?.accounts ?? []).filter(\.allowed)
+            let accountItems = self.app.menu.items + (self.app.menu.items.first { self.title($0) == "更多 profile" }?.submenu?.items ?? [])
+            let withRefresh = accountItems.filter { r in allowed.contains { self.title(r).contains("| \($0.profile) |") } && (r.submenu?.items.contains { self.title($0) == "刷新实例列表" } ?? false) }
+            self.check(withRefresh.count == allowed.count, "每个可用 profile 的子菜单都有\"刷新实例列表\"（\(withRefresh.count)/\(allowed.count)）")
             // 账号区只显示 config.yaml 里用到的 profile，其余收进"更多 profile"；一个都没有时全部显示。
             let accounts = self.app.snapshot?.accounts ?? []
             let used = accounts.filter { $0.inConfig == true }

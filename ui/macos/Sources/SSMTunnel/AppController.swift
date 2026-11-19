@@ -307,15 +307,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             right = ["已登录", a.expiresIn].compactMap { $0 }.joined(separator: " · ")
         } else {
             mark = ("✗", .systemRed)
-            right = "未登录 · 登录…"
+            right = "未登录"
         }
-        let item = ActionItem("", a.allowed && !a.loggedIn ? { [weak self] in self?.login(a.profile) } : nil)
-        if a.allowed && a.loggedIn {
+        let item = ActionItem("", nil)
+        if a.allowed {
+            // 每个可用的 profile 都能刷新实例列表，不管登录没有：凭证无效时会提示先登录（4.3）。
             let sub = NSMenu()
-            sub.addItem(ActionItem("重新登录") { [weak self] in self?.login(a.profile) })
-            sub.addItem(ActionItem("注销") { [weak self] in
-                self?.core.call("profile.logout", ["profile": a.profile], as: Empty.self) { _ in self?.refresh() }
-            })
+            sub.autoenablesItems = false
+            sub.addItem(ActionItem(a.loggedIn ? "重新登录" : "登录…") { [weak self] in self?.login(a.profile) })
+            sub.addItem(ActionItem("刷新实例列表") { [weak self] in self?.scan(a.profile) })
+            if a.loggedIn {
+                sub.addItem(ActionItem("注销") { [weak self] in
+                    self?.core.call("profile.logout", ["profile": a.profile], as: Empty.self) { _ in self?.refresh() }
+                })
+            }
             item.submenu = sub
             item.isEnabled = true
         }
@@ -459,14 +464,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - 操作
 
-    private func login(_ profile: String) {
+    private func login(_ profile: String, thenScan: Bool = false) {
         let hadTunnels = snapshot?.groups.contains { $0.profile == profile } ?? false
         core.call("profile.login", ["profile": profile], as: [String: String].self) { [weak self] r in
             switch r {
             case .success:
                 self?.refresh()
-                // 首次登录、配置里还没有它的隧道时，触发实例发现（4.3）。
-                if !hadTunnels { self?.scan(profile) }
+                // 首次登录、配置里还没有它的隧道时，触发实例发现（4.3）；从"刷新实例列表"过来的也接着扫描。
+                if !hadTunnels || thenScan { self?.scan(profile) }
             case .failure(let e):
                 UI.inform("\(profile) 登录失败", e.localizedDescription, style: .warning)
             }
@@ -479,19 +484,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func scan(_ profile: String) {
-        core.call("discovery.scan", ["profile": profile], as: ScanView.self) { [weak self] r in
+    private func scan(_ profile: String, allRegions: Bool = false) {
+        core.call("discovery.scan", ["profile": profile, "allRegions": allRegions], as: ScanView.self) { [weak self] r in
             switch r {
             case .success(let v):
-                let wc = ScanWindowController(scan: v) { ids in
+                let wc = ScanWindowController(scan: v, onApply: { ids in
                     self?.core.call("discovery.apply", ["scanId": v.scanId, "instanceIds": ids], as: [String: Int].self) { r in
                         if case .failure(let e) = r { UI.inform("写入失败", e.localizedDescription, style: .warning) }
                         self?.refresh()
                     }
-                }
+                }, onScanAll: { self?.scan(profile, allRegions: true) })
                 self?.scanWindow = wc
                 NSApp.activate(ignoringOtherApps: true)
                 wc.showWindow(nil)
+            case .failure(let e as RPCError) where e.code == CoreClient.needsLogin:
+                // 凭证无效或过期：不只是报错，直接提供登录，登录成功后接着扫描。
+                if UI.confirm("\(profile) 需要先登录", "刷新实例列表要用 \(profile) 的凭证，但它现在无效或已过期。", ok: "登录") {
+                    self?.login(profile, thenScan: true)
+                }
             case .failure(let e):
                 UI.inform("扫描失败", e.localizedDescription, style: .warning)
             }

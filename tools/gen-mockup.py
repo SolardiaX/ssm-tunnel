@@ -59,8 +59,9 @@ def I(text=None, **kw):
 # ---------------------------------------------------------------- tray mockup
 main_items = [
     ('label', '账号'),
-    I(icon='✓', icolor='#1a7f37', cols=[(0, 'global', 'b'), (62, '123456789012', 'mono s')], right='已登录 · 7h 后过期'),
-    I(icon='✗', icolor='#b42318', cols=[(0, 'corp-sandbox', 'b'), (100, '210987654321', 'mono s')], right='未登录 · 登录…', rcls='link'),
+    I(icon='✓', icolor='#1a7f37', cols=[(0, 'global', 'b'), (62, '123456789012', 'mono s')], right='已登录 · 7h 后过期', arrow=True),
+    I(icon='✗', icolor='#b42318', cols=[(0, 'corp-sandbox', 'b'), (100, '210987654321', 'mono s')], right='未登录', arrow=True),
+    I(cols=[(0, '更多 profile', '')], right='~/.aws/config 里其他的', arrow=True),
     I(icon='☑', icolor='#0a64d8', text='启动时自动登录'),
     ('sep',),
     ('label', 'global · ap-northeast-1'),
@@ -155,7 +156,7 @@ def toast(x, y, title, body, kind, action=None):
     return '\n'.join(out)
 
 notes = [
-    ('凭证即将过期', 'global（123456789012）的 SSO 会话将在 15 分钟后过期', 'warn', '重新登录'),
+    ('凭证已过期 · docker-test', 'global（123456789012）的 SSO 会话已过期，隧道重连失败', 'warn', '重新登录'),
     ('公钥推送失败 · docker-test', 'i-0a1b2c3d4e5f67890 上没有安装 ec2-instance-connect', 'err', '查看详情'),
     ('配置已重新加载', '新增 1 / 修改 1 / 删除 0 · ssh_config 已更新', 'ok', None),
     ('RDP 凭据已就绪 · win-jump', '已为 ssmt-devuser 设置新密码 · 断开后自动失效', 'ok', '复制密码'),
@@ -171,43 +172,45 @@ toasts = f'<svg viewBox="0 0 1060 {16 + 3*94}" class="fig" role="img" aria-label
 
 # ---------------------------------------------------------------- scan dialog
 rows = [
-    ('☑', 'docker-test', 'i-0a1b2c3d4e5f67890', 'Ubuntu 24.04', '22 · ubuntu', '23001', 'Online', 'new'),
-    ('☑', 'win-jump', 'i-05c3e9a7b1d2f4e68', 'Windows Server 2022', '3389', '23002', 'Online', 'new'),
-    ('☑', 'db-1', 'i-0123a45b67c89d0e1', 'Amazon Linux 2023', '22 · ec2-user', '23004', 'Online', 'new'),
-    ('☑', 'old-box', 'i-0456b78c90d12e3f4', 'Amazon Linux 2', '22 · ec2-user', '23005', 'Offline', 'new'),
-    ('—', 'web-1', 'i-0b7f6e5d4c3b2a190', 'Ubuntu 22.04', '22 · ubuntu', '23003', '已在配置中', 'exist'),
-    ('☐', 'new-box', 'i-0789c01d23e45f678', 'Linux/UNIX', '—', '—', '未注册到 SSM', 'nossm'),
-    ('☑', 'no-access', 'i-0fedcba987654321f', 'Ubuntu 24.04', '22 · ubuntu', '23007', 'Online', 'new'),
+    ('☑', 'docker-test', 'i-0a1b2c3d4e5f67890', 'ap-northeast-1', 'Ubuntu 24.04', '22 · ubuntu', '23001', 'Online', 'new'),
+    ('☑', 'win-jump', 'i-05c3e9a7b1d2f4e68', 'ap-northeast-1', 'Windows Server 2022', '3389', '23002', 'Online', 'new'),
+    ('☑', 'db-1', 'i-0123a45b67c89d0e1', 'ap-northeast-1', 'Amazon Linux 2023', '22 · ec2-user', '23004', 'Online', 'new'),
+    ('☑', 'old-box', 'i-0456b78c90d12e3f4', 'ap-northeast-1', 'Amazon Linux 2', '22 · ec2-user', '23005', 'Offline', 'new'),
+    ('—', 'web-1', 'i-0b7f6e5d4c3b2a190', 'us-west-2', 'Ubuntu 22.04', '22 · ubuntu', '23003', '已在配置中', 'exist'),
+    ('☐', 'new-box', 'i-0789c01d23e45f678', 'ap-northeast-1', 'Linux/UNIX', '—', '—', '未注册到 SSM', 'nossm'),
+    ('☑', 'no-access', 'i-0fedcba987654321f', 'ap-northeast-1', 'Ubuntu 24.04', '22 · ubuntu', '23007', 'Online', 'new'),
 ]
-dl = ['<rect x="20" y="16" width="900" height="430" rx="12" class="dialog"/>',
+dl = ['<rect x="20" y="16" width="1000" height="470" rx="12" class="dialog"/>',
       '<circle cx="42" cy="36" r="6" fill="#ff5f57"/><circle cx="62" cy="36" r="6" fill="#febc2e"/><circle cx="82" cy="36" r="6" fill="#28c840"/>',
-      '<text x="470" y="41" text-anchor="middle" class="dtitle">实例发现 · global</text>',
-      '<text x="44" y="78" class="dhead">扫描了 ap-northeast-1、us-west-2，发现 7 台实例，其中 5 台是新的</text>',
+      '<text x="520" y="41" text-anchor="middle" class="dtitle">实例发现 · global</text>',
+      '<text x="44" y="78" class="dhead">扫描了账号里所有已启用的 17 个 region，发现 7 台实例，其中 5 台是新的</text>',
       '<text x="44" y="100" class="dsub">勾选的实例会追加到 config.yaml。已有隧道的端口和设置不会改动；Name 标签只用作显示名，连接始终以实例 ID 为准</text>']
-hdr = ['', '显示名', '实例 ID', '平台', '远程端口 · 用户', '本地端口', 'SSM 状态']
-xs = [48, 78, 200, 380, 560, 700, 790]
+hdr = ['', '显示名', '实例 ID', 'Region', '平台', '远程端口 · 用户', '本地端口', 'SSM 状态']
+xs = [48, 78, 200, 370, 490, 660, 790, 880]
 y0 = 128
-dl.append(f'<rect x="40" y="{y0-18}" width="860" height="26" class="thead"/>')
+dl.append(f'<rect x="40" y="{y0-18}" width="960" height="26" class="thead"/>')
 for xx, t in zip(xs, hdr):
     dl.append(f'<text x="{xx}" y="{y0}" class="th">{E(t)}</text>')
 for r, row in enumerate(rows):
     yy = y0 + 30 + r * 30
     if r % 2 == 0:
-        dl.append(f'<rect x="40" y="{yy-19}" width="860" height="30" class="zebra"/>')
-    kind = row[7]
-    for c, (xx, t) in enumerate(zip(xs, row[:7])):
+        dl.append(f'<rect x="40" y="{yy-19}" width="960" height="30" class="zebra"/>')
+    kind = row[8]
+    for c, (xx, t) in enumerate(zip(xs, row[:8])):
         cls = 'td'
-        if c in (2, 5): cls += ' mono'
+        if c in (2, 6): cls += ' mono'
         if kind == 'exist': cls += ' dimtext'
-        if c == 6:
+        if c == 7:
             cls += ' ok' if t == 'Online' else (' dimtext' if t in ('Offline', '已在配置中') else ' err')
         if c == 0: cls = 'td chk' + (' dimtext' if kind != 'new' else '')
         dl.append(f'<text x="{xx}" y="{yy}" class="{cls}">{E(t)}</text>')
-dl.append('<text x="44" y="372" class="dsub">端口从 port_base = 23000 开始分配，已跳过被占用的 23000 和配置中已有的 23003；new-box 需要先注册到 SSM 才能使用。</text>')
-dl.append('<text x="44" y="390" class="dsub">实例发现是账号级的（两个 Describe 都只能 Resource:*），所以列表里可能出现 StartSession 无权连接的实例——连接时才会知道</text>')
-dl.append('<rect x="660" y="410" width="110" height="26" rx="6" class="btn2"/><text x="715" y="428" text-anchor="middle" class="btntext2">取消</text>')
-dl.append('<rect x="784" y="410" width="120" height="26" rx="6" class="btn1"/><text x="844" y="428" text-anchor="middle" class="btntext1">写入 5 台实例</text>')
-dialog = f'<svg viewBox="0 0 940 460" class="fig" role="img" aria-label="实例发现确认框">{"".join(dl)}</svg>'
+dl.append('<text x="44" y="372" class="dsub">跳过了 2 个无权访问的 region（eu-south-2、me-central-1，被 SCP 禁止）。写入时会把 ap-northeast-1 记进 global 的 regions，以后刷新只扫配置里写的 region。</text>')
+dl.append('<text x="44" y="390" class="dsub">端口从 port_base = 23000 开始分配，已跳过被占用的 23000 和配置中已有的 23003；new-box 需要先注册到 SSM 才能使用。</text>')
+dl.append('<text x="44" y="408" class="dsub">实例发现是账号级的（两个 Describe 都只能 Resource:*），所以列表里可能出现 StartSession 无权连接的实例——连接时才会知道</text>')
+dl.append('<text x="44" y="426" class="dsub">配置里写了 regions 时只扫那几个；新实例开在别的 region 时，确认框左下角会有"扫描全部 region"。</text>')
+dl.append('<rect x="760" y="450" width="110" height="26" rx="6" class="btn2"/><text x="815" y="468" text-anchor="middle" class="btntext2">取消</text>')
+dl.append('<rect x="884" y="450" width="120" height="26" rx="6" class="btn1"/><text x="944" y="468" text-anchor="middle" class="btntext1">写入 5 台实例</text>')
+dialog = f'<svg viewBox="0 0 1040 500" class="fig" role="img" aria-label="实例发现确认框">{"".join(dl)}</svg>'
 
 # ---------------------------------------------------------------- architecture
 arch = """<svg viewBox="0 0 1100 560" class="fig" role="img" aria-label="架构图">
@@ -423,7 +426,7 @@ state_json = '''// ~/Library/Application Support/ssm-tunnel/state.json（0600）
 // 没有任何 token；SSO token 由 AWS CLI / SDK 自己缓存在 ~/.aws/sso/cache
 '''
 tree = '''~/.config/ssm-tunnel/
-└── config.yaml                 唯一的配置来源（用户编辑；app 只在确认扫描结果时追加）
+└── config.yaml                 唯一的配置来源（用户编辑；app 只在确认扫描结果时追加隧道、记下 regions）
 
 ~/.ssh/ssm-tunnel/              0700
 ├── id_ed25519                  0600  app 管理的私钥（生成后 app 不再读取）
@@ -475,14 +478,18 @@ cli = term([
     ('p', 'ssmt login global'),
     ('o', '✓ global (123456789012) 已登录 · 7h 后过期'),
     ('p', 'ssmt scan global'),
-    ('o', '扫描 ap-northeast-1, us-west-2 … 发现 7 台实例，其中 5 台是新的'),
-    ('o', '  + docker-test  i-0a1b2c3d4e5f67890  Ubuntu 24.04          22 · ubuntu    23001'),
-    ('o', '  + win-jump     i-05c3e9a7b1d2f4e68  Windows Server 2022   3389           23002'),
-    ('o', '  + db-1         i-0123a45b67c89d0e1  Amazon Linux 2023     22 · ec2-user  23004'),
-    ('o', '  ! new-box      i-0789c01d23e45f678  未注册到 SSM'),
-    ('o', '加 --apply 才会写入 config.yaml'),
+    ('o', '扫描中…（配置里没写 regions、或者加了 --all-regions 时，会扫描账号里所有已启用的 region）'),
+    ('o', '扫描了 ap-east-1、ap-northeast-1、…、us-west-2，发现 5 台实例，其中 4 台是新的'),
+    ('o', '  + docker-test  i-0a1b2c3d4e5f67890  ap-northeast-1  Ubuntu 24.04          22 · ubuntu    23001'),
+    ('o', '  + win-jump     i-05c3e9a7b1d2f4e68  ap-northeast-1  Windows Server 2022   3389           23002'),
+    ('o', '  + db-1         i-0123a45b67c89d0e1  ap-northeast-1  Amazon Linux 2023     22 · ec2-user  23004'),
+    ('o', '  + g-sg         i-025f8d8015a6747ad  ap-southeast-1  Amazon Linux 2023     22 · ec2-user  23005'),
+    ('o', '  ! new-box      i-0789c01d23e45f678  ap-northeast-1  未注册到 SSM'),
+    ('o', '跳过了 2 个无权访问的 region（eu-south-2、me-central-1）'),
+    ('o', '加 --apply 才会写入 config.yaml（同时把有实例的 region 记进这个 profile 的 regions）'),
     ('p', 'ssmt scan global --apply'),
-    ('o', '已写入 4 台实例 · ssh_config 已更新'),
+    ('o', '已写入 4 台实例，有实例的 region 已记进 global 的 regions'),
+    ('o', 'ssh_config 已更新'),
     ('p', 'ssmt up docker-test'),
     ('o', 'docker-test  i-0a1b2c3d4e5f67890  ap-northeast-1'),
     ('o', '监听 127.0.0.1:23001 和 [::1]:23001 · plugin 随机端口 62195'),
@@ -602,7 +609,7 @@ svg text.chk {{ fill:#0a64d8; }} svg text.chk.dimtext {{ fill:#8c959f; }}
 <body>
 <header>
 <h1>SSM Tunnel · 配置与界面示例</h1>
-<p>对应设计文档 <code>ssm-tunnel-design.md</code> v6.1。界面为示意稿（macOS 外观），数据为示例数据。</p>
+<p>对应设计文档 <code>ssm-tunnel-design.md</code> v6.2。界面为示意稿（macOS 外观），数据为示例数据。</p>
 <nav><a href="#arch">架构</a><a href="#tray">托盘菜单</a><a href="#scan">实例发现</a><a href="#notify">通知</a><a href="#state">隧道状态</a><a href="#files">配置文件</a><a href="#info">连接信息</a><a href="#cli">CLI</a><a href="#use">使用效果</a></nav>
 </header>
 <main>

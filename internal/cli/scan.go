@@ -15,11 +15,13 @@ import (
 
 func cmdScan(args []string) (int, error) {
 	var name string
-	apply := false
+	apply, all := false, false
 	for _, a := range args {
 		switch {
 		case a == "--apply":
 			apply = true
+		case a == "--all-regions":
+			all = true
 		case name == "" && !strings.HasPrefix(a, "-"):
 			name = a
 		default:
@@ -27,7 +29,7 @@ func cmdScan(args []string) (int, error) {
 		}
 	}
 	if name == "" {
-		return ExitUsage, errors.New("用法：ssmt scan <profile> [--apply]")
+		return ExitUsage, errors.New("用法：ssmt scan <profile> [--all-regions] [--apply]")
 	}
 	cfgPath, err := paths.ConfigFile()
 	if err != nil {
@@ -48,7 +50,8 @@ func cmdScan(args []string) (int, error) {
 	if err != nil {
 		return ExitUsage, err
 	}
-	res, err := core.Scan(context.Background(), env, cfg, name)
+	fmt.Println("扫描中…（配置里没写 regions、或者加了 --all-regions 时，会扫描账号里所有已启用的 region）")
+	res, err := core.Scan(context.Background(), env, cfg, name, core.ScanOptions{AllRegions: all})
 	var ue *core.UsageError
 	if errors.As(err, &ue) {
 		return ExitUsage, err
@@ -59,10 +62,19 @@ func cmdScan(args []string) (int, error) {
 	for r, e := range res.Failed {
 		fmt.Fprintf(os.Stderr, "  %s 扫描失败：%s\n", r, e)
 	}
+	if res.RegionNote != "" {
+		fmt.Fprintln(os.Stderr, "注意："+res.RegionNote)
+	}
 	printPlan(res.Plan, res.Regions)
+	if n := len(res.Skipped); n > 0 {
+		fmt.Printf("跳过了 %d 个无权访问的 region（%s）\n", n, strings.Join(res.Skipped, "、"))
+	}
+	if !res.AllRegions && res.RegionNote == "" {
+		fmt.Println("只扫描了配置里写的 regions；新实例开在别的 region 时，加 --all-regions")
+	}
 	if len(res.Plan.New()) == 0 || !apply {
 		if len(res.Plan.New()) > 0 {
-			fmt.Println("加 --apply 才会写入 config.yaml")
+			fmt.Println("加 --apply 才会写入 config.yaml（同时把有实例的 region 记进这个 profile 的 regions）")
 		}
 		return ExitOK, nil
 	}
@@ -70,7 +82,7 @@ func cmdScan(args []string) (int, error) {
 	if err != nil {
 		return ExitUsage, err
 	}
-	fmt.Printf("已写入 %d 台实例\n", n)
+	fmt.Printf("已写入 %d 台实例，有实例的 region 已记进 %s 的 regions\n", n, name)
 	if newCfg != nil {
 		core.RegenSSHConfig(newCfg, terminalHooks(nil))
 	}
@@ -79,10 +91,6 @@ func cmdScan(args []string) (int, error) {
 
 func printPlan(p *discovery.Plan, scanned []string) {
 	fmt.Printf("扫描了 %s，发现 %d 台实例，其中 %d 台是新的\n", strings.Join(scanned, "、"), len(p.Candidates), len(p.New()))
-	if len(p.Candidates) == 0 {
-		// profile 的默认 region 和实例所在 region 经常不一致（4.3）。
-		fmt.Printf("只扫描了 %s，可以在配置的 regions 里加入其他 region\n", strings.Join(scanned, "、"))
-	}
 	for _, c := range p.Candidates {
 		inst := c.Instance
 		label := inst.Name
@@ -91,16 +99,16 @@ func printPlan(p *discovery.Plan, scanned []string) {
 		}
 		switch {
 		case c.Existing != nil:
-			fmt.Printf("  = %-14s %s  %s\n", c.Existing.Name, inst.ID, c.Note)
+			fmt.Printf("  = %-14s %s  %-15s %s\n", c.Existing.Name, inst.ID, inst.Region, c.Note)
 		case !c.Writable:
-			fmt.Printf("  ! %-14s %s  %s\n", label, inst.ID, c.Note)
+			fmt.Printf("  ! %-14s %s  %-15s %s\n", label, inst.ID, inst.Region, c.Note)
 		default:
 			t := c.Tunnel
 			remote := fmt.Sprint(t.RemotePort)
 			if t.OSUser != "" {
 				remote += " · " + t.OSUser
 			}
-			line := fmt.Sprintf("  + %-14s %s  %-22s %-16s %d", t.Name, inst.ID, platform(inst), remote, t.LocalPort)
+			line := fmt.Sprintf("  + %-14s %s  %-15s %-22s %-16s %d", t.Name, inst.ID, inst.Region, platform(inst), remote, t.LocalPort)
 			if inst.PingStatus != "" && inst.PingStatus != "Online" {
 				line += "  " + inst.PingStatus
 			}

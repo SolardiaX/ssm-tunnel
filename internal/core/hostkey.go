@@ -46,7 +46,7 @@ func HostKeyTargets(ctx context.Context, env *Env, cfg *config.Config, scope Hos
 			if len(p.Tunnels) == 0 {
 				continue
 			}
-			res, err := Scan(ctx, env, cfg, p.Name)
+			res, err := Scan(ctx, env, cfg, p.Name, ScanOptions{})
 			if err != nil {
 				skipped[p.Name] = err.Error()
 				continue

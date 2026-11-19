@@ -90,7 +90,7 @@ svg text.chk { fill:#0a64d8; } svg text.chk.dimtext { fill:#8c959f; }
 <body>
 <header>
 <h1>SSM Tunnel · 配置与界面示例</h1>
-<p>对应设计文档 <code>ssm-tunnel-design.md</code> v6.1。界面为示意稿（macOS 外观），数据为示例数据。</p>
+<p>对应设计文档 <code>ssm-tunnel-design.md</code> v6.2。界面为示意稿（macOS 外观），数据为示例数据。</p>
 <nav><a href="#arch">架构</a><a href="#tray">托盘菜单</a><a href="#scan">实例发现</a><a href="#notify">通知</a><a href="#state">隧道状态</a><a href="#files">配置文件</a><a href="#info">连接信息</a><a href="#cli">CLI</a><a href="#use">使用效果</a></nav>
 </header>
 <main>
@@ -179,7 +179,7 @@ svg text.chk { fill:#0a64d8; } svg text.chk.dimtext { fill:#8c959f; }
 
 <section id="tray"><h2>2. 托盘菜单</h2>
 <p class="lead">按 profile 和 region 分组。展开的是 docker-test → 连接信息，每一项点击即可复制。</p>
-<svg viewBox="0 0 1100 698" class="fig" role="img" aria-label="托盘菜单示例">
+<svg viewBox="0 0 1100 722" class="fig" role="img" aria-label="托盘菜单示例">
 <rect x="0" y="0" width="1100" height="28" class="menubar"/>
 <text x="16" y="19" class="mbtext b"></text>
 <text x="40" y="19" class="mbtext b">Finder</text>
@@ -192,125 +192,130 @@ svg text.chk { fill:#0a64d8; } svg text.chk.dimtext { fill:#8c959f; }
 </g>
 <text x="910" y="19" class="mbtext">🔋 Wi-Fi  11月17日 周一 10:24</text>
 <line x1="875" y1="28" x2="490" y2="52" class="callout"/>
-<g><rect x="30" y="52" width="500" height="626" rx="8" class="menu"/>
+<g><rect x="30" y="52" width="500" height="650" rx="8" class="menu"/>
 <text x="44" y="74" class="mlabel">账号</text>
 <text x="44" y="98.5" style="fill:#1a7f37" class="micon">✓</text>
 <text x="64" y="98.5" class="mitem b">global</text>
 <text x="126" y="98.5" class="mitem mono s">123456789012</text>
-<text x="516" y="98.5" text-anchor="end" class="mright">已登录 · 7h 后过期</text>
+<text x="500" y="98.5" text-anchor="end" class="mright">已登录 · 7h 后过期</text>
+<text x="516" y="98.5" text-anchor="end" class="mright">›</text>
 <text x="44" y="122.5" style="fill:#b42318" class="micon">✗</text>
 <text x="64" y="122.5" class="mitem b">corp-sandbox</text>
 <text x="164" y="122.5" class="mitem mono s">210987654321</text>
-<text x="516" y="122.5" text-anchor="end" class="mright link">未登录 · 登录…</text>
-<text x="44" y="146.5" style="fill:#0a64d8" class="micon">☑</text>
-<text x="64" y="146.5" class="mitem">启动时自动登录</text>
-<line x1="40" x2="520" y1="158.5" y2="158.5" class="sep"/>
-<text x="44" y="179" class="mlabel">global · ap-northeast-1</text>
-<rect x="35" y="187" width="490" height="24" rx="5" class="hl"/>
-<text x="44" y="203.5" style="fill:#fff" class="micon">●</text>
-<text x="64" y="203.5" class="mitem hlt b">docker-test</text>
-<text x="162" y="203.5" class="mitem hlt mono s">i-0a1b…</text>
-<text x="224" y="203.5" class="mitem hlt mono">127.0.0.1:23001</text>
-<text x="500" y="203.5" text-anchor="end" class="mright hlt">2 个连接 · 12m</text>
-<text x="516" y="203.5" text-anchor="end" class="mright hlt">›</text>
-<text x="44" y="227.5" style="fill:#666" class="micon">○</text>
-<text x="64" y="227.5" class="mitem b">win-jump</text>
-<text x="162" y="227.5" class="mitem mono s">i-05c3…</text>
-<text x="224" y="227.5" class="mitem mono">127.0.0.1:23002</text>
-<text x="336" y="227.5" class="mitem s">RDP 凭据已就绪</text>
-<text x="516" y="227.5" text-anchor="end" class="mright">›</text>
-<text x="44" y="251.5" style="fill:#8a6d00" class="micon">◌</text>
-<text x="64" y="251.5" class="mitem b">db-1</text>
-<text x="162" y="251.5" class="mitem mono s">i-0123…</text>
-<text x="224" y="251.5" class="mitem warn">已空闲断开</text>
+<text x="500" y="122.5" text-anchor="end" class="mright">未登录</text>
+<text x="516" y="122.5" text-anchor="end" class="mright">›</text>
+<text x="44" y="146.5" class="mitem">更多 profile</text>
+<text x="500" y="146.5" text-anchor="end" class="mright">~/.aws/config 里其他的</text>
+<text x="516" y="146.5" text-anchor="end" class="mright">›</text>
+<text x="44" y="170.5" style="fill:#0a64d8" class="micon">☑</text>
+<text x="64" y="170.5" class="mitem">启动时自动登录</text>
+<line x1="40" x2="520" y1="182.5" y2="182.5" class="sep"/>
+<text x="44" y="203" class="mlabel">global · ap-northeast-1</text>
+<rect x="35" y="211" width="490" height="24" rx="5" class="hl"/>
+<text x="44" y="227.5" style="fill:#fff" class="micon">●</text>
+<text x="64" y="227.5" class="mitem hlt b">docker-test</text>
+<text x="162" y="227.5" class="mitem hlt mono s">i-0a1b…</text>
+<text x="224" y="227.5" class="mitem hlt mono">127.0.0.1:23001</text>
+<text x="500" y="227.5" text-anchor="end" class="mright hlt">2 个连接 · 12m</text>
+<text x="516" y="227.5" text-anchor="end" class="mright hlt">›</text>
+<text x="44" y="251.5" style="fill:#666" class="micon">○</text>
+<text x="64" y="251.5" class="mitem b">win-jump</text>
+<text x="162" y="251.5" class="mitem mono s">i-05c3…</text>
+<text x="224" y="251.5" class="mitem mono">127.0.0.1:23002</text>
+<text x="336" y="251.5" class="mitem s">RDP 凭据已就绪</text>
 <text x="516" y="251.5" text-anchor="end" class="mright">›</text>
-<text x="44" y="275.5" style="fill:#999" class="micon">⊘</text>
-<text x="64" y="275.5" class="mitem dim b">old-box</text>
-<text x="162" y="275.5" class="mitem dim mono s">i-0456…</text>
-<text x="224" y="275.5" class="mitem dim dimtext">实例离线</text>
-<text x="44" y="299.5" style="fill:#c4320a" class="micon">⚠</text>
-<text x="64" y="299.5" class="mitem b">new-box</text>
-<text x="162" y="299.5" class="mitem mono s">i-0789…</text>
-<text x="224" y="299.5" class="mitem err">未注册到 SSM</text>
-<text x="44" y="323.5" style="fill:#1a7f37" class="micon">●</text>
-<text x="64" y="323.5" class="mitem b">old-agent</text>
-<text x="162" y="323.5" class="mitem mono s">i-0abc…</text>
-<text x="224" y="323.5" class="mitem mono">127.0.0.1:23006</text>
-<text x="336" y="323.5" class="mitem warn">① 仅支持单条连接</text>
-<text x="44" y="347.5" style="fill:#8c959f" class="micon">⊗</text>
-<text x="64" y="347.5" class="mitem dim b">no-access</text>
-<text x="162" y="347.5" class="mitem dim mono s">i-0fed…</text>
-<text x="224" y="347.5" class="mitem dim dimtext">无权连接</text>
-<text x="64" y="371.5" class="mitem">刷新实例列表</text>
-<line x1="40" x2="520" y1="383.5" y2="383.5" class="sep"/>
-<text x="44" y="404" class="mlabel">global · us-west-2</text>
-<text x="44" y="428.5" style="fill:#666" class="micon">○</text>
-<text x="64" y="428.5" class="mitem b">web-1</text>
-<text x="162" y="428.5" class="mitem mono s">i-0b7f…</text>
-<text x="224" y="428.5" class="mitem mono">127.0.0.1:23003</text>
-<text x="516" y="428.5" text-anchor="end" class="mright">›</text>
-<text x="64" y="452.5" class="mitem">刷新实例列表</text>
-<line x1="40" x2="520" y1="464.5" y2="464.5" class="sep"/>
-<text x="64" y="485.5" class="mitem">SSH 密钥 ▸  指纹 · 复制公钥 · 轮换 · 打开目录</text>
-<text x="64" y="509.5" class="mitem">SSH 配置 ▸  Include 行 · ssh_config · 清理 / 全部清除 known_hosts</text>
-<line x1="40" x2="520" y1="521.5" y2="521.5" class="sep"/>
-<text x="64" y="542.5" class="mitem">全部断开</text>
-<text x="64" y="566.5" class="mitem">编辑配置</text>
-<text x="516" y="566.5" text-anchor="end" class="mright">⌘E</text>
-<text x="64" y="590.5" class="mitem">重新加载</text>
-<text x="516" y="590.5" text-anchor="end" class="mright">⌘R</text>
-<text x="64" y="614.5" class="mitem">打开日志目录</text>
-<text x="64" y="638.5" class="mitem">关于 SSM Tunnel</text>
-<text x="64" y="662.5" class="mitem">退出</text>
-<text x="516" y="662.5" text-anchor="end" class="mright">⌘Q</text>
+<text x="44" y="275.5" style="fill:#8a6d00" class="micon">◌</text>
+<text x="64" y="275.5" class="mitem b">db-1</text>
+<text x="162" y="275.5" class="mitem mono s">i-0123…</text>
+<text x="224" y="275.5" class="mitem warn">已空闲断开</text>
+<text x="516" y="275.5" text-anchor="end" class="mright">›</text>
+<text x="44" y="299.5" style="fill:#999" class="micon">⊘</text>
+<text x="64" y="299.5" class="mitem dim b">old-box</text>
+<text x="162" y="299.5" class="mitem dim mono s">i-0456…</text>
+<text x="224" y="299.5" class="mitem dim dimtext">实例离线</text>
+<text x="44" y="323.5" style="fill:#c4320a" class="micon">⚠</text>
+<text x="64" y="323.5" class="mitem b">new-box</text>
+<text x="162" y="323.5" class="mitem mono s">i-0789…</text>
+<text x="224" y="323.5" class="mitem err">未注册到 SSM</text>
+<text x="44" y="347.5" style="fill:#1a7f37" class="micon">●</text>
+<text x="64" y="347.5" class="mitem b">old-agent</text>
+<text x="162" y="347.5" class="mitem mono s">i-0abc…</text>
+<text x="224" y="347.5" class="mitem mono">127.0.0.1:23006</text>
+<text x="336" y="347.5" class="mitem warn">① 仅支持单条连接</text>
+<text x="44" y="371.5" style="fill:#8c959f" class="micon">⊗</text>
+<text x="64" y="371.5" class="mitem dim b">no-access</text>
+<text x="162" y="371.5" class="mitem dim mono s">i-0fed…</text>
+<text x="224" y="371.5" class="mitem dim dimtext">无权连接</text>
+<text x="64" y="395.5" class="mitem">刷新实例列表</text>
+<line x1="40" x2="520" y1="407.5" y2="407.5" class="sep"/>
+<text x="44" y="428" class="mlabel">global · us-west-2</text>
+<text x="44" y="452.5" style="fill:#666" class="micon">○</text>
+<text x="64" y="452.5" class="mitem b">web-1</text>
+<text x="162" y="452.5" class="mitem mono s">i-0b7f…</text>
+<text x="224" y="452.5" class="mitem mono">127.0.0.1:23003</text>
+<text x="516" y="452.5" text-anchor="end" class="mright">›</text>
+<text x="64" y="476.5" class="mitem">刷新实例列表</text>
+<line x1="40" x2="520" y1="488.5" y2="488.5" class="sep"/>
+<text x="64" y="509.5" class="mitem">SSH 密钥 ▸  指纹 · 复制公钥 · 轮换 · 打开目录</text>
+<text x="64" y="533.5" class="mitem">SSH 配置 ▸  Include 行 · ssh_config · 清理 / 全部清除 known_hosts</text>
+<line x1="40" x2="520" y1="545.5" y2="545.5" class="sep"/>
+<text x="64" y="566.5" class="mitem">全部断开</text>
+<text x="64" y="590.5" class="mitem">编辑配置</text>
+<text x="516" y="590.5" text-anchor="end" class="mright">⌘E</text>
+<text x="64" y="614.5" class="mitem">重新加载</text>
+<text x="516" y="614.5" text-anchor="end" class="mright">⌘R</text>
+<text x="64" y="638.5" class="mitem">打开日志目录</text>
+<text x="64" y="662.5" class="mitem">关于 SSM Tunnel</text>
+<text x="64" y="686.5" class="mitem">退出</text>
+<text x="516" y="686.5" text-anchor="end" class="mright">⌘Q</text>
 </g>
-<g><rect x="526" y="181" width="150" height="110" rx="8" class="menu"/>
-<text x="540" y="203.5" class="mitem">断开</text>
-<rect x="531" y="211" width="140" height="24" rx="5" class="hl"/>
-<text x="540" y="227.5" class="mitem hlt">连接信息</text>
-<text x="662" y="227.5" text-anchor="end" class="mright hlt">›</text>
-<text x="540" y="251.5" class="mitem">详情</text>
-<text x="662" y="251.5" text-anchor="end" class="mright">›</text>
-<text x="540" y="275.5" class="mitem">清除主机密钥记录</text>
+<g><rect x="526" y="205" width="150" height="110" rx="8" class="menu"/>
+<text x="540" y="227.5" class="mitem">断开</text>
+<rect x="531" y="235" width="140" height="24" rx="5" class="hl"/>
+<text x="540" y="251.5" class="mitem hlt">连接信息</text>
+<text x="662" y="251.5" text-anchor="end" class="mright hlt">›</text>
+<text x="540" y="275.5" class="mitem">详情</text>
+<text x="662" y="275.5" text-anchor="end" class="mright">›</text>
+<text x="540" y="299.5" class="mitem">清除主机密钥记录</text>
 </g>
-<g><rect x="672" y="205" width="430" height="416" rx="8" class="menu"/>
-<text x="686" y="227" class="mlabel">点击任意一项即可复制</text>
-<text x="686" y="251.5" class="mitem k">主机</text>
-<text x="796" y="251.5" class="mitem mono">127.0.0.1</text>
-<text x="1088" y="251.5" text-anchor="end" class="mright">⧉</text>
-<text x="686" y="275.5" class="mitem k">端口</text>
-<text x="796" y="275.5" class="mitem mono">23001</text>
+<g><rect x="672" y="229" width="430" height="416" rx="8" class="menu"/>
+<text x="686" y="251" class="mlabel">点击任意一项即可复制</text>
+<text x="686" y="275.5" class="mitem k">主机</text>
+<text x="796" y="275.5" class="mitem mono">127.0.0.1</text>
 <text x="1088" y="275.5" text-anchor="end" class="mright">⧉</text>
-<text x="686" y="299.5" class="mitem k">用户名</text>
-<text x="796" y="299.5" class="mitem mono">ubuntu</text>
+<text x="686" y="299.5" class="mitem k">端口</text>
+<text x="796" y="299.5" class="mitem mono">23001</text>
 <text x="1088" y="299.5" text-anchor="end" class="mright">⧉</text>
-<text x="686" y="323.5" class="mitem k">私钥</text>
-<text x="796" y="323.5" class="mitem mono">~/.ssh/ssm-tunnel/id_ed25519</text>
+<text x="686" y="323.5" class="mitem k">用户名</text>
+<text x="796" y="323.5" class="mitem mono">ubuntu</text>
 <text x="1088" y="323.5" text-anchor="end" class="mright">⧉</text>
-<text x="686" y="347" class="mlabel">    Termius 等导入私钥的工具，轮换密钥后需要重新导入</text>
-<text x="686" y="371.5" class="mitem k">SSH 别名</text>
-<text x="796" y="371.5" class="mitem mono">docker-test</text>
-<text x="1088" y="371.5" text-anchor="end" class="mright">⧉</text>
-<text x="686" y="395.5" class="mitem k">HostKeyAlias</text>
-<text x="796" y="395.5" class="mitem mono">i-0a1b2c3d4e5f67890</text>
+<text x="686" y="347.5" class="mitem k">私钥</text>
+<text x="796" y="347.5" class="mitem mono">~/.ssh/ssm-tunnel/id_ed25519</text>
+<text x="1088" y="347.5" text-anchor="end" class="mright">⧉</text>
+<text x="686" y="371" class="mlabel">    Termius 等导入私钥的工具，轮换密钥后需要重新导入</text>
+<text x="686" y="395.5" class="mitem k">SSH 别名</text>
+<text x="796" y="395.5" class="mitem mono">docker-test</text>
 <text x="1088" y="395.5" text-anchor="end" class="mright">⧉</text>
-<line x1="682" x2="1092" y1="407.5" y2="407.5" class="sep"/>
-<text x="686" y="428.5" class="mitem">复制 SSH 命令</text>
-<text x="1088" y="428.5" text-anchor="end" class="mright">⧉</text>
-<text x="686" y="452.5" class="mitem">复制 scp 命令</text>
+<text x="686" y="419.5" class="mitem k">HostKeyAlias</text>
+<text x="796" y="419.5" class="mitem mono">i-0a1b2c3d4e5f67890</text>
+<text x="1088" y="419.5" text-anchor="end" class="mright">⧉</text>
+<line x1="682" x2="1092" y1="431.5" y2="431.5" class="sep"/>
+<text x="686" y="452.5" class="mitem">复制 SSH 命令</text>
 <text x="1088" y="452.5" text-anchor="end" class="mright">⧉</text>
-<text x="686" y="476.5" class="mitem b">复制全部</text>
+<text x="686" y="476.5" class="mitem">复制 scp 命令</text>
 <text x="1088" y="476.5" text-anchor="end" class="mright">⧉</text>
-<line x1="682" x2="1092" y1="488.5" y2="488.5" class="sep"/>
-<text x="686" y="509" class="mlabel">RDP 隧道还会多出（开启 rdp.provision_account 时）</text>
-<text x="686" y="533.5" class="mitem k">RDP 用户名</text>
-<text x="796" y="533.5" class="mitem mono">ssmt-devuser</text>
-<text x="1088" y="533.5" text-anchor="end" class="mright">⧉</text>
-<text x="686" y="557" class="mlabel">    可配置：隧道 rdp.os_user → defaults.rdp.os_user → 按身份派生</text>
-<text x="686" y="581.5" class="mitem k">复制 RDP 密码</text>
-<text x="796" y="581.5" class="mitem mono">•••••••• 已就绪</text>
-<text x="1088" y="581.5" text-anchor="end" class="mright">⧉</text>
-<text x="686" y="605" class="mlabel">    界面看不到明文，由 core 直接写剪贴板 · 60 秒后清除</text>
+<text x="686" y="500.5" class="mitem b">复制全部</text>
+<text x="1088" y="500.5" text-anchor="end" class="mright">⧉</text>
+<line x1="682" x2="1092" y1="512.5" y2="512.5" class="sep"/>
+<text x="686" y="533" class="mlabel">RDP 隧道还会多出（开启 rdp.provision_account 时）</text>
+<text x="686" y="557.5" class="mitem k">RDP 用户名</text>
+<text x="796" y="557.5" class="mitem mono">ssmt-devuser</text>
+<text x="1088" y="557.5" text-anchor="end" class="mright">⧉</text>
+<text x="686" y="581" class="mlabel">    可配置：隧道 rdp.os_user → defaults.rdp.os_user → 按身份派生</text>
+<text x="686" y="605.5" class="mitem k">复制 RDP 密码</text>
+<text x="796" y="605.5" class="mitem mono">•••••••• 已就绪</text>
+<text x="1088" y="605.5" text-anchor="end" class="mright">⧉</text>
+<text x="686" y="629" class="mlabel">    界面看不到明文，由 core 直接写剪贴板 · 60 秒后清除</text>
 </g>
 </svg>
 <table class="legend"><tr><td>● 已连接</td><td>○ 未连接</td><td>◌ 已空闲断开</td><td>⊘ 实例离线 / 已停止</td><td>⚠ 未注册到 SSM 或出错</td><td>① agent &lt; 3.0.222，仅单条连接</td><td>⊗ 无权连接（StartSession 被拒）</td></tr><tr><td colspan="6">会修改实例的操作（RDP 凭据下发、删账号）才弹确认</td></tr></table>
@@ -318,7 +323,7 @@ svg text.chk { fill:#0a64d8; } svg text.chk.dimtext { fill:#8c959f; }
 
 <section id="scan"><h2>3. 实例发现确认</h2>
 <p class="lead">首次登录 profile 或点击"刷新实例列表"时弹出。只追加新实例，不改动已有隧道。</p>
-<svg viewBox="0 0 940 460" class="fig" role="img" aria-label="实例发现确认框"><rect x="20" y="16" width="900" height="430" rx="12" class="dialog"/><circle cx="42" cy="36" r="6" fill="#ff5f57"/><circle cx="62" cy="36" r="6" fill="#febc2e"/><circle cx="82" cy="36" r="6" fill="#28c840"/><text x="470" y="41" text-anchor="middle" class="dtitle">实例发现 · global</text><text x="44" y="78" class="dhead">扫描了 ap-northeast-1、us-west-2，发现 7 台实例，其中 5 台是新的</text><text x="44" y="100" class="dsub">勾选的实例会追加到 config.yaml。已有隧道的端口和设置不会改动；Name 标签只用作显示名，连接始终以实例 ID 为准</text><rect x="40" y="110" width="860" height="26" class="thead"/><text x="48" y="128" class="th"></text><text x="78" y="128" class="th">显示名</text><text x="200" y="128" class="th">实例 ID</text><text x="380" y="128" class="th">平台</text><text x="560" y="128" class="th">远程端口 · 用户</text><text x="700" y="128" class="th">本地端口</text><text x="790" y="128" class="th">SSM 状态</text><rect x="40" y="139" width="860" height="30" class="zebra"/><text x="48" y="158" class="td chk">☑</text><text x="78" y="158" class="td">docker-test</text><text x="200" y="158" class="td mono">i-0a1b2c3d4e5f67890</text><text x="380" y="158" class="td">Ubuntu 24.04</text><text x="560" y="158" class="td">22 · ubuntu</text><text x="700" y="158" class="td mono">23001</text><text x="790" y="158" class="td ok">Online</text><text x="48" y="188" class="td chk">☑</text><text x="78" y="188" class="td">win-jump</text><text x="200" y="188" class="td mono">i-05c3e9a7b1d2f4e68</text><text x="380" y="188" class="td">Windows Server 2022</text><text x="560" y="188" class="td">3389</text><text x="700" y="188" class="td mono">23002</text><text x="790" y="188" class="td ok">Online</text><rect x="40" y="199" width="860" height="30" class="zebra"/><text x="48" y="218" class="td chk">☑</text><text x="78" y="218" class="td">db-1</text><text x="200" y="218" class="td mono">i-0123a45b67c89d0e1</text><text x="380" y="218" class="td">Amazon Linux 2023</text><text x="560" y="218" class="td">22 · ec2-user</text><text x="700" y="218" class="td mono">23004</text><text x="790" y="218" class="td ok">Online</text><text x="48" y="248" class="td chk">☑</text><text x="78" y="248" class="td">old-box</text><text x="200" y="248" class="td mono">i-0456b78c90d12e3f4</text><text x="380" y="248" class="td">Amazon Linux 2</text><text x="560" y="248" class="td">22 · ec2-user</text><text x="700" y="248" class="td mono">23005</text><text x="790" y="248" class="td dimtext">Offline</text><rect x="40" y="259" width="860" height="30" class="zebra"/><text x="48" y="278" class="td chk dimtext">—</text><text x="78" y="278" class="td dimtext">web-1</text><text x="200" y="278" class="td mono dimtext">i-0b7f6e5d4c3b2a190</text><text x="380" y="278" class="td dimtext">Ubuntu 22.04</text><text x="560" y="278" class="td dimtext">22 · ubuntu</text><text x="700" y="278" class="td mono dimtext">23003</text><text x="790" y="278" class="td dimtext dimtext">已在配置中</text><text x="48" y="308" class="td chk dimtext">☐</text><text x="78" y="308" class="td">new-box</text><text x="200" y="308" class="td mono">i-0789c01d23e45f678</text><text x="380" y="308" class="td">Linux/UNIX</text><text x="560" y="308" class="td">—</text><text x="700" y="308" class="td mono">—</text><text x="790" y="308" class="td err">未注册到 SSM</text><rect x="40" y="319" width="860" height="30" class="zebra"/><text x="48" y="338" class="td chk">☑</text><text x="78" y="338" class="td">no-access</text><text x="200" y="338" class="td mono">i-0fedcba987654321f</text><text x="380" y="338" class="td">Ubuntu 24.04</text><text x="560" y="338" class="td">22 · ubuntu</text><text x="700" y="338" class="td mono">23007</text><text x="790" y="338" class="td ok">Online</text><text x="44" y="372" class="dsub">端口从 port_base = 23000 开始分配，已跳过被占用的 23000 和配置中已有的 23003；new-box 需要先注册到 SSM 才能使用。</text><text x="44" y="390" class="dsub">实例发现是账号级的（两个 Describe 都只能 Resource:*），所以列表里可能出现 StartSession 无权连接的实例——连接时才会知道</text><rect x="660" y="410" width="110" height="26" rx="6" class="btn2"/><text x="715" y="428" text-anchor="middle" class="btntext2">取消</text><rect x="784" y="410" width="120" height="26" rx="6" class="btn1"/><text x="844" y="428" text-anchor="middle" class="btntext1">写入 5 台实例</text></svg>
+<svg viewBox="0 0 1040 500" class="fig" role="img" aria-label="实例发现确认框"><rect x="20" y="16" width="1000" height="470" rx="12" class="dialog"/><circle cx="42" cy="36" r="6" fill="#ff5f57"/><circle cx="62" cy="36" r="6" fill="#febc2e"/><circle cx="82" cy="36" r="6" fill="#28c840"/><text x="520" y="41" text-anchor="middle" class="dtitle">实例发现 · global</text><text x="44" y="78" class="dhead">扫描了账号里所有已启用的 17 个 region，发现 7 台实例，其中 5 台是新的</text><text x="44" y="100" class="dsub">勾选的实例会追加到 config.yaml。已有隧道的端口和设置不会改动；Name 标签只用作显示名，连接始终以实例 ID 为准</text><rect x="40" y="110" width="960" height="26" class="thead"/><text x="48" y="128" class="th"></text><text x="78" y="128" class="th">显示名</text><text x="200" y="128" class="th">实例 ID</text><text x="370" y="128" class="th">Region</text><text x="490" y="128" class="th">平台</text><text x="660" y="128" class="th">远程端口 · 用户</text><text x="790" y="128" class="th">本地端口</text><text x="880" y="128" class="th">SSM 状态</text><rect x="40" y="139" width="960" height="30" class="zebra"/><text x="48" y="158" class="td chk">☑</text><text x="78" y="158" class="td">docker-test</text><text x="200" y="158" class="td mono">i-0a1b2c3d4e5f67890</text><text x="370" y="158" class="td">ap-northeast-1</text><text x="490" y="158" class="td">Ubuntu 24.04</text><text x="660" y="158" class="td">22 · ubuntu</text><text x="790" y="158" class="td mono">23001</text><text x="880" y="158" class="td ok">Online</text><text x="48" y="188" class="td chk">☑</text><text x="78" y="188" class="td">win-jump</text><text x="200" y="188" class="td mono">i-05c3e9a7b1d2f4e68</text><text x="370" y="188" class="td">ap-northeast-1</text><text x="490" y="188" class="td">Windows Server 2022</text><text x="660" y="188" class="td">3389</text><text x="790" y="188" class="td mono">23002</text><text x="880" y="188" class="td ok">Online</text><rect x="40" y="199" width="960" height="30" class="zebra"/><text x="48" y="218" class="td chk">☑</text><text x="78" y="218" class="td">db-1</text><text x="200" y="218" class="td mono">i-0123a45b67c89d0e1</text><text x="370" y="218" class="td">ap-northeast-1</text><text x="490" y="218" class="td">Amazon Linux 2023</text><text x="660" y="218" class="td">22 · ec2-user</text><text x="790" y="218" class="td mono">23004</text><text x="880" y="218" class="td ok">Online</text><text x="48" y="248" class="td chk">☑</text><text x="78" y="248" class="td">old-box</text><text x="200" y="248" class="td mono">i-0456b78c90d12e3f4</text><text x="370" y="248" class="td">ap-northeast-1</text><text x="490" y="248" class="td">Amazon Linux 2</text><text x="660" y="248" class="td">22 · ec2-user</text><text x="790" y="248" class="td mono">23005</text><text x="880" y="248" class="td dimtext">Offline</text><rect x="40" y="259" width="960" height="30" class="zebra"/><text x="48" y="278" class="td chk dimtext">—</text><text x="78" y="278" class="td dimtext">web-1</text><text x="200" y="278" class="td mono dimtext">i-0b7f6e5d4c3b2a190</text><text x="370" y="278" class="td dimtext">us-west-2</text><text x="490" y="278" class="td dimtext">Ubuntu 22.04</text><text x="660" y="278" class="td dimtext">22 · ubuntu</text><text x="790" y="278" class="td mono dimtext">23003</text><text x="880" y="278" class="td dimtext dimtext">已在配置中</text><text x="48" y="308" class="td chk dimtext">☐</text><text x="78" y="308" class="td">new-box</text><text x="200" y="308" class="td mono">i-0789c01d23e45f678</text><text x="370" y="308" class="td">ap-northeast-1</text><text x="490" y="308" class="td">Linux/UNIX</text><text x="660" y="308" class="td">—</text><text x="790" y="308" class="td mono">—</text><text x="880" y="308" class="td err">未注册到 SSM</text><rect x="40" y="319" width="960" height="30" class="zebra"/><text x="48" y="338" class="td chk">☑</text><text x="78" y="338" class="td">no-access</text><text x="200" y="338" class="td mono">i-0fedcba987654321f</text><text x="370" y="338" class="td">ap-northeast-1</text><text x="490" y="338" class="td">Ubuntu 24.04</text><text x="660" y="338" class="td">22 · ubuntu</text><text x="790" y="338" class="td mono">23007</text><text x="880" y="338" class="td ok">Online</text><text x="44" y="372" class="dsub">跳过了 2 个无权访问的 region（eu-south-2、me-central-1，被 SCP 禁止）。写入时会把 ap-northeast-1 记进 global 的 regions，以后刷新只扫配置里写的 region。</text><text x="44" y="390" class="dsub">端口从 port_base = 23000 开始分配，已跳过被占用的 23000 和配置中已有的 23003；new-box 需要先注册到 SSM 才能使用。</text><text x="44" y="408" class="dsub">实例发现是账号级的（两个 Describe 都只能 Resource:*），所以列表里可能出现 StartSession 无权连接的实例——连接时才会知道</text><text x="44" y="426" class="dsub">配置里写了 regions 时只扫那几个；新实例开在别的 region 时，确认框左下角会有"扫描全部 region"。</text><rect x="760" y="450" width="110" height="26" rx="6" class="btn2"/><text x="815" y="468" text-anchor="middle" class="btntext2">取消</text><rect x="884" y="450" width="120" height="26" rx="6" class="btn1"/><text x="944" y="468" text-anchor="middle" class="btntext1">写入 5 台实例</text></svg>
 </section>
 
 <section id="notify"><h2>4. 系统通知</h2>
@@ -327,8 +332,8 @@ svg text.chk { fill:#0a64d8; } svg text.chk.dimtext { fill:#8c959f; }
 <rect x="34" y="32" width="34" height="34" rx="8" fill="#b54708"/>
 <path d="M42 44 h14 M50 39 l6 5 l-6 5" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="80" y="40" class="tapp">SSM TUNNEL · 现在</text>
-<text x="80" y="60" class="ttitle">凭证即将过期</text>
-<text x="80" y="80" class="tbody">global（123456789012）的 SSO 会话将在 15 分钟后过期</text>
+<text x="80" y="60" class="ttitle">凭证已过期 · docker-test</text>
+<text x="80" y="80" class="tbody">global（123456789012）的 SSO 会话已过期，隧道重连失败</text>
 <rect x="424" y="28" width="82" height="24" rx="6" class="tbtn"/><text x="465" y="44.5" text-anchor="middle" class="tbtntext">重新登录</text>
 </g><g><rect x="540" y="16" width="500" height="78" rx="12" class="toast"/>
 <rect x="554" y="32" width="34" height="34" rx="8" fill="#b42318"/>
@@ -401,7 +406,7 @@ svg text.chk { fill:#0a64d8; } svg text.chk.dimtext { fill:#8c959f; }
 <section id="files"><h2>6. 配置文件</h2>
 <p class="lead">配置文件是唯一的配置来源；SSH 相关文件统一放在 <code>~/.ssh/ssm-tunnel/</code>。</p>
 <div class="card"><h3>目录结构<span>权限 · 用途</span></h3><pre>~/.config/ssm-tunnel/
-└── config.yaml                 唯一的配置来源（用户编辑；app 只在确认扫描结果时追加）
+└── config.yaml                 唯一的配置来源（用户编辑；app 只在确认扫描结果时追加隧道、记下 regions）
 
 ~/.ssh/ssm-tunnel/              0700
 ├── id_ed25519                  0600  app 管理的私钥（生成后 app 不再读取）
@@ -563,14 +568,18 @@ RDP 密码      ••••••••••••••••   （界面看�
 <span class="tprompt">❯ </span><span class="tp">ssmt login global</span>
 <span class="to">✓ global (123456789012) 已登录 · 7h 后过期</span>
 <span class="tprompt">❯ </span><span class="tp">ssmt scan global</span>
-<span class="to">扫描 ap-northeast-1, us-west-2 … 发现 7 台实例，其中 5 台是新的</span>
-<span class="to">  + docker-test  i-0a1b2c3d4e5f67890  Ubuntu 24.04          22 · ubuntu    23001</span>
-<span class="to">  + win-jump     i-05c3e9a7b1d2f4e68  Windows Server 2022   3389           23002</span>
-<span class="to">  + db-1         i-0123a45b67c89d0e1  Amazon Linux 2023     22 · ec2-user  23004</span>
-<span class="to">  ! new-box      i-0789c01d23e45f678  未注册到 SSM</span>
-<span class="to">加 --apply 才会写入 config.yaml</span>
+<span class="to">扫描中…（配置里没写 regions、或者加了 --all-regions 时，会扫描账号里所有已启用的 region）</span>
+<span class="to">扫描了 ap-east-1、ap-northeast-1、…、us-west-2，发现 5 台实例，其中 4 台是新的</span>
+<span class="to">  + docker-test  i-0a1b2c3d4e5f67890  ap-northeast-1  Ubuntu 24.04          22 · ubuntu    23001</span>
+<span class="to">  + win-jump     i-05c3e9a7b1d2f4e68  ap-northeast-1  Windows Server 2022   3389           23002</span>
+<span class="to">  + db-1         i-0123a45b67c89d0e1  ap-northeast-1  Amazon Linux 2023     22 · ec2-user  23004</span>
+<span class="to">  + g-sg         i-025f8d8015a6747ad  ap-southeast-1  Amazon Linux 2023     22 · ec2-user  23005</span>
+<span class="to">  ! new-box      i-0789c01d23e45f678  ap-northeast-1  未注册到 SSM</span>
+<span class="to">跳过了 2 个无权访问的 region（eu-south-2、me-central-1）</span>
+<span class="to">加 --apply 才会写入 config.yaml（同时把有实例的 region 记进这个 profile 的 regions）</span>
 <span class="tprompt">❯ </span><span class="tp">ssmt scan global --apply</span>
-<span class="to">已写入 4 台实例 · ssh_config 已更新</span>
+<span class="to">已写入 4 台实例，有实例的 region 已记进 global 的 regions</span>
+<span class="to">ssh_config 已更新</span>
 <span class="tprompt">❯ </span><span class="tp">ssmt up docker-test</span>
 <span class="to">docker-test  i-0a1b2c3d4e5f67890  ap-northeast-1</span>
 <span class="to">监听 127.0.0.1:23001 和 [::1]:23001 · plugin 随机端口 62195</span>

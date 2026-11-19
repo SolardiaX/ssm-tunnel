@@ -34,7 +34,7 @@ cat > $D/policy.json <<EOF
       "Resource":"arn:aws:ssm:*:*:session/*",
       "Condition":{"StringEquals":{"ssm:resourceTag/aws:ssmmessages:session-id":"\${aws:userid}"}} },
     { "Sid":"Discovery","Effect":"Allow",
-      "Action":["ssm:DescribeInstanceInformation","ec2:DescribeInstances"],"Resource":"*" },
+      "Action":["ssm:DescribeInstanceInformation","ec2:DescribeInstances","ec2:DescribeRegions"],"Resource":"*" },
     { "Sid":"PushSshKey","Effect":"Allow","Action":"ec2-instance-connect:SendSSHPublicKey",
       "Resource":"arn:aws:ec2:*:$ACC:instance/*",
       "Condition":{"StringEquals":{"ec2:osuser":["ubuntu","ec2-user"]}} }
@@ -74,6 +74,7 @@ t(){ printf '  %-46s ' "$1"; shift; out=$("$@" 2>&1); if [ $? -eq 0 ]; then echo
 t "sts:GetCallerIdentity（策略里没写，应仍可用）" aws sts get-caller-identity --query Account --output text
 t "ssm:DescribeInstanceInformation" aws ssm describe-instance-information $R --query 'length(InstanceInformationList)' --output text
 t "ec2:DescribeInstances" aws ec2 describe-instances $R --instance-ids $TARGET --query 'Reservations[0].Instances[0].InstanceId' --output text
+t "ec2:DescribeRegions" aws ec2 describe-regions $R --query 'length(Regions)' --output text
 ssh-keygen -q -t ed25519 -N '' -C iam-test -f $D/key
 t "ec2-instance-connect:SendSSHPublicKey (ubuntu)" aws ec2-instance-connect send-ssh-public-key $R --instance-id $TARGET --instance-os-user ubuntu --ssh-public-key "file://$D/key.pub" --query Success --output text
 

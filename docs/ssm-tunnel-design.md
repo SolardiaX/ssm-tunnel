@@ -1,6 +1,7 @@
 # SSM Tunnel 设计文档
 
-> 状态：草案 v6.1 · 日期：2026-11-18
+> 状态：草案 v6.2 · 日期：2026-11-19
+> v6.2 的变更：配置里没写 `regions` 时扫描账号里所有已启用的 region（需要 `ec2:DescribeRegions`），被 SCP 禁止的 region 静默跳过，写入时把有实例的 region 记进 `regions`，并提供"扫描全部 region"（4.3、第 6 节）；每个可用 profile 都能刷新实例列表，凭证无效时提示先登录（4.4）；凭证来源只用 `~/.aws/`（4.2）。
 > v6.1 的变更：实例发现按实例 ID 全局去重（4.3）；明确 `hostkey forget --stale` 的含义并新增 `--all`，不提供清掉所有 `i-*` 条目（4.6、5.5）；同一实例多条 SSH 隧道时不加实例 ID 别名（4.10.2）；双栈 bind 的 macOS 实测结论与 Windows 的 `SO_EXCLUSIVEADDRUSE`（4.5、第 10 节）。
 > v6 的变更：新增"core 生命周期跟随界面"原则，据此去掉独立守护进程和本地 socket 这两个子系统；重写 4.5 的会话管理（孤儿归属判据、session ID 会变、终止原因枚举、错误分类）；新增 4.12 睡眠唤醒与网络变化、4.13 探针分层；补上中继转发的半关闭语义、双栈 bind 的 errno 分类、空闲判定的原子性。
 > v5 的变更（一轮评审后）：`::1` 绑定失败按原因分类处理（`EADDRINUSE` 不得降级）；锁粒度拆成管理者锁 / 无全局锁 / 共享状态锁，修正了"单实例锁"和多条 `ssmt up` 的矛盾；写明 `idle_timeout: 0` 挡不住服务端空闲超时；复制的命令补 `HashKnownHosts=no`；转发失败要置为出错而非静默关连接；端口改为直接 bind 避免 TOCTOU；`ssmt key forget` 改名 `ssmt hostkey forget`；RDP 账号名截断加防碰撞哈希；取消定时的凭证过期提醒。
@@ -38,7 +39,7 @@ app 只做一件事：**一个本地使用的 SSM 隧道**，外加让隧道能�
 |---|---|---|---|
 | 1 | 运行 app | 自检 `session-manager-plugin` 是否存在、版本是否够；加载配置；获取单实例锁。如果上次选择了自动登录，就检查凭证是否有效 | 4.9 |
 | 2 | 在菜单里选择 profile 并登录 | 列出 `~/.aws/config` 里允许使用的 profile（SSO、`credential_process`、AssumeRole）；按类型发起登录；记住选择 | 4.2 |
-| 3 | 首次登录（或点"刷新实例列表"） | 扫描该 profile 下各 region 的实例，从 `port_base`（默认 23000）开始分配本地端口，经用户确认后写入配置 | 4.3 |
+| 3 | 首次登录（或点"刷新实例列表"） | 扫描该 profile 的实例（配置里没写 `regions` 时扫描账号里所有已启用的 region），从 `port_base`（默认 23000）开始分配本地端口，经用户确认后写入配置 | 4.3 |
 | 4 | 点击实例，连接或断开 | 建立 SSM 会话并开始监听 `127.0.0.1:端口`。SSH 客户端连进来时自动推送公钥；Windows 隧道如果开了凭据下发，这时生成并显示 RDP 密码 | 4.5、4.6、4.11 |
 | 5 | 在自己的工具里连接 `127.0.0.1:端口` | 转发流量，统计连接数；没有连接一段时间后自动断开 | 4.7 |
 | 6 | "编辑配置"，手动修改后保存 | 检测到配置文件变化后自动重新加载，通知改动内容，更新受影响的隧道 | 4.8 |
@@ -173,11 +174,22 @@ app 读取 `~/.aws/config` 和 `~/.aws/credentials`，判断每个 profile 的�
 
 ### 4.3 实例发现
 
-**什么时候触发**：某个 profile 首次登录、配置里还没有它的隧道时；或者用户点"刷新实例列表"时。
+**什么时候触发**：某个 profile 首次登录、配置里还没有它的隧道时；或者用户点"刷新实例列表"时。**每个可用的 profile 都能刷新**，不只靠登录触发：菜单里每个账号的子菜单都有"刷新实例列表"（见 4.4），CLI 是 `ssmt scan <profile>`。凭证无效或过期时不是只报一个错，而是提示"需要先登录"、提供登录，登录成功后接着扫描。
 
-**关于 region**：`regions` 不写时只扫 profile 的默认 region，而**profile 的默认 region 和实例所在 region 经常不一致**，这会让用户以为账号里没有实例。所以扫描结果为空时，提示里要明确写出"只扫描了 `<region>`，可以在配置的 `regions` 里加入其他 region"。以后可以加一个"扫描所有已启用的 region"的选项，那需要额外授权 `ec2:DescribeRegions`。
+**扫描哪些 region**：**profile 的默认 region 和实例所在 region 经常不一致**（实测就撞上过：默认 region 是 us-west-2，实例都在 ap-northeast-1，只扫默认 region 时什么都找不到），所以：
 
-**数据来源**（对 `regions` 里的每个 region）：
+| 情形 | 扫描范围 |
+|---|---|
+| 配置里写了这个 profile 的 `regions` | 只扫这些。范围可预期，刷新也快 |
+| 没写 `regions`（第一次扫描），或者用户选了"扫描全部 region" | 用 `ec2:DescribeRegions` 列出账号里**所有已启用的 region**（不含没开通的 opt-in region），**并行**扫描。实测 18 个 region 用时约 17 秒 |
+| 没有 `ec2:DescribeRegions` 权限 | 退回 profile 的默认 region，并提示"可以授权这个 action，或者在配置的 regions 里写上实例所在的 region" |
+
+- **被 SCP 禁掉的 region 静默跳过**（`UnauthorizedOperation`、`AccessDenied`；没开通的 opt-in region 是 `AuthFailure` 之类）：这不算扫描失败，确认框里只说"跳过了 N 个无权访问的 region"。其他错误（网络等）才按失败列出。
+- **写入时把有隧道的 region 记进这个 profile 的 `regions`**（已有的顺序不变，新的接在后面；没有实例的 region 不记），以后刷新只扫这些。确认框里会写明"写入时会把 X 记进 regions"。代价是 app 对配置的改动从"只追加隧道"扩大到"追加隧道 + 补充 regions"；这两项都只增不减，已有内容不改。
+- **配置里写了 `regions` 时，新实例开在别的 region 就扫不到**，所以确认框里提供"扫描全部 region"，CLI 是 `ssmt scan <profile> --all-regions`。
+- 结果跨多个 region，确认框和 CLI 输出里每台实例都带上 region。
+
+**数据来源**（对要扫描的每个 region）：
 1. `ssm:DescribeInstanceInformation`：查出已注册到 SSM 的实例，拿到 `PingStatus`、`PlatformName`、`AgentVersion`。
 2. `ec2:DescribeInstances`：补充 Name 标签和实例状态。在 EC2 里存在、但**没有注册到 SSM** 的实例，也一并列出来，标注"未注册到 SSM"。**只保留 `running` 和 `stopped` 状态的实例**，`terminated` 和 `shutting-down` 的要过滤掉，否则列表里会出现已经销毁的实例。
 
@@ -214,6 +226,7 @@ SSM 这一侧的名字不用：`DescribeInstanceInformation` 的 `Name` 字段�
 - **只追加新实例**。已有隧道的 `local_port` 和其他字段一律不改，否则用户在工具里保存的书签会失效。
 - **"新实例"按实例 ID 在整个配置里判断，不分 profile**。同一个账号常有多个 profile（比如两个权限集 `dev-readonly` 和 `dev-admin`），各扫一遍就会把同一批实例写两次，每台占两个本地端口，`ssh_config` 里的实例 ID 别名也会有歧义（见 4.10.2）。所以实例 ID 已经出现在配置里（不管属于哪个 profile）就不追加，确认框里标"已在 `<profile>` / `<name>` 中"。真要用另一个 profile 连同一台实例，用户手工改那条隧道的 `profile` 即可。
 - 已经不存在的实例**不从配置里删除**，只在菜单里标注"实例已不存在"，由用户自己决定要不要删。
+- **记下 regions**：把这个 profile 下有隧道的 region 并进它的 `regions`（见上面"扫描哪些 region"）。和追加隧道一样只拼接文本：`regions` 键不存在时紧跟在 `profile` 那一行后面插入 `regions: [...]`；写成 `[a, b]` 的就地替换（保留行尾注释）；写成块列表的在后面接新项。拼接后重新解析，确认只有这个 profile 的 `regions` 变了。追加隧道和记下 regions 在内存里一起拼好，**一次**原子写入。
 - **不整体重新编码配置文件**。实测 `yaml.v3` 用 Node API 重新编码时注释虽然保留，但对齐空格、空行和续行注释的位置都会变，用户每扫一次，自己排版的文件就被改一遍。所以只用 Node API **定位插入点**，把新隧道的文本拼接进原文件（和已有的列表项对齐，保持原有换行符），其余内容逐字节不变。拼接后重新解析校验：原有隧道必须完全不变、新隧道必须全部出现，否则拒绝写入。flow 风格的非空列表这类无法安全拼接的写法，直接提示用户手工添加。写入时先写临时文件，再 rename，保证原子性。
 
 **关于标签的安全约束**：Name 标签**只用于显示**，并且显示时总是带上实例 ID。标签不参与命令拼接，也不参与匹配实例。实例由用户确认时看到的实例 ID 唯一确定，之后有人改了标签，也不会让隧道连到别的实例。
@@ -222,8 +235,9 @@ SSM 这一侧的名字不用：`DescribeInstanceInformation` 的 `Name` 字段�
 
 ```
 账号
-  ✓ global (123456789012)              已登录 · 7h 后过期
-  ✗ corp-sandbox (210987654321)         未登录   [登录]
+  ✓ global (123456789012)              已登录 · 7h 后过期   ▸
+  ✗ corp-sandbox (210987654321)         未登录               ▸
+  更多 profile ▸（~/.aws/config 里其他的 profile）
   自动登录 ☑
 ─────────
 global · ap-northeast-1
@@ -240,6 +254,8 @@ SSH 密钥 ▸（指纹 · 复制公钥 · 轮换 · 打开目录）
 SSH 配置 ▸（复制 Include 行 · 打开 ssh_config · 清理 known_hosts · 清除全部主机密钥记录）
 全部断开 · 编辑配置 · 打开日志目录 · 关于 · 退出
 ```
+
+每个账号的子菜单（`▸`）：登录… / 重新登录、**刷新实例列表**、注销（已登录时）。账号区只显示 `config.yaml` 里用到的 profile，其余收进"更多 profile"，子菜单相同（见 4.2）。
 
 每个实例的子菜单（`▸`）：
 - 连接 / 断开
@@ -933,7 +949,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 |---|---|
 | `ssmt login [<profile>]` / `ssmt logout <profile>` | 登录、注销（见 4.2） |
 | `ssmt ls [--json]` | 列出所有隧道及状态 |
-| `ssmt scan <profile> [--apply]` | 扫描实例。默认只打印将要写入的内容，加 `--apply` 才写入配置（见 4.3） |
+| `ssmt scan <profile> [--all-regions] [--apply]` | 扫描实例。默认只打印将要写入的内容，加 `--apply` 才写入配置，并把有实例的 region 记进这个 profile 的 `regions`。配置里没写 `regions` 时扫描所有已启用的 region；写了就只扫那些，`--all-regions` 强制扫全部（见 4.3） |
 | `ssmt up <name>` | **前台**建立隧道并转发，Ctrl-C 退出 |
 | `ssmt info <name> [--json]` | 输出连接信息（见 4.10.1）。**不含 RDP 密码**——`--json` 常被重定向到文件，密码只在 `ssmt up` 的前台输出里出现一次 |
 | `ssmt key show` / `ssmt key rotate` | 显示指纹、轮换密钥（见 4.6） |
@@ -977,6 +993,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 | `ssmmessages:OpenDataChannel` | 数据通道 | 隧道建得起来但转发不了数据 |
 | `ssm:TerminateSession` | 断开时让服务端立即清理会话 | 会话只能等服务端超时 |
 | `ssm:DescribeInstanceInformation`、`ec2:DescribeInstances` | 实例发现（见 4.3） | 不能自动发现实例，只能手写配置 |
+| `ec2:DescribeRegions` | 配置里没写 `regions` 时列出账号里已启用的 region（见 4.3） | 退回只扫 profile 的默认 region |
 | `ec2-instance-connect:SendSSHPublicKey` | SSH 公钥推送（见 4.6） | SSH 隧道连不上（除非实例上已有可用的公钥） |
 | `ssm:StartSession`（`AWS-StartNonInteractiveCommand` 文档） | Windows RDP 凭据下发（见 4.11） | 这一个功能不可用，其余照常 |
 
@@ -1015,7 +1032,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
     {
       "Sid": "Discovery",
       "Effect": "Allow",
-      "Action": ["ssm:DescribeInstanceInformation", "ec2:DescribeInstances"],
+      "Action": ["ssm:DescribeInstanceInformation", "ec2:DescribeInstances", "ec2:DescribeRegions"],
       "Resource": "*"
     },
     {
@@ -1037,7 +1054,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 | `sts:GetCallerIdentity` | 不需要在策略里授权，任何主体都能调 |
 | `TerminateSession` 的 session-id 条件 | **对 assumed-role 成立**。注意会话 ID（形如 `<角色会话名>-<随机后缀>`）和 `${aws:userid}`（形如 `AROA…:<角色会话名>`）**字面完全不同但条件通过**，说明那个隐式标签的值就是 userid——所以不要写成 `session/${aws:userid}-*` 去猜前缀 |
 | 限制是否真的生效 | 未授权的文档、`osuser=root`、`ssm:DescribeSessions`、`ec2:StopInstances` 全部被 `AccessDenied` |
-| 未验证 | 4.11 用到的 `AWS-StartNonInteractiveCommand`——账号里没有 Windows 实例。另外实测用的实例限定是**显式 ARN**，不是下面的标签条件 |
+| 未验证 | 4.11 用到的 `AWS-StartNonInteractiveCommand`——账号里没有 Windows 实例。另外实测用的实例限定是**显式 ARN**，不是下面的标签条件。`ec2:DescribeRegions` 是 v6.2 加的，还没在只挂这份策略的角色上跑过（Admin 凭证下实测可用） |
 
 实测时顺带踩到一个坑，对实现有意义：**每个 SDK 调用都要显式带 region**，不能依赖 `AWS_DEFAULT_REGION` 或 profile 的默认 region——第一次测试就是因为这个，`DescribeInstances` 报 `InvalidInstanceID.NotFound`、`DescribeInstanceInformation` 返回空，和之前排查 `TargetNotConnected` 踩的是同一个坑。
 
@@ -1255,7 +1272,7 @@ net localgroup Administrators devadmin /add
 
 **为什么默认不用标签。** 标签条件是自我指涉的：谁能给实例打标签，谁就能把自己的实例纳入授权范围。很多团队把 `ec2:CreateTags` 开放给开发，这时标签条件看着像一道锁，钥匙却人人都有——这正是第 7 节第 14 条要避免的"把挡不住的东西写成边界"。要用标签，就必须同时收紧 `ec2:CreateTags`，并且清楚它的强度**不会超过**那套权限。
 
-**为什么不能靠"能列出什么就操作什么"。** `ec2:DescribeInstances` 和 `ssm:DescribeInstanceInformation` **都不支持资源级权限**，`Resource` 只能写 `*`（上面 Discovery 那条就是这个原因）。所以"能列出的实例"永远是账号加 region 内的全部，它不是一个有意义的子集，没法充当边界。
+**为什么不能靠"能列出什么就操作什么"。** `ec2:DescribeInstances`、`ssm:DescribeInstanceInformation` 和 `ec2:DescribeRegions` **都不支持资源级权限**，`Resource` 只能写 `*`（上面 Discovery 那条就是这个原因）。所以"能列出的实例"永远是账号加 region 内的全部，它不是一个有意义的子集，没法充当边界。
 
 **真要硬隔离就拆账号。** 生产和非生产分成不同账号，权限集自然分开，比任何条件键都可靠。
 

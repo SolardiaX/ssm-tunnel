@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
+	"github.com/aws/smithy-go"
 
 	"ssm-tunnel/internal/config"
 )
@@ -203,5 +205,50 @@ func TestScanRegion(t *testing.T) {
 	}
 	if b.ID != "i-0b" || b.Registered || b.State != "stopped" {
 		t.Errorf("i-0b 应标为未注册到 SSM：%+v", b)
+	}
+}
+
+type fakeRegions struct{ err error }
+
+func (f fakeRegions) DescribeRegions(context.Context, *ec2.DescribeRegionsInput, ...func(*ec2.Options)) (*ec2.DescribeRegionsOutput, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &ec2.DescribeRegionsOutput{Regions: []ec2types.Region{
+		{RegionName: aws.String("us-west-2"), OptInStatus: aws.String("opt-in-not-required")},
+		{RegionName: aws.String("ap-northeast-1"), OptInStatus: aws.String("opt-in-not-required")},
+		{RegionName: aws.String("ap-east-1"), OptInStatus: aws.String("opted-in")},
+		{RegionName: aws.String("me-central-1"), OptInStatus: aws.String("not-opted-in")},
+	}}, nil
+}
+
+func TestListRegions(t *testing.T) {
+	got, err := ListRegions(context.Background(), fakeRegions{})
+	if err != nil || strings.Join(got, ",") != "ap-east-1,ap-northeast-1,us-west-2" {
+		t.Fatalf("只要已启用的 region：%v %v", got, err)
+	}
+}
+
+func TestScanRegionsClassifiesFailures(t *testing.T) {
+	ok := Clients{EC2: &fakeEC2{pages: []*ec2.DescribeInstancesOutput{{Reservations: []ec2types.Reservation{{Instances: []ec2types.Instance{
+		{InstanceId: aws.String("i-0a"), State: &ec2types.InstanceState{Name: "running"}}}}}}}},
+		SSM: &fakeSSM{out: &ssm.DescribeInstanceInformationOutput{}}}
+	res := ScanRegions(context.Background(), []string{"ap-northeast-1", "eu-west-3", "me-south-1", "us-west-2"}, func(r string) (Clients, error) {
+		switch r {
+		case "eu-west-3":
+			return Clients{}, &smithy.GenericAPIError{Code: "UnauthorizedOperation", Message: "explicit deny in a service control policy"}
+		case "me-south-1":
+			return Clients{}, errors.New("dial tcp: i/o timeout")
+		}
+		return ok, nil
+	})
+	if strings.Join(res.Scanned, ",") != "ap-northeast-1,us-west-2" || len(res.Found) != 2 || res.Found[0].Region != "ap-northeast-1" {
+		t.Fatalf("scanned=%v found=%+v", res.Scanned, res.Found)
+	}
+	if strings.Join(res.Skipped, ",") != "eu-west-3" {
+		t.Fatalf("被 SCP 禁掉的 region 静默跳过：%v", res.Skipped)
+	}
+	if _, bad := res.Failed["me-south-1"]; !bad || len(res.Failed) != 1 {
+		t.Fatalf("其他错误才算失败：%v", res.Failed)
 	}
 }

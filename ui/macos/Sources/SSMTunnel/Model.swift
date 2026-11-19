@@ -109,6 +109,10 @@ struct ScanView: Decodable {
     var scanId: String
     var profile: String
     var regions: [String]?
+    var allRegions: Bool?
+    var skipped: [String]?
+    var regionNote: String?
+    var newRegions: [String]?
     var failed: [String: String]?
     var candidates: [Candidate]?
     var gone: [String]?
@@ -117,6 +121,7 @@ struct ScanView: Decodable {
 struct Candidate: Decodable, Identifiable {
     var id: String { instanceId }
     var instanceId: String
+    var region: String?
     var label: String
     var platform: String
     var pingStatus: String?

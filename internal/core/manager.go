@@ -435,6 +435,10 @@ type ScanView struct {
 	ScanID     string            `json:"scanId"`
 	Profile    string            `json:"profile"`
 	Regions    []string          `json:"regions"`
+	AllRegions bool              `json:"allRegions"`           // 扫的是账号里所有已启用的 region
+	Skipped    []string          `json:"skipped,omitempty"`    // 无权访问、静默跳过的 region
+	RegionNote string            `json:"regionNote,omitempty"` // 比如没有 ec2:DescribeRegions 权限时的说明
+	NewRegions []string          `json:"newRegions,omitempty"` // 写入时会新记进这个 profile 的 regions
 	Failed     map[string]string `json:"failed,omitempty"`
 	Candidates []CandidateView   `json:"candidates"`
 	Gone       []string          `json:"gone,omitempty"` // 实例已不存在的隧道标识
@@ -443,6 +447,7 @@ type ScanView struct {
 // CandidateView 是扫描确认框里的一行。Name 标签只用于显示，并且总是和实例 ID 一起显示（4.3）。
 type CandidateView struct {
 	InstanceID string `json:"instanceId"`
+	Region     string `json:"region"`
 	Label      string `json:"label"`
 	Platform   string `json:"platform"`
 	PingStatus string `json:"pingStatus,omitempty"`
@@ -456,8 +461,9 @@ type CandidateView struct {
 }
 
 // Scan 扫描实例，结果暂存在 core 里，等用户确认后用 ScanID 写入。
-func (m *Manager) Scan(ctx context.Context, profile string) (*ScanView, error) {
-	res, err := Scan(ctx, m.env, m.config(), profile)
+func (m *Manager) Scan(ctx context.Context, profile string, opts ScanOptions) (*ScanView, error) {
+	cfg := m.config()
+	res, err := Scan(ctx, m.env, cfg, profile, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -467,9 +473,21 @@ func (m *Manager) Scan(ctx context.Context, profile string) (*ScanView, error) {
 	m.mu.Lock()
 	m.scans = map[string]*ScanResult{sid: res} // 只保留最近一次
 	m.mu.Unlock()
-	v := &ScanView{ScanID: sid, Profile: profile, Regions: res.Regions, Failed: res.Failed}
+	v := &ScanView{ScanID: sid, Profile: profile, Regions: res.Regions, Failed: res.Failed,
+		AllRegions: res.AllRegions, Skipped: res.Skipped, RegionNote: res.RegionNote, Candidates: []CandidateView{}}
+	have := map[string]bool{}
+	for _, r := range configuredRegions(cfg, profile) {
+		have[r] = true
+	}
 	for _, c := range res.Plan.Candidates {
-		cv := CandidateView{InstanceID: c.Instance.ID, Label: c.Instance.Name, Platform: strings.TrimSpace(c.Instance.PlatformName + " " + c.Instance.PlatformVer),
+		if r := c.Instance.Region; c.Writable && c.Existing == nil && !have[r] {
+			have[r] = true
+			v.NewRegions = append(v.NewRegions, r)
+		}
+	}
+	sort.Strings(v.NewRegions)
+	for _, c := range res.Plan.Candidates {
+		cv := CandidateView{InstanceID: c.Instance.ID, Region: c.Instance.Region, Label: c.Instance.Name, Platform: strings.TrimSpace(c.Instance.PlatformName + " " + c.Instance.PlatformVer),
 			PingStatus: c.Instance.PingStatus, Writable: c.Writable && c.Existing == nil, Note: c.Note}
 		if c.Existing != nil {
 			cv.Existing = c.Existing.Profile + " / " + c.Existing.Name
