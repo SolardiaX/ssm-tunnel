@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 
 /// 托盘 app 的主体：显示菜单、把用户操作转成 RPC 调用、显示 core 推送的状态和通知。
 /// **界面不读写配置文件，不调用 AWS，不处理任何凭证或密钥**（5.2）。
@@ -193,6 +194,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(ActionItem("编辑配置", key: "e") { [weak self] in self?.editConfig() })
         menu.addItem(ActionItem("重新加载", key: "r") { [weak self] in self?.core.call("config.reload", as: Empty.self) { _ in } })
         menu.addItem(ActionItem("打开日志目录") { NSWorkspace.shared.open(CoreClient.logDir) })
+        menu.addItem(loginItem())
         menu.addItem(ActionItem("关于 SSM Tunnel") { [weak self] in self?.about() })
         menu.addItem(ActionItem("退出", key: "q") { NSApp.terminate(nil) })
     }
@@ -488,6 +490,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             UI.openInEditor(path)
         }
+    }
+
+    /// 开机自启（4.9，可选）：SMAppService 把 app 自己注册为登录项。默认关闭。
+    private func loginItem() -> NSMenuItem {
+        let svc = SMAppService.mainApp
+        let item = ActionItem("登录时启动") { [weak self] in
+            do {
+                if svc.status == .enabled { try svc.unregister() } else { try svc.register() }
+            } catch {
+                UI.inform("设置登录时启动失败", error.localizedDescription, style: .warning)
+            }
+            if svc.status == .requiresApproval {
+                UI.inform("需要在系统设置里允许", "系统设置 › 通用 › 登录项 里打开 SSM Tunnel。")
+                SMAppService.openSystemSettingsLoginItems()
+            }
+            self?.rebuild()
+        }
+        item.state = svc.status == .enabled ? .on : (svc.status == .requiresApproval ? .mixed : .off)
+        return item
     }
 
     private func about() {

@@ -270,7 +270,10 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 	if r.IsError() {
 		say(Error, true, "%s", errText(r, err))
 	} else if r != tunnel.ReasonUserStop && r != tunnel.ReasonShutdown {
-		say(Info, false, "%s", r)
+		// 本地空闲断开是用户预期内的，默认不发通知（notify_on_idle）；服务端空闲断开往往出乎意料
+		// （比如 idle_timeout 设为 0 也挡不住），总是通知并提示可以调大服务端超时（4.7）。
+		notify := r == tunnel.ReasonServerIdle || (r == tunnel.ReasonIdle && cfg.Defaults.NotifyOnIdle)
+		say(Info, notify, "%s", r)
 	}
 	return r, err
 }
