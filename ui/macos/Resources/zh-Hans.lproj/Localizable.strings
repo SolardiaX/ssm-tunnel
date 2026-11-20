@@ -210,7 +210,12 @@
 "about.homepage" = "项目主页";
 "about.licenses" = "第三方许可";
 "about.licenses_missing" = "找不到许可文件";
-"about.licenses_missing.body" = "开发构建可能没有附带；正式的 app 包里在 Contents/Resources/Licenses 和 Contents/Resources/session-manager-plugin 下。";
+"about.licenses_missing.body" = "这个构建没有附带许可文件（请运行 make macos-app）；正式的 app 包里在 Contents/Resources/Licenses 和 Contents/Resources/session-manager-plugin 下。";
+"about.copyright" = "© 2026 The ssm-tunnel contributors";
+"about.license" = "Apache License 2.0";
+"licenses.title" = "许可证";
+"licenses.license" = "许可证：{license}";
+"licenses.modules" = "模块";
 
 "details.title" = "{name} · 详情";
 "details.section.tunnel" = "隧道";

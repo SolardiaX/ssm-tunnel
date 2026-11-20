@@ -210,7 +210,12 @@
 "about.homepage" = "Website";
 "about.licenses" = "Third-Party Licenses";
 "about.licenses_missing" = "License files not found";
-"about.licenses_missing.body" = "Development builds may not include them; in a release app they are in Contents/Resources/Licenses and Contents/Resources/session-manager-plugin.";
+"about.licenses_missing.body" = "This build doesn't include the license files (run make macos-app); a release app has them in Contents/Resources/Licenses and Contents/Resources/session-manager-plugin.";
+"about.copyright" = "© 2026 The ssm-tunnel contributors";
+"about.license" = "Apache License 2.0";
+"licenses.title" = "Licenses";
+"licenses.license" = "License: {license}";
+"licenses.modules" = "Modules";
 
 "details.title" = "{name} · Details";
 "details.section.tunnel" = "Tunnel";

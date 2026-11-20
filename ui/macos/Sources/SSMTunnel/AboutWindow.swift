@@ -132,7 +132,11 @@ struct AboutView: View {
                 Button(L("about.licenses"), action: onLicenses).buttonStyle(.link)
             }
             .font(.caption)
-            Text("© ssm-tunnel contributors").font(.caption2).foregroundStyle(.tertiary)
+            VStack(spacing: 2) {
+                Text(L("about.copyright")).font(.caption2).foregroundStyle(.tertiary)
+                Button(L("about.license")) { LicensesWindowController.show(select: Licenses.ourName) }
+                    .buttonStyle(.link).font(.caption2)
+            }
         }
         .padding(24)
         .frame(width: 400)
@@ -157,17 +161,8 @@ final class AboutWindowController: NSWindowController {
         }
     }
 
-    /// Selects the license files in Finder: the app's own (Apache-2.0) with the notices of the Go modules in the core,
-    /// and session-manager-plugin's (Apache-2.0) LICENSE, NOTICE and THIRD-PARTY.
+    /// Third-Party Licenses: the in-app viewer (our license, session-manager-plugin, the Go modules in the core).
     static func showLicenses() {
-        let res = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources")
-        let files = (["LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.txt"].map { res.appendingPathComponent("Licenses/" + $0) }
-            + ["NOTICE", "LICENSE", "THIRD-PARTY"].map { res.appendingPathComponent("session-manager-plugin/" + $0) })
-            .filter { FileManager.default.fileExists(atPath: $0.path) }
-        if files.isEmpty {
-            UI.inform(L("about.licenses_missing"), L("about.licenses_missing.body"))
-        } else {
-            NSWorkspace.shared.activateFileViewerSelecting(files)
-        }
+        LicensesWindowController.show(select: "session-manager-plugin")
     }
 }

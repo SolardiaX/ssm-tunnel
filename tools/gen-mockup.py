@@ -1077,7 +1077,7 @@ class Page:
                 f'{self.btn(self.L("menu.open_logs"))}</div>'
                 f'<div class="cap s ctr">{E(self.L("about.privacy"))}</div>'
                 f'<div class="bar c s"><span class="link">{E(self.L("about.homepage"))}</span><span class="link">{E(self.L("about.licenses"))}</span></div>'
-                f'<div class="cap xs ctr">© ssm-tunnel contributors</div></div>')
+                f'<div class="cap xs ctr">{E(self.L("about.copyright"))}<br><span class="link">{E(self.L("about.license"))}</span></div></div>')
         return self.window(self.L("menu.about"), body, 400)
 
     def notifications(self):

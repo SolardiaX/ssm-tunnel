@@ -75,6 +75,7 @@ fi
 mkdir -p "$APP/Contents/Resources/Licenses"
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$APP/Contents/Resources/Licenses/"
 python3 -I "$ROOT/tools/gen-notices.py" > "$APP/Contents/Resources/Licenses/THIRD-PARTY-NOTICES.txt"
+python3 -I "$ROOT/tools/gen-notices.py" --json > "$APP/Contents/Resources/Licenses/components.json"  # About > Licenses
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -92,7 +93,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>SSMTVersion</key><string>$VERSION</string>
   <key>SSMTCommit</key><string>$COMMIT</string>
   <key>SSMTRepoURL</key><string>$REPO_URL</string>
-  <key>NSHumanReadableCopyright</key><string>© ssm-tunnel contributors</string>
+  <key>NSHumanReadableCopyright</key><string>© 2026 The ssm-tunnel contributors. Apache License 2.0.</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>CFBundleDevelopmentRegion</key><string>en</string>

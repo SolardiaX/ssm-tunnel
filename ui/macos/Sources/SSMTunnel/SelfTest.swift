@@ -225,6 +225,16 @@ final class UISelfTest {
                 self.check(!ids.contains { !$0.isEmpty && diag.contains($0) }, "diagnostics have no account IDs or tunnel IDs")
                 self.check(diag.range(of: "i-[0-9a-f]{8,}", options: .regularExpression) == nil, "diagnostics have no instance IDs")
                 self.check(!diag.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }, "diagnostics are English whatever the UI language")
+                let comps = Licenses.load()
+                self.check(["SSM Tunnel", "session-manager-plugin", "AWS SDK for Go v2", "golang.org/x/crypto"].allSatisfy { n in comps.contains { $0.name == n } },
+                           "license viewer lists our license, the plugin and the Go modules (\(comps.count) components)")
+                self.check(comps.allSatisfy { !$0.text.isEmpty && !$0.license.isEmpty }, "every component has a license text and an SPDX id")
+                AboutWindowController.showLicenses()
+                let lw = NSApp.windows.first { $0.title == L("licenses.title") && $0.isVisible }
+                self.check(lw != nil, "Third-Party Licenses opens the in-app viewer")
+                if let lw, let out = ProcessInfo.processInfo.environment["SSMT_UI_SHOT_LICENSES"], !out.isEmpty {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.shootWindow(lw, out) }
+                }
                 if let w = NSApp.windows.first(where: { $0.title == L("menu.about") }), let out = ProcessInfo.processInfo.environment["SSMT_UI_SHOT"], !out.isEmpty {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                         self.shootWindow(w, out)
