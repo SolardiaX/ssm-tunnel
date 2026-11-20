@@ -7,9 +7,8 @@ import (
 
 	"ssm-tunnel/internal/auth"
 	"ssm-tunnel/internal/config"
-	"ssm-tunnel/internal/rdp"
-
 	"ssm-tunnel/internal/msg"
+	"ssm-tunnel/internal/rdp"
 )
 
 // RDPRunner prepares a Runner that runs scripts on the instance for a Windows tunnel (4.11).

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"runtime"
 	"time"
 
 	"ssm-tunnel/internal/auth"
@@ -19,8 +21,18 @@ var kindLabel = map[auth.Kind]string{
 }
 
 func cmdLogin(args []string) (int, error) {
-	if len(args) > 1 {
-		return ExitUsage, errors.New("usage: ssmt login [<profile>]")
+	force := false
+	var rest []string
+	for _, a := range args {
+		if a == "--force" {
+			force = true // sign in again even if the current sign-in is still valid (like "Sign In Again" in the menu)
+		} else {
+			rest = append(rest, a)
+		}
+	}
+	args = rest
+	if len(args) > 1 || (force && len(args) == 0) {
+		return ExitUsage, errors.New("usage: ssmt login [<profile> [--force]]")
 	}
 	files, err := auth.DefaultFiles()
 	if err != nil {
@@ -55,10 +67,24 @@ func cmdLogin(args []string) (int, error) {
 	}
 
 	ctx := context.Background()
-	id, err := auth.CheckIdentity(ctx, p)
+	var id *auth.Identity
+	if force && p.Kind == auth.KindSSO {
+		err = errors.New("sign in again")
+	} else {
+		id, err = auth.CheckIdentity(ctx, p)
+	}
 	if err != nil && p.Kind == auth.KindSSO && !errors.Is(err, auth.ErrEnvCredentials) {
 		fmt.Printf("The SSO session for %s is not valid; opening the browser to authorize...\n", p.Name)
-		if lerr := auth.SSOLogin(ctx, p, os.Stdout); lerr != nil {
+		var lerr error
+		if os.Getenv("SSMT_SSO_LOGIN") == "aws-cli" {
+			lerr = auth.SSOLogin(ctx, p, os.Stdout) // fallback, kept for one release
+		} else {
+			lerr = auth.NativeSSOLogin(ctx, p, func(pr auth.SSOPrompt) {
+				fmt.Printf("Confirm the code %s in the browser. If it doesn't open, go to:\n  %s\n", pr.UserCode, pr.URL)
+				openBrowser(pr.URL)
+			})
+		}
+		if lerr != nil {
 			return ExitCredentials, lerr
 		}
 		id, err = auth.CheckIdentity(ctx, p)
@@ -77,4 +103,24 @@ func cmdLogin(args []string) (int, error) {
 	}
 	fmt.Println(line)
 	return ExitOK, nil
+}
+
+// openBrowser opens a verified sign-in page (auth.TrustedSSOPage) in the default browser, best effort: the URL is
+// printed too. The command gets an argument array, never a shell.
+func openBrowser(page string) {
+	if !auth.TrustedSSOPage(page) {
+		return
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("/usr/bin/open", page)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", page)
+	default:
+		cmd = exec.Command("xdg-open", page)
+	}
+	if err := cmd.Start(); err == nil {
+		go cmd.Wait()
+	}
 }

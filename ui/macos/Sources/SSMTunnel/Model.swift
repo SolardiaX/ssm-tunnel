@@ -130,6 +130,13 @@ struct ConnectInfo: Decodable {
     var warnings: [Msg]?
 }
 
+/// The login.prompt notification: the AWS page to confirm an SSO sign-in on, and the code it shows (4.2).
+struct LoginPrompt: Decodable {
+    var profile: String
+    var url: String
+    var userCode: String
+}
+
 /// The scan.progress notification (4.3).
 struct ScanProgress: Decodable {
     var profile: String

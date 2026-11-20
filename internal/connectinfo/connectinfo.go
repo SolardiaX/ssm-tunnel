@@ -6,9 +6,8 @@ import (
 	"strings"
 
 	"ssm-tunnel/internal/config"
-	"ssm-tunnel/internal/sshconfig"
-
 	"ssm-tunnel/internal/msg"
+	"ssm-tunnel/internal/sshconfig"
 )
 
 // Host is the address shown to users. Always 127.0.0.1, never localhost, to avoid resolution-order ambiguity (4.5).

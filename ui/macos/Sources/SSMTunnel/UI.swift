@@ -71,6 +71,13 @@ enum UI {
         return nil
     }
 
+    /// An AWS sign-in page over https (the same rule as auth.TrustedSSOPage in the core).
+    static func trustedSSOPage(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.user == nil, let host = url.host?.lowercased() else { return false }
+        return [".amazonaws.com", ".amazonaws.com.cn", ".awsapps.com", ".awsapps.cn", ".amazonaws-us-gov.com", ".signin.aws"]
+            .contains { host.hasSuffix($0) }
+    }
+
     /// "The instance is offline. Connect anyway?" PingStatus is cached by SSM; the instance may be reachable (4.5).
     static func confirmOffline(_ why: String) -> Bool {
         confirm(L("offline.confirm", ["why": why]), L("offline.confirm.body"), ok: L("button.connect_anyway"))

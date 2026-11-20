@@ -137,6 +137,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 rebuild()
                 refreshDetailWindows()
             }
+        case "login.prompt":
+            // SSO sign-in (4.2): open the AWS verification page and show the code it displays, so the user can
+            // check they match. Only AWS sign-in pages over https are opened.
+            if let p = try? JSONDecoder().decode(LoginPrompt.self, from: data), let url = URL(string: p.url), UI.trustedSSOPage(url) {
+                busy[p.profile] = L("account.signing_in_code", ["code": p.userCode])
+                rebuild()
+                NSWorkspace.shared.open(url)
+            }
         case "scan.progress":
             if let p = try? JSONDecoder().decode(ScanProgress.self, from: data), let wc = scanWindow, wc.model.profile == p.profile {
                 wc.model.progress(p)

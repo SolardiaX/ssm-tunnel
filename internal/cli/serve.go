@@ -8,12 +8,13 @@ import (
 	"os/signal"
 	"sync/atomic"
 	"syscall"
+	"time"
 
+	"ssm-tunnel/internal/auth"
 	"ssm-tunnel/internal/core"
+	"ssm-tunnel/internal/msg"
 	"ssm-tunnel/internal/paths"
 	"ssm-tunnel/internal/rpc"
-
-	"ssm-tunnel/internal/msg"
 )
 
 // Version is the ssmt version, injected at build time with -ldflags.
@@ -62,6 +63,11 @@ func cmdServe(args []string) (int, error) {
 				// log is diagnostic English for the UI's own log; it is not meant for display.
 				conn.Notify("log", map[string]any{"level": levelName[e.Level], "tunnel": e.Tunnel, "text": e.String()})
 			}
+		},
+		// The UI opens the page (after checking it is an AWS sign-in page) and shows the code (4.2).
+		SSOPrompt: func(profile string, p auth.SSOPrompt) {
+			conn.Notify("login.prompt", map[string]any{"profile": profile, "url": p.URL, "userCode": p.UserCode,
+				"expiresAt": p.Expires.UTC().Format(time.RFC3339)})
 		},
 		Confirm: func(ctx context.Context, c core.Confirmation) bool {
 			var res struct {

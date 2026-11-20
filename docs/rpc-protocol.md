@@ -69,6 +69,7 @@ Notifications (no `id`):
 |---|---|---|
 | `state.changed` | `{tunnel: TunnelStatus}` or `{accounts: true}` | A tunnel's state changed, and the UI refreshes the menu accordingly; or an account's sign-in status changed (credentials were verified during sign-in, connect, or scan), and the UI fetches the snapshot again |
 | `notify` | `{level, tunnel?, profile?, key, args?, action?}` | An event that warrants a system notification; `key` and `args` are a `Msg`. `action` is the suggested button: `login` (Sign In Again; `profile` says which, or it follows from `tunnel`), `force-connect` (Connect Anyway), `edit-config` (Edit Config), or absent for none |
+| `login.prompt` | `{profile, url, userCode, expiresAt}` | During `profile.login` of an SSO profile: the AWS page to confirm the sign-in on and the code it shows. The UI opens the page only if it is an AWS sign-in page over https, and shows the code so the user can check it matches |
 | `log` | `{level, tunnel, text}` | Diagnostic English for the UI's own log. Not translated and not meant for display |
 | `scan.progress` | `{profile, stage, done, total, region?}` | Progress of an ongoing `discovery.scan`. `stage`: `auth` (checking credentials), `regions` (listing enabled regions), `scan` (scanning region by region; `done`/`total` are completed/total, `region` is the one just finished). The UI uses it to show progress in the scan window |
 

@@ -15,12 +15,11 @@ import (
 
 	"ssm-tunnel/internal/config"
 	"ssm-tunnel/internal/filelock"
+	"ssm-tunnel/internal/msg"
 	"ssm-tunnel/internal/paths"
 	"ssm-tunnel/internal/sshconfig"
 	"ssm-tunnel/internal/sshkey"
 	"ssm-tunnel/internal/state"
-
-	"ssm-tunnel/internal/msg"
 )
 
 // WithStateLock runs f under the shared state lock (4.9).

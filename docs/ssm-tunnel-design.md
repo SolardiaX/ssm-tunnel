@@ -31,7 +31,7 @@ The app does one thing: **a local SSM tunnel**, plus the minimum of supporting f
 - **The core's lifetime follows the UI**: when the UI quits, crashes, or is force-killed, the core exits with it and closes all tunnels. **No standalone background daemon, no system service registration, no local socket listener.** To keep tunnels running in the background long-term, run `ssmt up` in a terminal. This principle removes four whole subsystems: daemonization; service registration and exit-code semantics; local socket permissions and stale-socket cleanup; and "duplicating core decision logic in the client when the CLI is unavailable".
 - So that CLIs and IDEs can use tunnels directly, the app generates an SSH config snippet that **contains only data, no executable directives**, and the user decides whether to `Include` it (see 4.10).
 - When a session ends, it ends: after an idle disconnect or a server-side disconnect, the app **does not re-establish the session automatically**; clients fail to connect immediately, and the user reconnects from the menu. This matches the behavior of `aws ssm start-session` and `aws sso login`.
-- **The only external processes the core starts** are `session-manager-plugin` and, during the MVP stage, `aws sso login` for SSO sign-in; the only child process the UI starts is the core itself. Processes are always started with an argument array, **never through a shell**.
+- **The only external process the core starts** is `session-manager-plugin` (plus `aws sso login` only when the fallback `SSMT_SSO_LOGIN=aws-cli` is set, and the browser opener `open` / `xdg-open` for `ssmt login`); the only child process the UI starts is the core itself. Processes are always started with an argument array, **never through a shell**.
 - **The app does not touch existing identities on the instance**: it does not join a domain, and does not modify `Administrator`, any domain account, or any pre-existing account. The only exception is Windows RDP credential provisioning, which the user enables explicitly, tunnel by tunnel, in the config; it only manages one local account dedicated to the app (see 4.11).
 - The app **stores no credentials**. For SSH, the app only generates and manages its own dedicated key and **never reads the user's other private keys**; once generated, it never reads that private key again either — pushes use only the public key.
 
@@ -149,7 +149,7 @@ The app reads `~/.aws/config` and `~/.aws/credentials` and determines each profi
 
 | Type | How it is detected | Allowed | Sign-in method |
 |---|---|---|---|
-| IAM Identity Center (SSO) | Has `sso_session`, or has `sso_start_url` | ✅ Recommended | The MVP calls `aws sso login --profile <name>` to authorize in the browser. The app started from Finder or as a login item gets launchd's minimal `PATH`, so after `PATH` the core looks for `aws` in the standard install locations (`/usr/local/bin`, `/opt/homebrew/bin`, `/usr/local/aws-cli`, `~/.local/bin`, …), never by running a shell; later replaced by a native implementation using the SDK's `ssooidc` (see Section 8) |
+| IAM Identity Center (SSO) | Has `sso_session`, or has `sso_start_url` | ✅ Recommended | Signed in natively with the OAuth device authorization flow (SDK `ssooidc`): the core registers a client, the browser opens the AWS verification page and shows a code (the menu shows the same code), the user confirms, and the core writes the token to `~/.aws/sso/cache/<sha1(sso-session name or start URL)>.json` in the AWS CLI's format, so the CLI, SDKs and the app share one sign-in. No local port is opened; only AWS sign-in pages over https are opened. The AWS CLI is no longer needed; `SSMT_SSO_LOGIN=aws-cli` falls back to `aws sso login` for one release (looked up in `PATH`, then the standard install locations, since an app started from Finder gets launchd's minimal `PATH`) |
 | `credential_process` (an organization's credential tool) | Has `credential_process` | ✅ | Invoked by the SDK. If the identity behind the credential tool has expired, prompt the user to re-authenticate the way that tool requires |
 | AssumeRole | Has `role_arn` + `source_profile` or `credential_source` | ✅ Conditional | The source profile must be one of the two types above, or have `mfa_serial` configured |
 | Static keys | The profile or its source profile has `aws_access_key_id` | ❌ Not allowed | **Grayed out in the menu with the reason** ("Static keys are not supported"), not hidden — otherwise a user who only has static-key profiles sees an empty list and has no idea why their profiles are missing |
@@ -978,7 +978,7 @@ The core and the CLI are the same binary. Phase one has only the CLI, so this co
 
 | Command | Purpose |
 |---|---|
-| `ssmt login [<profile>]` / `ssmt logout <profile>` | Sign in, sign out (see 4.2) |
+| `ssmt login [<profile> [--force]]` / `ssmt logout <profile>` | Sign in, sign out (see 4.2); `--force` signs an SSO profile in again even while the current sign-in is valid |
 | `ssmt ls [--json]` | List all tunnels and their status |
 | `ssmt scan <profile> [--all-regions] [--apply]` | Scan instances. By default only prints what would be written; with `--apply` it writes the config and records the regions that have instances into this profile's `regions`. When the config has no `regions`, scans every enabled region; when it does, scans only those, and `--all-regions` forces scanning all (see 4.3) |
 | `ssmt up <name>` | Establish the tunnel and forward in the **foreground**; Ctrl-C to exit |
@@ -1012,7 +1012,6 @@ The core and the CLI are the same binary. Phase one has only the CLI, so this co
 
 **Local**
 - `session-manager-plugin`: bundled with the app; users don't need to install it separately (see 5.2).
-- AWS CLI v2: during the MVP stage, used only for SSO sign-in.
 - Usable profiles in `~/.aws/config`, of the types in 4.2.
 
 **Which actions the app needs**
@@ -1113,7 +1112,7 @@ If the organization requires custom session documents, a document name per profi
 5. **Strictly limit scope when modifying files shared with the user**: only entries in `~/.ssh/known_hosts` that are shaped like instance IDs and are in the app's own config are ever removed, with a backup first and an atomic write (see 4.6); `~/.ssh/config` is **never modified** — the app only provides the `Include` line for the user to add (see 4.10.2).
 6. **Static-key profiles are not offered**; only SSO, `credential_process`, and AssumeRole with those as the source are allowed.
 7. **The config identifies instances only by instance ID.** Tags are for display only and must be character-filtered; tags never take part in building commands or in matching instances.
-8. **Never run arbitrary commands.** The only external processes are `session-manager-plugin` and `aws sso login`, started with argument arrays, never through a shell; all arguments are validated by the rules in 4.1. The generated SSH config snippet contains only data, with no `ProxyCommand`, `LocalCommand`, `Match exec`, or any other directive that would be executed (see 4.10.2).
+8. **Never run arbitrary commands.** The only external processes are `session-manager-plugin` and, for `ssmt login`, the browser opener (plus `aws sso login` with the fallback `SSMT_SSO_LOGIN=aws-cli`), started with argument arrays, never through a shell; all arguments are validated by the rules in 4.1. The generated SSH config snippet contains only data, with no `ProxyCommand`, `LocalCommand`, `Match exec`, or any other directive that would be executed (see 4.10.2).
 9. **Never map local port 3389** (see 7.1).
 10. **Never log tokens or the `StartSession` response**; logs must be rotated.
 11. **Automatic idle disconnect**, to shorten the window during which tunnels are exposed.
@@ -1150,7 +1149,7 @@ If the organization requires custom session documents, a document name per profi
 | `ssmt proxy` as a `ProxyCommand` | Worth considering once there is a CLI: no tunnel needs to be set up in advance, and each ssh establishes a session on demand via `AWS-StartSSHSession`. The ProxyCommand contains only `ssmt proxy` and a validated alias |
 | "Upload File…" | Choose a local file with the system file picker, upload only to a fixed directory, run scp in the background. Downloads would need the user to type a remote path, with injection risk, so not done |
 | URL scheme, custom command templates | Any web page could trigger them; command injection risk |
-| Native SSO sign-in | Implement with the `ssooidc` authorization flow, writing the token into the CLI-compatible `~/.aws/sso/cache`. Once done, the `aws` CLI is no longer needed at all |
+| ~~Native SSO sign-in~~ | **Done** (v0.3): device authorization with `ssooidc`, token in the CLI-compatible `~/.aws/sso/cache` (see 4.2). The browser-callback (PKCE) flow, which needs a local loopback port, is not implemented |
 | Embedded data channel (option ③) | See 5.1 |
 | Pre-populating `known_hosts` (reading the instance's host public key via SSM to skip the first trust prompt) | **Decided against.** With `HostKeyAlias`, the "instance ID → host key" binding is structurally equivalent to ordinary SSH's "host name → host key", and a first-use trust prompt is standard SSH practice. Nor does it lower the bar for attacks: a program able to grab the local port is already running as the current user and can read the 0600 private key and the SSO cache anyway. And the mechanism doesn't help GUI tools (they don't read `known_hosts`). If done later, use an `AWS-StartNonInteractiveCommand` session running a hard-coded `cat /etc/ssh/ssh_host_*_key.pub`; IAM needs to authorize that document ARN as well, and Windows instances must be skipped |
 | Hardening Windows RDP credential provisioning | Worth considering later: disable the account on disconnect (`/active:no`) instead of only changing the password; automatically delete `ssmt-*` accounts that are no longer used; make provisioning a separate permission, distinct from tunnel permission |

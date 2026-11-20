@@ -71,7 +71,6 @@ SSM Session Manager 不用向网络开放实例就能转发端口，但原生用
 ## 系统要求
 
 - app 需要 macOS 13 或更高版本。CLI 也可以在 Linux 和 Windows 上构建。
-- AWS CLI v2，用于 SSO 登录。
 - 实例装有 SSM Agent，实例角色带 `AmazonSSMManagedInstanceCore` 策略，并能连到 SSM（NAT 或 VPC 端点）。
   SSH 隧道还需要实例上有 `ec2-instance-connect`（Amazon Linux 和 Ubuntu 的官方 AMI 已预装）。
 - IAM 权限：`ssm:StartSession`、`ssm:TerminateSession`、`ec2-instance-connect:SendSSHPublicKey`；实例发现还需要
@@ -136,7 +135,7 @@ profiles:
 ## 命令行
 
 ```
-ssmt login [<profile>] / logout <profile>     登录、注销；不带参数时列出所有 profile
+ssmt login [<profile> [--force]] / logout <profile>  登录（--force 重新登录）、注销；不带参数时列出所有 profile
 ssmt ls [--json]                              列出隧道及状态
 ssmt scan <profile> [--apply]                 发现实例；--apply 才写入配置
 ssmt up <name> [--no-idle-timeout] [--force]  前台运行一条隧道

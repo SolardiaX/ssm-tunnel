@@ -16,6 +16,7 @@ import (
 	"ssm-tunnel/internal/auth"
 	"ssm-tunnel/internal/config"
 	"ssm-tunnel/internal/discovery"
+	"ssm-tunnel/internal/msg"
 	"ssm-tunnel/internal/netwatch"
 	"ssm-tunnel/internal/plugin"
 	"ssm-tunnel/internal/probe"
@@ -23,8 +24,6 @@ import (
 	"ssm-tunnel/internal/session"
 	"ssm-tunnel/internal/state"
 	"ssm-tunnel/internal/tunnel"
-
-	"ssm-tunnel/internal/msg"
 )
 
 // Env is the process-wide environment.

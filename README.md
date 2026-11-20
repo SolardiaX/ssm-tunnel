@@ -76,7 +76,6 @@ the core as a child process and talks to it over a pipe; it opens no sockets and
 ## Requirements
 
 - macOS 13 or later for the app. The CLI also builds for Linux and Windows.
-- AWS CLI v2, for SSO sign-in.
 - Instances with SSM Agent and the `AmazonSSMManagedInstanceCore` policy, reachable from SSM (NAT or VPC endpoints).
   SSH tunnels also need `ec2-instance-connect` on the instance (preinstalled on Amazon Linux and Ubuntu AMIs).
 - IAM permissions for `ssm:StartSession`, `ssm:TerminateSession`, `ec2-instance-connect:SendSSHPublicKey`, and for
@@ -142,7 +141,7 @@ All options are described in [section 4.1 of the design document](docs/ssm-tunne
 ## CLI
 
 ```
-ssmt login [<profile>] / logout <profile>     sign in or out; without arguments, list profiles
+ssmt login [<profile> [--force]] / logout <profile>  sign in (again) or out; without arguments, list profiles
 ssmt ls [--json]                              list tunnels and their state
 ssmt scan <profile> [--apply]                 discover instances; --apply writes the config
 ssmt up <name> [--no-idle-timeout] [--force]  run a tunnel in the foreground

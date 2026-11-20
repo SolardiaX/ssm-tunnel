@@ -69,6 +69,7 @@
 |---|---|---|
 | `state.changed` | `{tunnel: TunnelStatus}` 或 `{accounts: true}` | 一条隧道的状态变了，界面据此刷新菜单；或者账号的登录状态变了（登录、连接、扫描时验证过凭证），界面重新拉取快照 |
 | `notify` | `{level, tunnel?, profile?, key, args?, action?}` | 需要发系统通知的事件，`key` 和 `args` 是一条 `Msg`。`action` 是建议的按钮：`login`（重新登录；`profile` 指明哪个，没有时按 `tunnel` 推出）、`force-connect`（仍然尝试连接）、`edit-config`（编辑配置），没有时省略 |
+| `login.prompt` | `{profile, url, userCode, expiresAt}` | SSO profile 执行 `profile.login` 期间：用来确认登录的 AWS 页面和它显示的验证码。界面只在它是 https 的 AWS 登录页时才打开，并显示验证码，让用户核对是否一致 |
 | `log` | `{level, tunnel, text}` | 给界面自己记日志用的英文诊断信息，不翻译，也不用于显示 |
 | `scan.progress` | `{profile, stage, done, total, region?}` | `discovery.scan` 进行中的进度。`stage`：`auth`（验证凭证）、`regions`（列出已启用的 region）、`scan`（逐个 region 扫描，`done`/`total` 是已完成/总数，`region` 是刚完成的那个）。界面据此在扫描窗口里显示进度 |
 

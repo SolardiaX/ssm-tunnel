@@ -14,10 +14,9 @@ import (
 	"ssm-tunnel/internal/auth"
 	"ssm-tunnel/internal/config"
 	"ssm-tunnel/internal/discovery"
+	"ssm-tunnel/internal/msg"
 	"ssm-tunnel/internal/state"
 	"ssm-tunnel/internal/tunnel"
-
-	"ssm-tunnel/internal/msg"
 )
 
 // ScanResult is the result of one instance discovery.

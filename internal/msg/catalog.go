@@ -36,6 +36,8 @@ var English = map[string]string{
 	"profile.unavailable":               "Profile {profile} is unavailable: {reason}",
 	"profile.credentials_invalid":       "The credentials for {profile} are invalid; sign in again",
 	"auth.aws_cli_missing":              "AWS CLI v2 not found; SSO sign-in needs it. Install it from aws.amazon.com/cli (a built-in sign-in is planned)",
+	"auth.sso_timeout":                  "Sign-in was not confirmed in the browser in time; try again",
+	"auth.sso_denied":                   "Sign-in was denied in the browser",
 	"profile.sign_in_needed":            "{profile} needs to sign in again",
 	"profile.reason.bad_name":           "Profile names may only contain [A-Za-z0-9._-]",
 	"profile.reason.static_keys":        "Static keys are not supported",

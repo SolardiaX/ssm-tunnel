@@ -3,11 +3,10 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"ssm-tunnel/internal/auth"
-
-	"sync"
 )
 
 // Before connecting, the RDP user name in the connection info is derived from the known identity, like the connect

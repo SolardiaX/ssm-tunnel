@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"ssm-tunnel/internal/config"
-
 	"ssm-tunnel/internal/msg"
 )
 

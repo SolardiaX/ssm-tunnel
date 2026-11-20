@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"ssm-tunnel/internal/auth"
-
 	"ssm-tunnel/internal/msg"
 )
 
@@ -75,6 +74,9 @@ type Hooks struct {
 	// ShowSecret is for the CLI only: it shows the RDP password directly in the terminal (4.11). When nil the password stays in core's memory
 	// and core writes the clipboard itself (tunnel.copySecret); it never goes over RPC.
 	ShowSecret func(tunnel, user, password string)
+	// SSOPrompt is called during an SSO sign-in with the page to open and the code the browser shows (4.2). The
+	// caller opens the page: the CLI starts the browser, the UI gets a login.prompt notification and opens it.
+	SSOPrompt func(profile string, p auth.SSOPrompt)
 	// OnIdentity is called when credentials are verified, so the Manager can update the account's sign-in state (the menu shows account ID and time left).
 	OnIdentity func(profile string, id *auth.Identity)
 }

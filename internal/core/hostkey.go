@@ -9,9 +9,8 @@ import (
 
 	"ssm-tunnel/internal/config"
 	"ssm-tunnel/internal/knownhosts"
-	"ssm-tunnel/internal/paths"
-
 	"ssm-tunnel/internal/msg"
+	"ssm-tunnel/internal/paths"
 )
 
 // HostKeyScope is the scope for clearing host key entries (4.6). In all three scopes instance IDs come only from the app's own config.

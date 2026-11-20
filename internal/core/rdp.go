@@ -7,11 +7,10 @@ import (
 
 	"ssm-tunnel/internal/auth"
 	"ssm-tunnel/internal/config"
+	"ssm-tunnel/internal/msg"
 	"ssm-tunnel/internal/rdp"
 	"ssm-tunnel/internal/state"
 	"ssm-tunnel/internal/tunnel"
-
-	"ssm-tunnel/internal/msg"
 )
 
 const scrambleTimeout = 30 * time.Second

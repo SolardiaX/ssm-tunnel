@@ -31,7 +31,7 @@ app 只做一件事：**一个本地使用的 SSM 隧道**，外加让隧道能�
 - **core 的生命周期跟随界面**：界面退出、崩溃或被强杀时，core 随之退出并断开所有隧道。**不做独立的后台守护进程，不注册系统服务，不监听任何本地 socket**。想让隧道在后台长期存在，用 `ssmt up` 在终端里跑。这条原则整块省掉了守护进程化、服务注册与退出码语义、本地 socket 的权限与残留清理、以及"CLI 不可用时在客户端复制一份 core 决策逻辑"这四个子系统。
 - 为了让 CLI 和 IDE 能直接使用隧道，app 会生成一个**只含数据、不含任何可执行指令**的 SSH 配置片段，由用户自己决定是否 `Include`（见 4.10）。
 - 会话结束就是结束：空闲断开或服务端断开后，app **不自动重新建立会话**，客户端会立即连接失败，用户在菜单里重新连接即可。这和 `aws ssm start-session`、`aws sso login` 的行为一致。
-- **core 启动的外部进程只有** `session-manager-plugin`，以及 MVP 阶段 SSO 登录时用的 `aws sso login`；界面唯一启动的子进程就是 core 自己。启动时一律用参数数组，**不经过 shell**。
+- **core 启动的外部进程只有** `session-manager-plugin`（另外只在设置了退路 `SSMT_SSO_LOGIN=aws-cli` 时启动 `aws sso login`，`ssmt login` 用 `open` / `xdg-open` 打开浏览器）；界面唯一启动的子进程就是 core 自己。启动时一律用参数数组，**不经过 shell**。
 - **app 不触碰实例上既有的身份**：不加入域，不修改 `Administrator`、任何域账号或任何已存在的账号。唯一的例外是用户在配置里逐条显式开启的 Windows RDP 凭据下发，它只管理一个 app 专用的本地账号（见 4.11）。
 - app **不保存任何凭证**。SSH 方面，app 只生成和管理自己专用的那一把密钥，**不读取用户的其他私钥**；生成之后也不再读取这把私钥，推送只用公钥。
 
@@ -149,7 +149,7 @@ app 读取 `~/.aws/config` 和 `~/.aws/credentials`，判断每个 profile 的�
 
 | 类型 | 判断依据 | 是否允许 | 登录方式 |
 |---|---|---|---|
-| IAM Identity Center（SSO） | 有 `sso_session`，或者有 `sso_start_url` | ✅ 推荐 | MVP 调用 `aws sso login --profile <name>` 在浏览器里授权。从 Finder 或登录项启动的 app 只有 launchd 给的最小 `PATH`，所以 core 在 `PATH` 之后再到标准安装位置（`/usr/local/bin`、`/opt/homebrew/bin`、`/usr/local/aws-cli`、`~/.local/bin` 等）找 `aws`，绝不通过执行 shell 来找；以后改用 SDK 的 `ssooidc` 原生实现（见 8 节） |
+| IAM Identity Center（SSO） | 有 `sso_session`，或者有 `sso_start_url` | ✅ 推荐 | 用 OAuth 设备授权流程原生登录（SDK 的 `ssooidc`）：core 注册客户端，浏览器打开 AWS 的验证页并显示一个验证码（菜单里显示同一个验证码），用户确认后，core 按 AWS CLI 的格式把 token 写进 `~/.aws/sso/cache/<sha1(sso-session 名或 start URL)>.json`，CLI、各语言 SDK 和 app 共用同一次登录。不监听本地端口；只打开 https 的 AWS 登录页。不再需要 AWS CLI；设置 `SSMT_SSO_LOGIN=aws-cli` 时退回 `aws sso login`，保留一个版本（先在 `PATH` 里找，再到标准安装位置找，因为从 Finder 启动的 app 只有 launchd 给的最小 `PATH`） |
 | `credential_process`（企业内部的凭证工具） | 有 `credential_process` | ✅ | 由 SDK 调用。如果凭证工具背后的身份认证过期，提示用户按该工具的方式重新认证 |
 | AssumeRole | 有 `role_arn` + `source_profile` 或 `credential_source` | ✅ 有条件 | 源 profile 必须是上面两类之一，或者配了 `mfa_serial` |
 | 静态密钥 | 自己或源 profile 有 `aws_access_key_id` | ❌ 不可用 | 菜单里**灰显并写明原因**（"静态密钥不受支持"），不要直接隐藏——否则只有静态密钥 profile 的用户会看到一个空列表，不知道为什么自己的 profile 不见了 |
@@ -977,7 +977,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 
 | 命令 | 作用 |
 |---|---|
-| `ssmt login [<profile>]` / `ssmt logout <profile>` | 登录、注销（见 4.2） |
+| `ssmt login [<profile> [--force]]` / `ssmt logout <profile>` | 登录、注销（见 4.2）；`--force` 在当前登录仍有效时也重新登录 SSO profile |
 | `ssmt ls [--json]` | 列出所有隧道及状态 |
 | `ssmt scan <profile> [--all-regions] [--apply]` | 扫描实例。默认只打印将要写入的内容，加 `--apply` 才写入配置，并把有实例的 region 记进这个 profile 的 `regions`。配置里没写 `regions` 时扫描所有已启用的 region；写了就只扫那些，`--all-regions` 强制扫全部（见 4.3） |
 | `ssmt up <name>` | **前台**建立隧道并转发，Ctrl-C 退出 |
@@ -1011,7 +1011,6 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 
 **本地**
 - `session-manager-plugin`：随 app 打包，用户不需要另外安装（见 5.2）。
-- AWS CLI v2：MVP 阶段只在 SSO 登录时用到它。
 - `~/.aws/config` 里有可用的 profile，类型见 4.2。
 
 **app 需要哪些 action**
@@ -1112,7 +1111,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 5. **改用户共享文件时严格限定范围**：只会删除 `~/.ssh/known_hosts` 里实例 ID 形状、且在自己配置里的条目，改前备份、原子写入（见 4.6）；**不修改** `~/.ssh/config`，只提供 `Include` 行让用户自己加（见 4.10.2）。
 6. **不提供静态密钥的 profile**，只允许 SSO、`credential_process`，以及以它们为源的 AssumeRole。
 7. **配置里只用实例 ID 确定实例**。标签只用于显示，并且要过滤字符；标签不参与命令拼接，也不参与匹配实例。
-8. **不执行任意命令**。外部进程只有 `session-manager-plugin` 和 `aws sso login`，用参数数组启动，不经过 shell；所有参数都按 4.1 的规则校验过。生成的 SSH 配置片段只含数据，不含 `ProxyCommand`、`LocalCommand`、`Match exec` 等任何会被执行的指令（见 4.10.2）。
+8. **不执行任意命令**。外部进程只有 `session-manager-plugin`，以及 `ssmt login` 打开浏览器用的命令（设置了退路 `SSMT_SSO_LOGIN=aws-cli` 时还有 `aws sso login`），用参数数组启动，不经过 shell；所有参数都按 4.1 的规则校验过。生成的 SSH 配置片段只含数据，不含 `ProxyCommand`、`LocalCommand`、`Match exec` 等任何会被执行的指令（见 4.10.2）。
 9. **不映射本地 3389 端口**（见 7.1）。
 10. **日志里不记录 token 和 `StartSession` 的返回内容**，日志要做轮转。
 11. **空闲自动断开**，缩短隧道暴露的时间窗口。
@@ -1149,7 +1148,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 | `ssmt proxy` 作为 `ProxyCommand` | 有 CLI 以后可以考虑：不需要事先建好隧道，每次 ssh 时按需通过 `AWS-StartSSHSession` 建立会话。ProxyCommand 里只有 `ssmt proxy` 和经过校验的别名 |
 | "上传文件…" | 用系统的文件选择框选本地文件，只能上传到固定目录，在后台运行 scp。下载要用户输入远程路径，有注入风险，不做 |
 | URL scheme、自定义命令模板 | 任意网页都能触发，存在命令注入风险 |
-| SSO 登录的原生实现 | 用 `ssooidc` 的授权流程实现，并把 token 写进和 CLI 兼容的 `~/.aws/sso/cache`。做完后就完全不需要 `aws` CLI 了 |
+| ~~SSO 登录的原生实现~~ | **已完成**（v0.3）：用 `ssooidc` 的设备授权流程，token 写进和 CLI 兼容的 `~/.aws/sso/cache`（见 4.2）。需要在本机回环地址上监听端口的浏览器回调（PKCE）流程没有实现 |
 | 内嵌数据通道（方案 ③） | 见 5.1 |
 | 预填 `known_hosts`（通过 SSM 读实例的主机公钥，省掉首次信任提示） | **决定不做**。加上 `HostKeyAlias` 之后，"实例 ID → 主机密钥"的绑定和普通 SSH 的"主机名 → 主机密钥"在结构上等价，首次信任提示是 SSH 的通行做法。攻击门槛也没有变低：能抢占本地端口的程序已经以当前用户身份在运行，本来就能读到 0600 的私钥和 SSO 缓存。而且这套机制对 GUI 工具无效（它们不读 `known_hosts`）。如果以后要做，用 `AWS-StartNonInteractiveCommand` 会话执行写死的 `cat /etc/ssh/ssh_host_*_key.pub`，IAM 要多授权这个文档 ARN，Windows 实例要跳过 |
 | Windows RDP 凭据下发的加强项 | 以后可以考虑：断开时直接禁用账号（`/active:no`）而不是只改密码；不再使用时自动删除 `ssmt-*` 账号；把下发能力做成单独的开关权限，和隧道权限分离 |

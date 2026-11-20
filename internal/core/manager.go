@@ -23,13 +23,12 @@ import (
 	"ssm-tunnel/internal/config"
 	"ssm-tunnel/internal/connectinfo"
 	"ssm-tunnel/internal/knownhosts"
+	"ssm-tunnel/internal/msg"
 	"ssm-tunnel/internal/paths"
 	"ssm-tunnel/internal/plugin"
 	"ssm-tunnel/internal/rdp"
 	"ssm-tunnel/internal/state"
 	"ssm-tunnel/internal/tunnel"
-
-	"ssm-tunnel/internal/msg"
 )
 
 // DisconnectTimeout caps how long a disconnect waits for wrap-up (TerminateSession, RDP password invalidation).
@@ -603,7 +602,7 @@ func (m *Manager) Login(ctx context.Context, profile string, force bool) (*auth.
 		id, err = auth.CheckIdentity(ctx, p)
 	}
 	if err != nil && p.Kind == auth.KindSSO && !errors.Is(err, auth.ErrEnvCredentials) {
-		if lerr := auth.SSOLogin(ctx, p, m.SSOOutput); lerr != nil {
+		if lerr := m.ssoLogin(ctx, p); lerr != nil {
 			return nil, lerr
 		}
 		id, err = auth.CheckIdentity(ctx, p)
@@ -614,6 +613,19 @@ func (m *Manager) Login(ctx context.Context, profile string, force bool) (*auth.
 	m.setIdentity(profile, id)
 	rememberLogin(m.env.StateDir, profile, true)
 	return id, nil
+}
+
+// ssoLogin signs an SSO profile in: natively (device authorization, 4.2), or with `aws sso login` when
+// SSMT_SSO_LOGIN=aws-cli (kept as a fallback for one release).
+func (m *Manager) ssoLogin(ctx context.Context, p auth.Profile) error {
+	if os.Getenv("SSMT_SSO_LOGIN") == "aws-cli" {
+		return auth.SSOLogin(ctx, p, m.SSOOutput)
+	}
+	return auth.NativeSSOLogin(ctx, p, func(pr auth.SSOPrompt) {
+		if m.hooks.SSOPrompt != nil {
+			m.hooks.SSOPrompt(p.Name, pr)
+		}
+	})
 }
 
 // SilentLogin silently renews a previously signed-in profile: failure only returns an error and never opens a browser (4.2).

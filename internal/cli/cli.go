@@ -98,7 +98,7 @@ func usage() {
 	fmt.Println(`Usage: ssmt <command> [arguments]
 
 Commands (see design doc 5.5):
-  login [<profile>] / logout <profile>   sign in / sign out; with no argument, list all profiles
+  login [<profile> [--force]] / logout <profile>  sign in / sign out; with no argument, list all profiles
   ls [--json]                            list all tunnels and their status
   scan <profile> [--all-regions] [--apply]  scan for instances; writes the config only with --apply
   up <name> [--no-idle-timeout] [--force] open a tunnel in the foreground; Ctrl-C to quit
