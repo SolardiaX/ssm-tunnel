@@ -1,7 +1,7 @@
 BIN := build/ssmt
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: build test test-linux lint fmt clean macos-app hooks
+.PHONY: build test test-linux lint fmt clean macos-app hooks bump
 
 build:
 	go build -ldflags "-X ssm-tunnel/internal/cli.Version=$(VERSION)" -o $(BIN) ./cmd/ssmt
@@ -30,3 +30,7 @@ macos-app:
 # Git hooks from tools/git-hooks (English-only commit messages)
 hooks:
 	git config core.hooksPath tools/git-hooks
+
+# Next version from the Conventional Commits since the last tag: updates CHANGELOG.md, commits and tags (see .cz.toml)
+bump:
+	cz bump

@@ -12,9 +12,24 @@ Guidance for AI coding agents working in this repository.
 ## Git
 
 - Commit locally; **never push** unless explicitly asked.
-- Commit messages are **English only**: imperative subject ≤ 72 chars, optional body wrapped at 72.
+- Commit messages are **English only** and follow **Conventional Commits** (`type(scope): description`, imperative,
+  subject ≤ 72 chars, body wrapped at 72). Commitizen (`cz`, config in `.cz.toml`) reads them for version bumps and
+  the changelog, so pick the type carefully:
+  - `feat` user-visible feature (minor bump), `fix` bug fix (patch bump), `perf`, `refactor`, `docs`, `test`,
+    `build`, `ci`, `chore`, `style`, `revert`. Breaking changes: `!` after the scope and a `BREAKING CHANGE:` footer.
+  - Scopes: `core`, `cli`, `ui`, `rpc`, `config`, `auth`, `tunnel`, `discovery`, `rdp`, `i18n`, `docs`, `tools`,
+    `build`, `ci`, `deps`; or a package name under `internal/`.
+  - Commits before v0.1.0 predate this convention.
 - Author: `SolardiaX <solardiax@icloud.com>`.
-- `make hooks` installs `tools/git-hooks` (rejects non-English commit messages and subjects over 72 characters).
+- `make hooks` installs `tools/git-hooks` (rejects non-English or non-conventional messages and subjects over 72
+  characters; uses `cz check` when installed).
+
+## Versioning and releases
+
+- Semantic Versioning, `0.x` until 1.0 (breaking changes bump the minor version). The version exists only as an
+  annotated git tag `vX.Y.Z`; `make build` and `build-app.sh` derive everything from `git describe`.
+- `make bump` runs `cz bump`: it computes the next version from the commits, updates `CHANGELOG.md` (English only,
+  generated) and creates the release commit and tag. Ask before bumping, and never push tags without being asked.
 
 ## Language and i18n
 

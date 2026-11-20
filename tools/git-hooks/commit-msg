@@ -1,16 +1,29 @@
 #!/bin/bash
-# Rejects commit messages that aren't English (CLAUDE.md: commit messages are English only).
+# Checks commit messages (CLAUDE.md): English only, Conventional Commits format, subject within 72 characters.
 # Install with `make hooks` (sets core.hooksPath to tools/git-hooks).
 set -euo pipefail
 msg=$(grep -v '^#' "$1" || true)
-if perl -CSD -ne 'exit 1 if /[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\x{3000}-\x{303F}\x{FF00}-\x{FFEF}]/' <<<"$msg"; then
-  :
-else
+subject=$(head -n1 <<<"$msg")
+
+if ! perl -CSD -ne 'exit 1 if /[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\x{3000}-\x{303F}\x{FF00}-\x{FFEF}]/' <<<"$msg"; then
   echo "commit-msg: the commit message must be English (found CJK characters)" >&2
   exit 1
 fi
-subject=$(head -n1 <<<"$msg")
 if (( ${#subject} > 72 )); then
   echo "commit-msg: keep the subject line within 72 characters (${#subject})" >&2
+  exit 1
+fi
+# Merge and revert commits made by git itself are fine as they are.
+[[ "$subject" =~ ^(Merge|Revert)\  ]] && exit 0
+# Conventional Commits: type(scope)!: description. Commitizen reads these for version bumps and the changelog.
+if command -v cz >/dev/null 2>&1; then
+  cz check --commit-msg-file "$1" >/dev/null 2>&1 || {
+    echo "commit-msg: not a Conventional Commit: \"$subject\"" >&2
+    echo "  use <type>(<scope>): <description>, e.g. \"fix(ui): keep the menu open while refreshing\"" >&2
+    echo "  types: feat fix docs style refactor perf test build ci chore revert; see CLAUDE.md" >&2
+    exit 1
+  }
+elif ! [[ "$subject" =~ ^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._-]+\))?!?:\ [^\ ] ]]; then
+  echo "commit-msg: not a Conventional Commit: \"$subject\" (types: feat fix docs style refactor perf test build ci chore revert)" >&2
   exit 1
 fi

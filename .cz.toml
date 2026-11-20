@@ -1,0 +1,12 @@
+# Commitizen (https://commitizen-tools.github.io/commitizen/): Conventional Commits, version bumps and the changelog.
+# The version lives in git tags only (vX.Y.Z); build-app.sh and `make build` read it with git describe.
+[tool.commitizen]
+name = "cz_conventional_commits"
+version_provider = "scm"
+tag_format = "v$version"
+major_version_zero = true          # 0.x: breaking changes bump the minor version
+annotated_tag = true
+update_changelog_on_bump = true
+changelog_file = "CHANGELOG.md"
+changelog_incremental = true
+bump_message = "chore(release): v$new_version"
