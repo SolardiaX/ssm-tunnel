@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"ssm-tunnel/internal/auth"
@@ -11,6 +10,8 @@ import (
 	"ssm-tunnel/internal/rdp"
 	"ssm-tunnel/internal/state"
 	"ssm-tunnel/internal/tunnel"
+
+	"ssm-tunnel/internal/msg"
 )
 
 const scrambleTimeout = 30 * time.Second
@@ -52,12 +53,8 @@ func prepareRDP(ctx context.Context, t *config.Tunnel, id *auth.Identity, st *st
 	// Confirm once the first time it is enabled for a tunnel; after that no more dialogs, so users are not trained to click OK blindly.
 	// Changing the account name or groups requires confirming again (4.11).
 	if st.RDPNeedsConfirm(tid, user, t.RDP.Groups) {
-		c := Confirmation{
-			Title: "RDP credential provisioning: modifies an account on the instance",
-			Body: fmt.Sprintf("profile   %s (%s)\ninstance  %s (%s)\naccount   %s (created if missing, password reset if present)\ngroups    %s\n\n"+
-				"Do not enable this on domain-joined instances: the local rights granted may override stricter domain settings. Never use it on a domain controller.",
-				t.Profile, id.Account, t.Target, t.Region, user, strings.Join(t.RDP.Groups, ", ")),
-		}
+		c := msg.New("rdp.confirm", "profile", t.Profile, "account", id.Account, "instance", t.Target,
+			"region", t.Region, "user", user, "groups", t.RDP.Groups)
 		if h.Confirm == nil || !h.Confirm(ctx, c) {
 			warn("RDP credential provisioning not confirmed; skipping it this time, the tunnel is established as usual")
 			return nil
@@ -81,13 +78,13 @@ func (p *rdpPlan) provision(ctx context.Context, env *Env, tid string, h Hooks, 
 			st.Save(env.StateDir)
 		}
 		// Degrade instead of blocking: the tunnel stays usable (4.11).
-		h.emit(Event{Tunnel: p.tunnel, Level: Warn, Notify: true, Text: "RDP credential provisioning failed, the tunnel is still usable: " + err.Error()})
+		h.emit(Event{Tunnel: p.tunnel, Level: Warn, Notify: true, Msg: msg.New("rdp.provision_failed", "error", err.Error())})
 		return
 	}
 	// The log records only "set a password for account X", never the password itself.
 	env.Secrets.put(tid, p.user, pw)
 	publish(func(s *TunnelStatus) { s.RDPUser, s.RDPReady = p.user, true })
-	h.emit(Event{Tunnel: p.tunnel, Notify: true, Text: "Set a new password for " + p.user})
+	h.emit(Event{Tunnel: p.tunnel, Notify: true, Msg: msg.New("rdp.password_set", "user", p.user)})
 	if h.ShowSecret != nil {
 		h.ShowSecret(p.tunnel, p.user, pw)
 	}

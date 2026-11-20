@@ -36,15 +36,15 @@ func terminalHooks(t *config.Tunnel) core.Hooks {
 			ts := time.Now().Format("15:04:05")
 			switch e.Level {
 			case core.Warn:
-				fmt.Fprintf(os.Stderr, "%s  warning: %s\n", ts, e.Text)
+				fmt.Fprintf(os.Stderr, "%s  warning: %s\n", ts, e)
 			case core.Error:
-				fmt.Fprintf(os.Stderr, "%s  %s\n", ts, e.Text)
+				fmt.Fprintf(os.Stderr, "%s  %s\n", ts, e)
 			default:
-				fmt.Printf("%s  %s\n", ts, e.Text)
+				fmt.Printf("%s  %s\n", ts, e)
 			}
 		},
 		Confirm: func(_ context.Context, c core.Confirmation) bool {
-			fmt.Printf("\n%s\n%s\n", c.Title, c.Body)
+			fmt.Printf("\n%s\n%s\n", c, c.Part("body"))
 			ok, err := confirm("Confirm? [y/N] ")
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "warning:", err)

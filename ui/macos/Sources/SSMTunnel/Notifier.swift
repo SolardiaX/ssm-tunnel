@@ -1,40 +1,48 @@
 import Foundation
 import UserNotifications
 
-/// 系统通知（4.4）：只在需要用户知道或处理时通知，带建议的操作按钮。
+/// System notifications (4.4): only when the user needs to know or act, with a suggested action button.
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
-    /// 用户点了通知里的按钮：action 是 "login" 或 "force-connect"，tunnel 是隧道名。
-    var onAction: ((String, String) -> Void)?
+    /// The user clicked a notification button: action is "login", "force-connect" or "edit-config"; tunnel and profile as sent by the core.
+    var onAction: ((String, String, String) -> Void)?
     private var center: UNUserNotificationCenter?
 
     func setUp() {
-        // 不在 app 包里运行（比如 swift run）时，UNUserNotificationCenter 会直接崩溃。
+        // UNUserNotificationCenter crashes when not running from an app bundle (e.g. swift run).
         guard Bundle.main.bundleIdentifier != nil else { return }
         let c = UNUserNotificationCenter.current()
         c.delegate = self
         c.requestAuthorization(options: [.alert, .sound]) { _, _ in }
-        c.setNotificationCategories([
+        center = c
+        registerCategories()
+    }
+
+    /// Action button titles are part of the category: re-register them when the language changes.
+    func registerCategories() {
+        center?.setNotificationCategories([
             UNNotificationCategory(identifier: "login", actions: [
-                UNNotificationAction(identifier: "login", title: "重新登录", options: [.foreground]),
+                UNNotificationAction(identifier: "login", title: L("notify.action.login"), options: [.foreground]),
             ], intentIdentifiers: []),
             UNNotificationCategory(identifier: "force-connect", actions: [
-                UNNotificationAction(identifier: "force-connect", title: "仍然尝试连接"),
+                UNNotificationAction(identifier: "force-connect", title: L("notify.action.force_connect")),
+            ], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "edit-config", actions: [
+                UNNotificationAction(identifier: "edit-config", title: L("notify.action.edit_config"), options: [.foreground]),
             ], intentIdentifiers: []),
         ])
-        center = c
     }
 
     func post(_ e: NotifyEvent) {
         guard let center else {
-            NSLog("通知：%@ %@", e.tunnel ?? "", e.text)
+            NSLog("notification: %@ %@", e.tunnel ?? "", e.msg.full)
             return
         }
         let c = UNMutableNotificationContent()
-        let lines = e.text.split(separator: "\n", maxSplits: 1).map(String.init)
-        c.title = [lines.first ?? "", e.tunnel ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-        c.body = lines.count > 1 ? lines[1] : ""
+        // Title: the translated message and the tunnel; body: the untranslated detail (AWS error etc.), if any.
+        c.title = [e.msg.text, e.tunnel ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        c.body = e.msg.detail ?? ""
         if let a = e.action, !a.isEmpty { c.categoryIdentifier = a }
-        c.userInfo = ["tunnel": e.tunnel ?? "", "action": e.action ?? ""]
+        c.userInfo = ["tunnel": e.tunnel ?? "", "profile": e.profile ?? "", "action": e.action ?? ""]
         center.add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
     }
 
@@ -47,8 +55,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                                 withCompletionHandler done: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
         let tunnel = info["tunnel"] as? String ?? ""
-        if response.actionIdentifier == "login" || response.actionIdentifier == "force-connect" {
-            DispatchQueue.main.async { self.onAction?(response.actionIdentifier, tunnel) }
+        let profile = info["profile"] as? String ?? ""
+        if ["login", "force-connect", "edit-config"].contains(response.actionIdentifier) {
+            DispatchQueue.main.async { self.onAction?(response.actionIdentifier, tunnel, profile) }
         }
         done()
     }

@@ -23,6 +23,8 @@ import (
 	"ssm-tunnel/internal/session"
 	"ssm-tunnel/internal/state"
 	"ssm-tunnel/internal/tunnel"
+
+	"ssm-tunnel/internal/msg"
 )
 
 // Env is the process-wide environment.
@@ -65,10 +67,14 @@ type UsageError struct{ Err error }
 func (e *UsageError) Error() string { return e.Err.Error() }
 func (e *UsageError) Unwrap() error { return e.Err }
 
-// NeedsForce reports that the preflight check failed; the caller can retry with Force after the user confirms.
-type NeedsForce struct{ Msg string }
+// Message implements msg.Messager.
+func (e *UsageError) Message() msg.M { return msg.From(e.Err) }
 
-func (e *NeedsForce) Error() string { return e.Msg }
+// NeedsForce reports that the preflight check failed; the caller can retry with Force after the user confirms.
+type NeedsForce struct{ Msg msg.M }
+
+func (e *NeedsForce) Error() string  { return e.Msg.String() }
+func (e *NeedsForce) Message() msg.M { return e.Msg }
 
 // Connect establishes a tunnel and runs it until it ends (the full flow of 4.5): credentials -> PingStatus preflight ->
 // startup cleanup -> dual-stack listen -> StartSession -> plugin -> accept connections. Retryable failures are rebuilt
@@ -85,16 +91,20 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 		statusMu.Unlock()
 		h.emit(Event{Tunnel: t.Name, Status: &s})
 	}
-	say := func(lv Level, notify bool, format string, a ...any) {
-		h.emit(Event{Tunnel: t.Name, Level: lv, Notify: notify, Text: fmt.Sprintf(format, a...)})
+	// say logs diagnostic English; tell emits a message the user sees.
+	say := func(lv Level, format string, a ...any) {
+		h.emit(Event{Tunnel: t.Name, Level: lv, Text: fmt.Sprintf(format, a...)})
+	}
+	tell := func(lv Level, notify bool, m msg.M) {
+		h.emit(Event{Tunnel: t.Name, Level: lv, Notify: notify, Msg: m})
 	}
 	fail := func(r tunnel.Reason, err error) (tunnel.Reason, error) {
 		publish(func(s *TunnelStatus) {
-			s.State, s.Reason, s.LastError = stateFor(r), r.String(), err.Error()
+			s.State, s.Reason, s.LastError = stateFor(r), r.Code(), msg.FromPtr(err)
 		})
 		var nf *NeedsForce
 		if !errors.As(err, &nf) { // the caller decides how to present NeedsForce (CLI suggests --force, the UI offers "Connect anyway")
-			e := Event{Tunnel: t.Name, Level: Error, Notify: true, Text: err.Error()}
+			e := Event{Tunnel: t.Name, Level: Error, Notify: true, Msg: msg.From(err)}
 			if r == tunnel.ReasonCredentials {
 				e.Action = "login" // attach a "Sign in again" button to the notification (5.4)
 			}
@@ -105,17 +115,17 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 	publish(func(*TunnelStatus) {})
 
 	if t.SSH != nil && t.SSH.OSUser == "" {
-		return fail(tunnel.ReasonNone, &UsageError{fmt.Errorf("tunnel %s has no ssh.os_user, which is required to push the public key; set it in config.yaml", t.Name)})
+		return fail(tunnel.ReasonNone, &UsageError{msg.Errorf("tunnel.no_os_user", "tunnel", t.Name)})
 	}
 	prof, ok := auth.Find(env.Profiles, t.Profile)
 	if !ok {
-		return fail(tunnel.ReasonNone, &UsageError{fmt.Errorf("profile %q not found in ~/.aws/config", t.Profile)})
+		return fail(tunnel.ReasonNone, &UsageError{msg.Errorf("profile.not_found", "profile", t.Profile)})
 	}
 
 	// Step 1: check credentials.
 	id, err := auth.CheckIdentity(ctx, prof)
 	if err != nil {
-		return fail(tunnel.ReasonCredentials, fmt.Errorf("credentials for %s are invalid, sign in again: %w", t.Profile, err))
+		return fail(tunnel.ReasonCredentials, &CredentialsError{Profile: t.Profile, Err: err})
 	}
 	if h.OnIdentity != nil {
 		h.OnIdentity(t.Profile, id)
@@ -130,22 +140,22 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 	ping, err := session.CheckPing(ctx, ssmc, t.Target)
 	if err != nil {
 		if r := tunnel.Classify(err); r == tunnel.ReasonAccessDenied || r == tunnel.ReasonCredentials {
-			return fail(r, fmt.Errorf("query instance status: %w", err))
+			return fail(r, msg.Wrap(err, "instance.query_failed"))
 		}
-		say(Warn, false, "Failed to query instance status, trying to connect anyway: %v", err)
-	} else if msg := ping.Explain(t.Region); msg != "" {
+		say(Warn, "failed to query instance status, trying to connect anyway: %v", err)
+	} else if why := ping.Explain(t.Region); !why.IsZero() {
 		// This only gives a clearer hint up front, not a guarantee: offer "Connect anyway" instead of blocking the user.
 		if !opts.Force {
-			return fail(tunnel.ReasonTargetNotConnected, &NeedsForce{msg})
+			return fail(tunnel.ReasonTargetNotConnected, &NeedsForce{why})
 		}
-		say(Warn, false, "%s; trying to connect anyway", msg)
+		say(Warn, "%s; trying to connect anyway", why)
 	}
 	oldAgent := ping != nil && (discovery.Instance{AgentVersion: ping.AgentVersion}).OldAgent()
 
 	StartupCleanup(ctx, env.StateDir, h)
 	st, _ := state.Load(env.StateDir)
 	if oldAgent && st.MarkShown("old-agent/"+t.Target, time.Now()) {
-		say(Warn, true, "This instance runs an old SSM Agent that supports only one connection at a time; multiple terminals or RDP reconnects may fail")
+		tell(Warn, true, msg.New("tunnel.old_agent"))
 		st.Save(env.StateDir)
 	}
 	plan := prepareRDP(ctx, t, id, st, env.StateDir,
@@ -186,10 +196,10 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 			}
 			// The session ID must be written to the state file: on SIGKILL TerminateSession never runs, and the next start cleans up using it (4.5).
 			if err := state.WritePID(env.StateDir, rec); err != nil {
-				say(Warn, false, "Failed to write process record: %v", err)
+				say(Warn, "Failed to write process record: %v", err)
 			}
 		},
-		OnEvent: func(e tunnel.Event) { tunnelEvent(e, say, publish) },
+		OnEvent: func(e tunnel.Event) { tunnelEvent(e, say, tell, publish) },
 		Log:     env.Log,
 	}
 	if t.SSH != nil {
@@ -200,7 +210,7 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 		deps.PushKey = push.Ensure
 	}
 
-	say(Info, false, "%s  %s · %s (%s)", t.Target, t.Region, t.Profile, id.Account)
+	say(Info, "%s  %s · %s (%s)", t.Target, t.Region, t.Profile, id.Account)
 
 	// Probe the current tunnel on wake from sleep or network change (4.12, 4.13): if it is dead, end it and let the retry rebuild it.
 	var curMu sync.Mutex
@@ -229,7 +239,7 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 			return
 		}
 		r := prober.Check(wctx)
-		say(Info, false, "%s, checking tunnel: %s", k, r.Reason)
+		say(Info, "%s, checking tunnel: %s", k, r.Reason)
 		if r.Dead {
 			tn.Stop(tunnel.ReasonPluginDied)
 		}
@@ -244,11 +254,11 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 		connects++
 		port := tn.PluginPort()
 		if connects > 1 {
-			say(Info, false, "Reconnected · plugin port %d", port)
+			say(Info, "Reconnected · plugin port %d", port)
 		} else {
-			say(Info, false, "Listening on 127.0.0.1:%d and [::1]:%d · plugin port %d", t.LocalPort, t.LocalPort, port)
+			say(Info, "Listening on 127.0.0.1:%d and [::1]:%d · plugin port %d", t.LocalPort, t.LocalPort, port)
 		}
-		publish(func(s *TunnelStatus) { s.State, s.PluginPort, s.Reason, s.LastError = "connected", port, "", "" })
+		publish(func(s *TunnelStatus) { s.State, s.PluginPort, s.Reason, s.LastError = "connected", port, "", nil })
 		if connects > 1 {
 			return
 		}
@@ -258,8 +268,8 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 		}
 	}
 	onRetry := func(e tunnel.RetryEvent) {
-		publish(func(s *TunnelStatus) { s.State, s.Reason = "retrying", e.Reason.String() })
-		say(Warn, false, "%s, retrying in %d s (attempt %d/%d)", e.Reason, int(e.Delay.Round(time.Second).Seconds()), e.Attempt, tunnel.MaxRetries)
+		publish(func(s *TunnelStatus) { s.State, s.Reason = "retrying", e.Reason.Code() })
+		say(Warn, "%s, retrying in %d s (attempt %d/%d)", e.Reason, int(e.Delay.Round(time.Second).Seconds()), e.Attempt, tunnel.MaxRetries)
 	}
 	r, err := tunnel.DefaultRetry().Run(ctx, func() *tunnel.Tunnel { return tunnel.New(topts, deps) }, onConnected, onRetry)
 	stopWatch()
@@ -270,28 +280,31 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 	}
 	publish(func(s *TunnelStatus) {
 		s.State, s.Active, s.PluginPort, s.RDPReady = stateFor(r), 0, 0, false
-		s.Reason = r.String()
-		if err != nil {
-			s.LastError = err.Error()
-		}
+		s.Reason = r.Code()
+		s.LastError = msg.FromPtr(err)
 	})
 	if r.IsError() {
-		say(Error, true, "%s", errText(r, err))
+		tell(Error, true, endMsg(r, err))
 	} else if r != tunnel.ReasonUserStop && r != tunnel.ReasonShutdown {
 		// A local idle disconnect is expected by the user, so no notification by default (notify_on_idle). A server-side idle
 		// disconnect is often surprising (even idle_timeout 0 cannot prevent it): always notify and hint at raising the server timeout (4.7).
 		notify := r == tunnel.ReasonServerIdle || (r == tunnel.ReasonIdle && cfg.Defaults.NotifyOnIdle)
-		say(Info, notify, "%s", r)
+		tell(Info, notify, r.Msg())
 	}
 	return r, err
 }
 
-func errText(r tunnel.Reason, err error) string {
-	msg := r.String()
-	if err != nil && !strings.Contains(err.Error(), msg) {
-		msg += ": " + err.Error()
+// endMsg is the notification for a session that ended with an error: the error's own message if it has one,
+// otherwise the reason with the error as detail.
+func endMsg(r tunnel.Reason, err error) msg.M {
+	if m := msg.From(err); !m.IsZero() && m.Key != msg.KeyError {
+		return m
 	}
-	return msg
+	m := r.Msg()
+	if err != nil && err.Error() != r.String() {
+		m = msg.New(m.Key, "error", err.Error())
+	}
+	return m
 }
 
 // stateFor maps the end reason to the menu state (4.4). Local and server-side idle disconnects are shown differently (4.7).
@@ -309,27 +322,27 @@ func stateFor(r tunnel.Reason) string {
 	return "error"
 }
 
-func tunnelEvent(e tunnel.Event, say func(Level, bool, string, ...any), publish func(func(*TunnelStatus))) {
+func tunnelEvent(e tunnel.Event, say func(Level, string, ...any), tell func(Level, bool, msg.M), publish func(func(*TunnelStatus))) {
 	switch e.Kind {
 	case tunnel.EventConnected:
 		// The session ID is not a secret: log it so it can be matched with StartSession / TerminateSession in CloudTrail.
-		say(Info, false, "SSM session %s established", e.SessionID)
+		say(Info, "SSM session %s established", e.SessionID)
 	case tunnel.EventKeyPushed:
-		say(Info, false, "New connection · public key ready %s (connections within 45 s reuse the same push)", e.Fingerprint)
+		say(Info, "New connection · public key ready %s (connections within 45 s reuse the same push)", e.Fingerprint)
 		now := time.Now().Format(time.RFC3339)
 		publish(func(s *TunnelStatus) { s.LastKeyPush = now })
 	case tunnel.EventKeyPushFailed:
 		// Report the specific cause of a key push failure, rather than leaving the user with just Permission denied (publickey) (4.6).
-		say(Error, true, "Public key push failed, closed this connection: %v", e.Err)
+		tell(Error, true, msg.New("tunnel.key_push_failed", "error", e.Err.Error()))
 	case tunnel.EventConnOpened:
 		publish(func(s *TunnelStatus) { s.Active = e.Active })
 	case tunnel.EventConnClosed:
 		publish(func(s *TunnelStatus) { s.Active = e.Active })
-		say(Info, false, "Connection closed · %d active", e.Active)
+		say(Info, "Connection closed · %d active", e.Active)
 	case tunnel.EventDialFailed:
-		say(Warn, false, "Cannot reach the plugin port: %v", e.Err)
+		say(Warn, "Cannot reach the plugin port: %v", e.Err)
 	case tunnel.EventSessionChanged:
-		say(Info, false, "Plugin rebuilt session %s", e.SessionID)
+		say(Info, "Plugin rebuilt session %s", e.SessionID)
 	}
 }
 

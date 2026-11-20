@@ -19,6 +19,8 @@ import (
 	"ssm-tunnel/internal/sshconfig"
 	"ssm-tunnel/internal/sshkey"
 	"ssm-tunnel/internal/state"
+
+	"ssm-tunnel/internal/msg"
 )
 
 // WithStateLock runs f under the shared state lock (4.9).
@@ -110,8 +112,8 @@ func maybeAutoRotate(stateDir string, store *sshkey.Store, every time.Duration, 
 		k, err := store.Rotate(KeyComment())
 		if err == nil {
 			RecordKey(stateDir, k)
-			h.emit(Event{Tunnel: tunnel, Level: Warn, Notify: true, Text: fmt.Sprintf(
-				"Key is %d days old and was rotated automatically (new fingerprint %s); tools that imported the private key (such as Termius) need to re-import it", int(every.Hours()/24), k.Fingerprint)})
+			h.emit(Event{Tunnel: tunnel, Level: Warn, Notify: true, Msg: msg.New("key.auto_rotated",
+				"days", int(every.Hours()/24), "fingerprint", k.Fingerprint)})
 		}
 		return err
 	})

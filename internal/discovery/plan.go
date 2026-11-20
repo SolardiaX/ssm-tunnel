@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"ssm-tunnel/internal/config"
+
+	"ssm-tunnel/internal/msg"
 )
 
 // Candidate is one instance from a scan plus the tunnel config generated for it.
@@ -19,7 +21,17 @@ type Candidate struct {
 	// Writable is false when the candidate is not written, e.g. not registered with SSM (no platform
 	// info, so the port and user name cannot be decided).
 	Writable bool
-	Note     string
+	// Notes are shown next to the candidate (not registered, Windows, no user name, old agent).
+	Notes []msg.M
+}
+
+// NoteText is the notes in English, for the CLI.
+func (c Candidate) NoteText() string {
+	s := make([]string, len(c.Notes))
+	for i, n := range c.Notes {
+		s[i] = n.String()
+	}
+	return strings.Join(s, "; ")
 }
 
 // Plan is the write plan for one scan.
@@ -85,12 +97,12 @@ func Build(cfg *config.Config, profile string, regions []string, found []Instanc
 		c := Candidate{Instance: inst}
 		if t, ok := byTarget[inst.ID]; ok {
 			c.Existing = t
-			c.Note = fmt.Sprintf("already in %s / %s", t.Profile, t.Name)
+			c.Notes = append(c.Notes, msg.New("scan.note.existing", "where", t.Profile+" / "+t.Name))
 			p.Candidates = append(p.Candidates, c)
 			continue
 		}
 		if !inst.Registered {
-			c.Note = "not registered with SSM"
+			c.Notes = append(c.Notes, msg.New("scan.note.not_registered"))
 			p.Candidates = append(p.Candidates, c)
 			continue
 		}
@@ -108,17 +120,17 @@ func Build(cfg *config.Config, profile string, regions []string, found []Instanc
 			// Windows gets neither block: no public key push is needed, and RDP credential provisioning
 			// must be enabled manually by the user (4.3, 4.11).
 			c.Tunnel.RemotePort = 3389
-			c.Note = "Windows: RDP credentials come from the instance's own accounts, or enable rdp.provision_account manually"
+			c.Notes = append(c.Notes, msg.New("scan.note.windows"))
 		} else {
 			c.Tunnel.RemotePort = 22
 			c.Tunnel.SSH = true
 			c.Tunnel.OSUser = defaultUser(inst.PlatformName)
 			if c.Tunnel.OSUser == "" {
-				c.Note = "could not infer the login user name; set ssh.os_user in the config before connecting"
+				c.Notes = append(c.Notes, msg.New("scan.note.no_user"))
 			}
 		}
 		if inst.OldAgent() {
-			c.Note = strings.TrimPrefix(c.Note+"; SSM Agent is older than "+MinMultiplexAgent+", only a single connection is supported", "; ")
+			c.Notes = append(c.Notes, msg.New("scan.note.old_agent", "version", MinMultiplexAgent))
 		}
 		p.Candidates = append(p.Candidates, c)
 	}

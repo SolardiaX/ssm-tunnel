@@ -28,6 +28,8 @@ import (
 	"ssm-tunnel/internal/rdp"
 	"ssm-tunnel/internal/state"
 	"ssm-tunnel/internal/tunnel"
+
+	"ssm-tunnel/internal/msg"
 )
 
 // DisconnectTimeout caps how long a disconnect waits for wrap-up (TerminateSession, RDP password invalidation).
@@ -276,7 +278,7 @@ func (m *Manager) onConfigEvent(e config.Event) {
 		m.mu.Lock()
 		m.cfgErr = e.Err
 		m.mu.Unlock()
-		m.hooks.emit(Event{Level: Error, Notify: true, Text: "Config has errors, still using the previous config:\n" + e.Err.Error()})
+		m.hooks.emit(Event{Level: Error, Notify: true, Action: "edit-config", Msg: msg.New("config.invalid", "error", e.Err.Error())})
 		return
 	}
 	m.mu.Lock()
@@ -295,8 +297,8 @@ func (m *Manager) onConfigEvent(e config.Event) {
 			m.Disconnect(c.New.Name, c.New.ID().String())
 		}
 		if c.Renamed {
-			m.hooks.emit(Event{Tunnel: c.New.Name, Level: Warn, Notify: true, Text: fmt.Sprintf(
-				"%s renamed to %s: the SSH alias changes too, so targets saved in VS Code, scripts or tools will stop working", c.Old.Name, c.New.Name)})
+			m.hooks.emit(Event{Tunnel: c.New.Name, Level: Warn, Notify: true,
+				Msg: msg.New("tunnel.renamed", "old", c.Old.Name, "new", c.New.Name)})
 		}
 	}
 	if e.Diff.SSHConfigAffected {
@@ -305,7 +307,8 @@ func (m *Manager) onConfigEvent(e config.Event) {
 	if len(e.Diff.Added) > 0 {
 		m.refreshLoggedIn() // newly added tunnels have no instance state yet
 	}
-	m.hooks.emit(Event{Notify: true, Text: "Config reloaded: " + e.Diff.Summary()})
+	m.hooks.emit(Event{Notify: true, Msg: msg.New("config.reloaded",
+		"added", len(e.Diff.Added), "changed", len(e.Diff.Changed), "removed", len(e.Diff.Removed))})
 	m.emitAll()
 }
 
@@ -321,10 +324,13 @@ type Account struct {
 	Profile   string `json:"profile"`
 	Kind      string `json:"kind"`
 	Allowed   bool   `json:"allowed"`
-	Reason    string `json:"reason,omitempty"`
+	Reason    *msg.M `json:"reason,omitempty"` // why the profile is not allowed
 	LoggedIn  bool   `json:"loggedIn"`
 	AccountID string `json:"accountId,omitempty"`
-	ExpiresIn string `json:"expiresIn,omitempty"`
+	// ExpiresAt is when the credentials expire (RFC 3339); empty when they don't expire. The UI shows the time left.
+	ExpiresAt string `json:"expiresAt,omitempty"`
+	// Expired means the last known credentials have expired (the account row asks to sign in again).
+	Expired bool `json:"expired,omitempty"`
 	// InConfig means config.yaml uses this profile. The UI's accounts section shows only these; the rest go under "Other profiles".
 	InConfig bool `json:"inConfig"`
 }
@@ -357,7 +363,7 @@ type KeyInfo struct {
 // ConfigInfo is the config file path and error.
 type ConfigInfo struct {
 	Path  string `json:"path"`
-	Error string `json:"error,omitempty"`
+	Error *msg.M `json:"error,omitempty"`
 }
 
 // Snapshot returns the current state.
@@ -383,7 +389,7 @@ func (m *Manager) Snapshot() Snapshot {
 	snap := Snapshot{AutoLogin: st.AutoLogin, Plugin: m.env.PluginPath, Config: ConfigInfo{Path: m.cfgPath},
 		Accounts: []Account{}, Tunnels: []TunnelStatus{}, Groups: []Group{}}
 	if cfgErr != nil {
-		snap.Config.Error = cfgErr.Error()
+		snap.Config.Error = msg.FromPtr(cfgErr)
 	}
 	now := time.Now()
 	used := map[string]bool{}
@@ -391,9 +397,14 @@ func (m *Manager) Snapshot() Snapshot {
 		used[p.Name] = true
 	}
 	for _, p := range m.env.Profiles {
-		a := Account{Profile: p.Name, Kind: string(p.Kind), Allowed: p.Allowed, Reason: p.Reason, InConfig: used[p.Name]}
+		a := Account{Profile: p.Name, Kind: string(p.Kind), Allowed: p.Allowed, Reason: p.Reason.Ptr(), InConfig: used[p.Name]}
 		if id, ok := ids[p.Name]; ok {
-			a.LoggedIn, a.AccountID, a.ExpiresIn = true, id.Account, id.ExpiresIn(now)
+			a.LoggedIn, a.AccountID = true, id.Account
+			if id.CanExpire && !id.Expires.IsZero() {
+				a.ExpiresAt = id.Expires.UTC().Format(time.RFC3339)
+				a.Expired = !now.Before(id.Expires)
+				a.LoggedIn = !a.Expired
+			}
 		}
 		snap.Accounts = append(snap.Accounts, a)
 	}
@@ -439,7 +450,7 @@ func (m *Manager) tunnelByID(id string) (*config.Config, *config.Tunnel, error) 
 		}
 	}
 	// Accept only IDs of tunnels already in the config; never trust any value sent by the UI (5.4).
-	return nil, nil, &UsageError{fmt.Errorf("no tunnel with ID %q in the config", id)}
+	return nil, nil, &UsageError{msg.Errorf("tunnel.not_found", "id", id)}
 }
 
 // Connect establishes a tunnel in the background. Returns immediately if it is already running.
@@ -483,7 +494,7 @@ func (m *Manager) Connect(id string, opts ConnectOptions) error {
 		switch {
 		case errors.As(err, &nf):
 			// PingStatus is a cached value: the prompt must offer "Connect anyway" instead of blocking the user (4.5).
-			m.hooks.emit(Event{Tunnel: t.Name, Level: Warn, Notify: true, Action: "force-connect", Text: nf.Msg})
+			m.hooks.emit(Event{Tunnel: t.Name, Level: Warn, Notify: true, Action: "force-connect", Msg: nf.Msg})
 		}
 		if reason == tunnel.ReasonAccessDenied {
 			// Remember the first AccessDenied failure; from then on the menu shows "Not authorized" directly (4.5).
@@ -564,10 +575,10 @@ func (m *Manager) Info(id string) (*connectinfo.Info, error) {
 func (m *Manager) Login(ctx context.Context, profile string, force bool) (*auth.Identity, error) {
 	p, ok := auth.Find(m.env.Profiles, profile)
 	if !ok {
-		return nil, &UsageError{fmt.Errorf("no profile %q", profile)}
+		return nil, &UsageError{msg.Errorf("profile.not_found", "profile", profile)}
 	}
 	if !p.Allowed {
-		return nil, &UsageError{fmt.Errorf("profile %q is unavailable: %s", p.Name, p.Reason)}
+		return nil, &UsageError{msg.Errorf("profile.unavailable", "profile", p.Name, "reason", p.Reason)}
 	}
 	var id *auth.Identity
 	var err error
@@ -620,34 +631,51 @@ func (m *Manager) Logout(profile string) {
 	rememberLogin(m.env.StateDir, profile, false)
 }
 
+// rawMap turns error texts keyed by region or profile into messages.
+func rawMap(m map[string]string) map[string]msg.M {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]msg.M, len(m))
+	for k, v := range m {
+		out[k] = msg.New(msg.KeyError, "error", v)
+	}
+	return out
+}
+
+// notesExcept drops notes the UI shows another way (an existing tunnel has its own column).
+func notesExcept(notes []msg.M, key string) []msg.M {
+	return slices.DeleteFunc(slices.Clone(notes), func(m msg.M) bool { return m.Key == key })
+}
+
 // ScanView is the scan result shown to the UI (scan confirmation dialog, 4.3).
 type ScanView struct {
-	ScanID     string            `json:"scanId"`
-	Profile    string            `json:"profile"`
-	Regions    []string          `json:"regions"`
-	AllRegions bool              `json:"allRegions"`           // scanned all enabled regions of the account
-	Skipped    []string          `json:"skipped,omitempty"`    // regions silently skipped for lack of access
-	RegionNote string            `json:"regionNote,omitempty"` // e.g. the note when ec2:DescribeRegions permission is missing
-	NewRegions []string          `json:"newRegions,omitempty"` // regions newly recorded for this profile on write
-	Failed     map[string]string `json:"failed,omitempty"`
-	Candidates []CandidateView   `json:"candidates"`
-	Gone       []string          `json:"gone,omitempty"` // IDs of tunnels whose instance no longer exists
+	ScanID     string           `json:"scanId"`
+	Profile    string           `json:"profile"`
+	Regions    []string         `json:"regions"`
+	AllRegions bool             `json:"allRegions"`           // scanned all enabled regions of the account
+	Skipped    []string         `json:"skipped,omitempty"`    // regions silently skipped for lack of access
+	RegionNote *msg.M           `json:"regionNote,omitempty"` // e.g. the note when ec2:DescribeRegions permission is missing
+	NewRegions []string         `json:"newRegions,omitempty"` // regions newly recorded for this profile on write
+	Failed     map[string]msg.M `json:"failed,omitempty"`
+	Candidates []CandidateView  `json:"candidates"`
+	Gone       []string         `json:"gone,omitempty"` // IDs of tunnels whose instance no longer exists
 }
 
 // CandidateView is one row in the scan confirmation dialog. The Name tag is for display only and always shown with the instance ID (4.3).
 type CandidateView struct {
-	InstanceID string `json:"instanceId"`
-	Region     string `json:"region"`
-	Label      string `json:"label"`
-	Platform   string `json:"platform"`
-	PingStatus string `json:"pingStatus,omitempty"`
-	Name       string `json:"name,omitempty"`
-	RemotePort int    `json:"remotePort,omitempty"`
-	OSUser     string `json:"osUser,omitempty"`
-	LocalPort  int    `json:"localPort,omitempty"`
-	Writable   bool   `json:"writable"`
-	Existing   string `json:"existing,omitempty"`
-	Note       string `json:"note,omitempty"`
+	InstanceID string  `json:"instanceId"`
+	Region     string  `json:"region"`
+	Label      string  `json:"label"`
+	Platform   string  `json:"platform"`
+	PingStatus string  `json:"pingStatus,omitempty"`
+	Name       string  `json:"name,omitempty"`
+	RemotePort int     `json:"remotePort,omitempty"`
+	OSUser     string  `json:"osUser,omitempty"`
+	LocalPort  int     `json:"localPort,omitempty"`
+	Writable   bool    `json:"writable"`
+	Existing   string  `json:"existing,omitempty"`
+	Notes      []msg.M `json:"notes,omitempty"`
 }
 
 // Scan scans for instances and keeps the result in core until the user confirms and writes it with ScanID.
@@ -668,8 +696,8 @@ func (m *Manager) Scan(ctx context.Context, profile string, opts ScanOptions) (*
 	m.mu.Lock()
 	m.scans = map[string]*ScanResult{sid: res} // keep only the latest one
 	m.mu.Unlock()
-	v := &ScanView{ScanID: sid, Profile: profile, Regions: res.Regions, Failed: res.Failed,
-		AllRegions: res.AllRegions, Skipped: res.Skipped, RegionNote: res.RegionNote, Candidates: []CandidateView{}}
+	v := &ScanView{ScanID: sid, Profile: profile, Regions: res.Regions, Failed: rawMap(res.Failed),
+		AllRegions: res.AllRegions, Skipped: res.Skipped, RegionNote: res.RegionNote.Ptr(), Candidates: []CandidateView{}}
 	have := map[string]bool{}
 	for _, r := range configuredRegions(cfg, profile) {
 		have[r] = true
@@ -683,7 +711,7 @@ func (m *Manager) Scan(ctx context.Context, profile string, opts ScanOptions) (*
 	sort.Strings(v.NewRegions)
 	for _, c := range res.Plan.Candidates {
 		cv := CandidateView{InstanceID: c.Instance.ID, Region: c.Instance.Region, Label: c.Instance.Name, Platform: strings.TrimSpace(c.Instance.PlatformName + " " + c.Instance.PlatformVer),
-			PingStatus: c.Instance.PingStatus, Writable: c.Writable && c.Existing == nil, Note: c.Note}
+			PingStatus: c.Instance.PingStatus, Writable: c.Writable && c.Existing == nil, Notes: notesExcept(c.Notes, "scan.note.existing")}
 		if c.Existing != nil {
 			cv.Existing = c.Existing.Profile + " / " + c.Existing.Name
 		} else if c.Writable {
@@ -703,7 +731,7 @@ func (m *Manager) Apply(scanID string, instanceIDs []string) (int, error) {
 	res := m.scans[scanID]
 	m.mu.Unlock()
 	if res == nil {
-		return 0, &UsageError{errors.New("scan result expired, scan again")}
+		return 0, &UsageError{msg.Errorf("scan.expired")}
 	}
 	sel := map[string]bool{}
 	for _, id := range instanceIDs {
@@ -752,7 +780,7 @@ func (m *Manager) Settings(key, value string) error {
 func (m *Manager) CopySecret(id string) error {
 	_, pw, ok := m.env.Secrets.Get(id)
 	if !ok {
-		return &UsageError{errors.New("this tunnel has no RDP password to copy")}
+		return &UsageError{msg.Errorf("rdp.no_password")}
 	}
 	return m.clipboard.WriteSecret(pw)
 }
@@ -765,22 +793,22 @@ type SelfCheck struct {
 	Plugin        string `json:"plugin"`
 	PluginVersion string `json:"pluginVersion,omitempty"`
 	// TestedVersion is the verified plugin version (the one bundled with the app); the UI's About marks it "Verified" based on this.
-	TestedVersion string   `json:"testedVersion"`
-	Warnings      []string `json:"warnings,omitempty"`
+	TestedVersion string  `json:"testedVersion"`
+	Warnings      []msg.M `json:"warnings,omitempty"`
 }
 
 // Check runs the startup self-check.
 func (m *Manager) Check(ctx context.Context) SelfCheck {
 	sc := SelfCheck{Plugin: m.env.PluginPath, TestedVersion: plugin.TestedVersion}
 	if v, err := plugin.Version(ctx, m.env.PluginPath); err != nil {
-		sc.Warnings = append(sc.Warnings, err.Error())
+		sc.Warnings = append(sc.Warnings, msg.From(err))
 	} else {
 		sc.PluginVersion = v
 		if v != plugin.TestedVersion {
-			sc.Warnings = append(sc.Warnings, fmt.Sprintf("plugin version %s is not verified (verified: %s)", v, plugin.TestedVersion))
+			sc.Warnings = append(sc.Warnings, msg.New("check.plugin_unverified", "version", v, "tested", plugin.TestedVersion))
 		}
 	}
-	if w := awsFilesMismatch(m.env.StateDir); w != "" {
+	if w := awsFilesMismatch(m.env.StateDir); !w.IsZero() {
 		sc.Warnings = append(sc.Warnings, w)
 	}
 	return sc
@@ -788,18 +816,17 @@ func (m *Manager) Check(ctx context.Context) SelfCheck {
 
 // awsFilesMismatch compares the AWS config files recorded by the command line with the ones this process reads.
 // The UI app is launched from Finder or a login item and does not inherit shell environment variables such as AWS_CONFIG_FILE.
-func awsFilesMismatch(stateDir string) string {
+func awsFilesMismatch(stateDir string) msg.M {
 	st, _ := state.Load(stateDir)
 	cli := st.CLIAWSFiles
 	if cli == nil {
-		return ""
+		return msg.M{}
 	}
 	mine, err := auth.DefaultFiles()
 	if err != nil || (mine.Config == cli.Config && mine.Credentials == cli.Credentials) {
-		return ""
+		return msg.M{}
 	}
-	return fmt.Sprintf("The command line uses AWS config %s but the app reads %s (the app does not inherit shell environment variables such as AWS_CONFIG_FILE); they may see different profiles",
-		cli.Config, mine.Config)
+	return msg.New("check.aws_files_mismatch", "cli", cli.Config, "app", mine.Config)
 }
 
 func rememberLogin(stateDir, profile string, remember bool) {
@@ -826,14 +853,14 @@ type HostKeyEntry struct {
 
 // HostKeyView is the preview or result of clearing host key entries (4.6).
 type HostKeyView struct {
-	Path    string            `json:"path"`
-	Entries []HostKeyEntry    `json:"entries"`
-	Hashed  int               `json:"hashed"`            // hashed entries whose owner cannot be determined; the user is told to handle them manually
-	Skipped map[string]string `json:"skipped,omitempty"` // profiles that could not be scanned for stale
-	Backup  string            `json:"backup,omitempty"`  // only present after an actual removal
+	Path    string           `json:"path"`
+	Entries []HostKeyEntry   `json:"entries"`
+	Hashed  int              `json:"hashed"`            // hashed entries whose owner cannot be determined; the user is told to handle them manually
+	Skipped map[string]msg.M `json:"skipped,omitempty"` // profiles that could not be scanned for stale
+	Backup  string           `json:"backup,omitempty"`  // only present after an actual removal
 }
 
-func (m *Manager) hostKeyTargets(ctx context.Context, scope HostKeyScope, id string) ([]string, map[string]string, error) {
+func (m *Manager) hostKeyTargets(ctx context.Context, scope HostKeyScope, id string) ([]string, map[string]msg.M, error) {
 	cfg := m.config()
 	var t *config.Tunnel
 	if scope == ScopeTunnel {
@@ -845,7 +872,7 @@ func (m *Manager) hostKeyTargets(ctx context.Context, scope HostKeyScope, id str
 	return HostKeyTargets(ctx, m.env, cfg, scope, t)
 }
 
-func hostKeyView(plan *knownhostsPlan, path string, skipped map[string]string) *HostKeyView {
+func hostKeyView(plan *knownhostsPlan, path string, skipped map[string]msg.M) *HostKeyView {
 	v := &HostKeyView{Path: path, Skipped: skipped, Entries: []HostKeyEntry{}}
 	if plan != nil {
 		v.Hashed = plan.Hashed

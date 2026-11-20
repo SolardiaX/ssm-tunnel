@@ -1,21 +1,22 @@
 import Foundation
 
-/// RPC 错误（-32000 段的业务错误，message 是给用户看的一句话）。
+/// An RPC error. `message` is English; `msg` is the translatable message from `error.data` when the core sent one.
 struct RPCError: Error, LocalizedError {
     var code: Int
     var message: String
-    var errorDescription: String? { message }
+    var msg: Msg?
+    var errorDescription: String? { msg?.full ?? message }
 }
 
-/// 以子进程方式运行 `ssmt serve --stdio`，通过 stdin/stdout 交换每行一条的 JSON-RPC 2.0 消息（5.4）。
-/// 不监听任何 socket。界面退出时管道关闭，core 断开所有隧道后退出（core 生命周期跟随界面）。
+/// Runs `ssmt serve --stdio` as a child process and exchanges newline-delimited JSON-RPC 2.0 over stdin/stdout (5.4).
+/// No sockets. When the UI exits the pipe closes and the core disconnects every tunnel and exits (its lifetime follows the UI).
 final class CoreClient {
     static let protocolVersion = 1
-    /// profile 的凭证无效或过期（docs/rpc-protocol.md 的错误码）。
+    /// The profile's credentials are invalid or expired (error codes in docs/rpc-protocol.md).
     static let needsLogin = -32004
 
     var onNotification: ((String, Data) -> Void)?
-    /// core 发来的请求（目前只有 confirm.request），返回要回复的结果。
+    /// Requests from the core (only confirm.request for now); the callback receives the result to reply with.
     var onRequest: ((String, Data, @escaping (Encodable) -> Void) -> Void)?
     var onExit: ((Int32) -> Void)?
 
@@ -23,7 +24,7 @@ final class CoreClient {
     private let exitLock = NSLock()
     private var exited = true
 
-    /// core 是否已经退出。在后台线程里设置，不依赖主队列：退出流程里主线程可能处在模态运行循环中。
+    /// Whether the core has exited. Set on a background thread, not via the main queue: during quit the main thread may be in a modal run loop.
     var hasExited: Bool {
         exitLock.lock()
         defer { exitLock.unlock() }
@@ -35,7 +36,7 @@ final class CoreClient {
     private var pending: [Int: (Result<Data, Error>) -> Void] = [:]
     private var buffer = Data()
 
-    /// ssmt 的位置：app 包里的 Contents/Helpers/ssmt；开发时可以用 SSMT_PATH 覆盖。
+    /// Location of ssmt: Contents/Helpers/ssmt in the app bundle; SSMT_PATH overrides it during development.
     static func corePath() -> URL? {
         if let p = ProcessInfo.processInfo.environment["SSMT_PATH"] {
             return URL(fileURLWithPath: p)
@@ -44,7 +45,7 @@ final class CoreClient {
         return FileManager.default.isExecutableFile(atPath: helpers.path) ? helpers : nil
     }
 
-    /// 用户主目录。尊重 HOME 环境变量，和 core（Go 的 os.UserHomeDir）保持一致。
+    /// The home directory. Honors HOME, like the core (Go's os.UserHomeDir).
     static var home: URL {
         if let h = ProcessInfo.processInfo.environment["HOME"], !h.isEmpty { return URL(fileURLWithPath: h) }
         return FileManager.default.homeDirectoryForCurrentUser
@@ -54,7 +55,7 @@ final class CoreClient {
 
     func start() throws {
         guard let path = Self.corePath() else {
-            throw RPCError(code: -1, message: "找不到 ssmt（应在 app 包的 Contents/Helpers 下），请重新安装")
+            throw RPCError(code: -1, message: "ssmt not found", msg: Msg(key: "ui.core_missing"))
         }
         let p = Process()
         p.executableURL = path
@@ -62,8 +63,8 @@ final class CoreClient {
         let inPipe = Pipe(), outPipe = Pipe()
         p.standardInput = inPipe
         p.standardOutput = outPipe
-        // core 自己写 core.log（按大小轮转、脱敏）。stderr 只剩崩溃信息（比如 panic），记到 core-stderr.log，
-        // 超过 1 MB 就从头开始，不让它无限变大。
+        // The core writes core.log itself (size-rotated, redacted). stderr only carries crash output (panics);
+        // it goes to core-stderr.log, which starts over once it exceeds 1 MB.
         try FileManager.default.createDirectory(at: Self.logDir, withIntermediateDirectories: true)
         let logURL = Self.logDir.appendingPathComponent("core-stderr.log")
         let size = (try? FileManager.default.attributesOfItem(atPath: logURL.path)[.size] as? Int) ?? 0
@@ -85,7 +86,7 @@ final class CoreClient {
             self?.queue.async {
                 let waiting = self?.pending ?? [:]
                 self?.pending = [:]
-                for (_, cb) in waiting { cb(.failure(RPCError(code: -1, message: "core 已退出"))) }
+                for (_, cb) in waiting { cb(.failure(RPCError(code: -1, message: "core exited", msg: Msg(key: "ui.core_exited_short")))) }
             }
             DispatchQueue.main.async { self?.onExit?(proc.terminationStatus) }
         }
@@ -98,7 +99,7 @@ final class CoreClient {
     }
 
     func stop() {
-        // 关闭 stdin 就是让 core 退出的信号。
+        // Closing stdin tells the core to exit.
         try? stdin?.close()
         stdin = nil
     }
@@ -110,7 +111,7 @@ final class CoreClient {
         }
     }
 
-    /// 发一个请求，在主线程回调结果。
+    /// Sends a request; `done` runs on the main thread.
     func call<R: Decodable>(_ method: String, _ params: [String: Any] = [:], as: R.Type = R.self,
                             _ done: @escaping (Result<R, Error>) -> Void) {
         queue.async { [weak self] in
@@ -142,7 +143,7 @@ final class CoreClient {
         let params = (obj["params"]).flatMap { try? JSONSerialization.data(withJSONObject: $0) } ?? Data("{}".utf8)
         if let method = obj["method"] as? String {
             if let id = obj["id"] {
-                // core → 界面的请求：在主线程处理，回复结果。
+                // A request from the core: handle it on the main thread and reply.
                 DispatchQueue.main.async { [weak self] in
                     self?.onRequest?(method, params) { result in
                         let enc = (try? JSONEncoder().encode(AnyEncodable(result)))
@@ -157,7 +158,9 @@ final class CoreClient {
         }
         guard let id = obj["id"] as? Int, let cb = pending.removeValue(forKey: id) else { return }
         if let err = obj["error"] as? [String: Any] {
-            cb(.failure(RPCError(code: err["code"] as? Int ?? -1, message: err["message"] as? String ?? "未知错误")))
+            let msg = (err["data"]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+                .flatMap { try? JSONDecoder().decode(Msg.self, from: $0) }
+            cb(.failure(RPCError(code: err["code"] as? Int ?? -1, message: err["message"] as? String ?? "unknown error", msg: msg)))
         } else {
             let res = obj["result"].flatMap { try? JSONSerialization.data(withJSONObject: $0, options: .fragmentsAllowed) } ?? Data("{}".utf8)
             cb(.success(res))

@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/aws/smithy-go"
+
+	"ssm-tunnel/internal/msg"
 )
 
 // Reason is why a session ended. It must be an enum, not a boolean: a normal shutdown means we kill
@@ -26,21 +28,33 @@ const (
 	ReasonPluginDied
 )
 
-var reasonText = map[Reason]string{
+var reasonCode = map[Reason]string{
 	ReasonNone:               "",
-	ReasonIdle:               "disconnected after being idle",
-	ReasonUserStop:           "disconnected",
-	ReasonShutdown:           "exited",
-	ReasonServerIdle:         "disconnected by the server-side idle timeout (you can raise it in the account's Session Manager preferences)",
-	ReasonCredentials:        "credentials expired or invalid; please sign in again",
-	ReasonTargetNotConnected: "the instance's SSM Agent is offline; if the instance may have been replaced, refresh the instance list",
-	ReasonThrottled:          "request throttled",
-	ReasonAccessDenied:       "not authorized to connect to this instance",
-	ReasonPortInUse:          "local port is in use",
-	ReasonPluginDied:         "session-manager-plugin exited unexpectedly",
+	ReasonIdle:               "idle",
+	ReasonUserStop:           "user_stop",
+	ReasonShutdown:           "shutdown",
+	ReasonServerIdle:         "server_idle",
+	ReasonCredentials:        "credentials",
+	ReasonTargetNotConnected: "target_not_connected",
+	ReasonThrottled:          "throttled",
+	ReasonAccessDenied:       "access_denied",
+	ReasonPortInUse:          "port_in_use",
+	ReasonPluginDied:         "plugin_died",
 }
 
-func (r Reason) String() string { return reasonText[r] }
+// Code is the stable code sent to the UI (TunnelStatus.reason); "" for ReasonNone.
+func (r Reason) Code() string { return reasonCode[r] }
+
+// Msg is the message for this reason ("reason.<code>"); the zero message for ReasonNone.
+func (r Reason) Msg() msg.M {
+	if r == ReasonNone {
+		return msg.M{}
+	}
+	return msg.New("reason." + r.Code())
+}
+
+// String is the English text of the reason.
+func (r Reason) String() string { return r.Msg().String() }
 
 // IsError reports whether this reason counts as an error. Only errors are written to lastError (4.5).
 func (r Reason) IsError() bool {

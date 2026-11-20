@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// 实例发现确认框（4.3）：只追加勾选的新实例，不改动已有隧道。Name 标签只用作显示名，总是和实例 ID 一起显示。
+/// Discovery confirmation (4.3): only appends the selected new instances and never changes existing tunnels.
+/// Name tags are only display names and always appear next to the instance ID.
 struct ScanView_: View {
     let scan: ScanView
     @State var selected: Set<String>
@@ -18,24 +19,25 @@ struct ScanView_: View {
     }
 
     var candidates: [Candidate] { scan.candidates ?? [] }
+    @ObservedObject private var lang = LanguageObserver.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(header).font(.headline)
-            if let note = scan.regionNote, !note.isEmpty {
-                Text(note).font(.callout).foregroundStyle(.orange)
+            if let note = scan.regionNote {
+                Text(note.full).font(.callout).foregroundStyle(.orange)
             }
             if let skipped = scan.skipped, !skipped.isEmpty {
-                Text("跳过了 \(skipped.count) 个无权访问的 region（\(skipped.joined(separator: "、"))）")
+                Text(L("scan.skipped", ["count": skipped.count, "regions": skipped]))
                     .font(.callout).foregroundStyle(.secondary)
             }
             ForEach((scan.failed ?? [:]).sorted(by: { $0.key < $1.key }), id: \.key) { r, e in
-                Text("\(r) 扫描失败：\(e)").font(.callout).foregroundStyle(.red)
+                Text(L("scan.region_failed", ["region": r, "error": e.full])).font(.callout).foregroundStyle(.red)
             }
-            Text("勾选的实例会追加到 config.yaml。已有隧道的端口和设置不会改动；Name 标签只用作显示名，连接始终以实例 ID 为准。")
+            Text(L("scan.explain"))
                 .font(.callout).foregroundStyle(.secondary)
             if let nr = scan.newRegions, !nr.isEmpty {
-                Text("写入时会把 \(nr.joined(separator: "、")) 记进 \(scan.profile) 的 regions，以后刷新只扫配置里写的 region。")
+                Text(L("scan.new_regions", ["regions": nr, "profile": scan.profile]))
                     .font(.callout).foregroundStyle(.secondary)
             }
             Table(candidates) {
@@ -45,32 +47,31 @@ struct ScanView_: View {
                         set: { on in if on { selected.insert(c.instanceId) } else { selected.remove(c.instanceId) } }))
                         .disabled(!c.writable).labelsHidden()
                 }.width(24)
-                TableColumn("显示名") { c in Text(c.name ?? (c.label.isEmpty ? "—" : c.label)) }
-                TableColumn("实例 ID") { c in Text(c.instanceId).font(.system(.body, design: .monospaced)) }
-                TableColumn("Region") { c in Text(c.region ?? "") }
-                TableColumn("平台") { c in Text(c.platform) }
-                TableColumn("远程端口 · 用户") { c in
+                TableColumn(L("scan.col.name")) { c in Text(c.name ?? (c.label.isEmpty ? "—" : c.label)) }
+                TableColumn(L("scan.col.instance_id")) { c in Text(c.instanceId).font(.system(.body, design: .monospaced)) }
+                TableColumn(L("scan.col.region")) { c in Text(c.region ?? "") }
+                TableColumn(L("scan.col.platform")) { c in Text(c.platform) }
+                TableColumn(L("scan.col.port_user")) { c in
                     Text(c.remotePort.map { p in c.osUser.map { "\(p) · \($0)" } ?? "\(p)" } ?? "—")
                 }
-                TableColumn("本地端口") { c in Text(c.localPort.map(String.init) ?? "—").font(.system(.body, design: .monospaced)) }
-                TableColumn("状态") { c in
-                    Text(c.existing.map { "已在 \($0) 中" } ?? (c.writable ? (c.pingStatus ?? "") : (c.note ?? "")))
-                        .foregroundStyle(c.writable ? (c.pingStatus == "Online" ? .green : .secondary) : .secondary)
+                TableColumn(L("scan.col.local_port")) { c in Text(c.localPort.map(String.init) ?? "—").font(.system(.body, design: .monospaced)) }
+                TableColumn(L("scan.col.status")) { (c: Candidate) in
+                    Text(statusText(c)).foregroundStyle(statusColor(c))
                 }
             }
             .frame(minHeight: 220)
-            let notes = candidates.compactMap { c in c.writable && c.note != nil && !(c.note!.isEmpty) ? "\(c.name ?? c.instanceId)：\(c.note!)" : nil }
+            let notes = candidates.flatMap { c in c.writable ? (c.notes ?? []).map { (c.name ?? c.instanceId) + L("detail.separator") + $0.full } : [] }
             ForEach(notes, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
-            Text("实例发现是账号级的，列表里可能出现无权连接的实例——连接时才会知道。")
+            Text(L("scan.account_level"))
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 if scan.allRegions != true {
-                    // 配置里写了 regions 时只扫那几个；新实例开在别的 region 时用这个（4.3）。
-                    Button("扫描全部 region", action: onScanAll)
+                    // With regions in the config only those are scanned; this finds instances in other regions (4.3).
+                    Button(L("scan.scan_all"), action: onScanAll)
                 }
                 Spacer()
-                Button("取消", action: onCancel).keyboardShortcut(.cancelAction)
-                Button("写入 \(selected.count) 台实例") { onApply(selected) }
+                Button(L("button.cancel"), action: onCancel).keyboardShortcut(.cancelAction)
+                Button(L(selected.count == 1 ? "scan.add.one" : "scan.add", ["count": selected.count])) { onApply(selected) }
                     .keyboardShortcut(.defaultAction).disabled(selected.isEmpty)
             }
         }
@@ -78,28 +79,46 @@ struct ScanView_: View {
         .frame(minWidth: 940, minHeight: 400)
     }
 
+    func statusText(_ c: Candidate) -> String {
+        if let e = c.existing { return L("scan.existing", ["where": e]) }
+        return c.writable ? (c.pingStatus ?? "") : (c.notes?.first?.text ?? "")
+    }
+
+    func statusColor(_ c: Candidate) -> Color {
+        if c.existing != nil { return .secondary }
+        if !c.writable { return .red }
+        return c.pingStatus == "Online" ? .green : .secondary
+    }
+
     var header: String {
         let regions = scan.regions ?? []
-        let scope = scan.allRegions == true ? "扫描了账号里所有已启用的 \(regions.count) 个 region" : "扫描了 \(regions.joined(separator: "、"))"
-        return "\(scope)，发现 \(candidates.count) 台实例，其中 \(candidates.filter(\.writable).count) 台是新的"
+        let args: [String: Any] = ["regions": regions, "count": regions.count, "found": candidates.count, "new": candidates.filter(\.writable).count]
+        return L(scan.allRegions == true ? "scan.header.all" : "scan.header", args)
     }
 }
 
-/// 扫描窗口的内容：点了"刷新实例列表"立刻打开窗口显示进度，扫完再换成结果（4.3）。
+/// The scan window: opens right away with progress on "Refresh Instances", then shows the results (4.3).
 final class ScanModel: ObservableObject {
-    enum Phase { case scanning(String), done(ScanView), failed(String) }
-    @Published var phase: Phase = .scanning("正在验证凭证…")
+    /// The progress text is a key plus args so it re-renders in a newly selected language.
+    enum Phase { case scanning(String, [String: Any]), done(ScanView), failed(String) }
+    @Published var phase: Phase = .scanning("scan.progress.auth", [:])
     let profile: String
     init(profile: String) { self.profile = profile }
 
-    /// core 推送的 scan.progress。
+    /// scan.progress from the core.
     func progress(_ p: ScanProgress) {
         guard case .scanning = phase else { return }
         switch p.stage {
-        case "auth": phase = .scanning("正在验证凭证…")
-        case "regions": phase = .scanning("正在列出账号里已启用的 region…")
+        case "auth": phase = .scanning("scan.progress.auth", [:])
+        case "regions": phase = .scanning("scan.progress.regions", [:])
         default:
-            phase = .scanning(p.total == 0 ? "正在扫描…" : "正在扫描 region：\(p.done)/\(p.total)" + (p.region.map { "（\($0) 完成）" } ?? ""))
+            if p.total == 0 {
+                phase = .scanning("scan.progress.scanning", [:])
+            } else if let r = p.region {
+                phase = .scanning("scan.progress.region_done", ["done": p.done, "total": p.total, "region": r])
+            } else {
+                phase = .scanning("scan.progress.count", ["done": p.done, "total": p.total])
+            }
         }
     }
 }
@@ -109,50 +128,54 @@ struct ScanWindowView: View {
     let onApply: (ScanView, Set<String>) -> Void
     let onCancel: () -> Void
     let onScanAll: () -> Void
+    @ObservedObject private var lang = LanguageObserver.shared
 
     var body: some View {
         switch model.phase {
-        case .scanning(let text):
+        case .scanning(let key, let args):
             VStack(spacing: 14) {
                 ProgressView()
-                Text(text).foregroundStyle(.secondary)
-                Button("取消", action: onCancel).keyboardShortcut(.cancelAction)
+                Text(L(key, args)).foregroundStyle(.secondary)
+                Button(L("button.cancel"), action: onCancel).keyboardShortcut(.cancelAction)
             }
             .frame(minWidth: 940, minHeight: 400)
         case .failed(let msg):
             VStack(spacing: 14) {
                 Image(systemName: "exclamationmark.triangle.fill").font(.largeTitle).foregroundStyle(.orange)
-                Text("扫描失败").font(.headline)
+                Text(L("scan.failed")).font(.headline)
                 Text(msg).foregroundStyle(.secondary).multilineTextAlignment(.center).textSelection(.enabled)
-                Button("关闭", action: onCancel).keyboardShortcut(.defaultAction)
+                Button(L("button.close"), action: onCancel).keyboardShortcut(.defaultAction)
             }
             .padding(40)
             .frame(minWidth: 940, minHeight: 400)
         case .done(let scan):
             ScanView_(scan: scan, onApply: { onApply(scan, $0) }, onCancel: onCancel, onScanAll: onScanAll)
-                .id(scan.scanId) // 换成新的扫描结果时重新计算默认勾选
+                .id(scan.scanId) // recompute the default selection for a new result
         }
     }
 }
 
 final class ScanWindowController: NSWindowController, NSWindowDelegate {
     let model: ScanModel
-    /// 窗口已关（用户取消）：之后到达的扫描结果直接丢掉。
+    /// The window was closed (canceled): results that arrive later are dropped.
     private(set) var closed = false
 
     init(profile: String, onApply: @escaping (ScanView, [String]) -> Void, onScanAll: @escaping () -> Void) {
         model = ScanModel(profile: profile)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 480),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        window.title = "实例发现 · \(profile)"
+        window.title = L("scan.title", ["profile": profile])
         window.isReleasedWhenClosed = false
         super.init(window: window)
         window.delegate = self
+        NotificationCenter.default.addObserver(forName: L10n.changed, object: nil, queue: .main) { [weak window] _ in
+            window?.title = L("scan.title", ["profile": profile])
+        }
         let view = ScanWindowView(model: model,
                                   onApply: { [weak self] scan, sel in onApply(scan, Array(sel)); self?.close() },
                                   onCancel: { [weak self] in self?.close() },
                                   onScanAll: { [weak self] in
-                                      self?.model.phase = .scanning("正在列出账号里已启用的 region…")
+                                      self?.model.phase = .scanning("scan.progress.regions", [:])
                                       onScanAll()
                                   })
         window.contentViewController = NSHostingController(rootView: view)

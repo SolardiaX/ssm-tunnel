@@ -81,11 +81,11 @@ func TestSSHMissingUser(t *testing.T) {
 func TestRDP(t *testing.T) {
 	info := Build(tunnel(t, "win-jump"), "")
 	if info.Kind != "rdp" || value(info, "address") != "127.0.0.1:23002" || value(info, "rdp_user") != "" ||
-		!strings.Contains(info.Remark, "the app is not involved") {
+		info.Remark == nil || info.Remark.Key != "info.remark.own_accounts" {
 		t.Fatalf("%+v", info)
 	}
 	info = Build(tunnel(t, "win-prov"), "ssmt-alice")
-	if value(info, "rdp_user") != "ssmt-alice" || info.Remark != "" {
+	if value(info, "rdp_user") != "ssmt-alice" || info.Remark != nil {
 		t.Fatalf("RDP user name should be shown when account provisioning is on: %+v", info)
 	}
 }

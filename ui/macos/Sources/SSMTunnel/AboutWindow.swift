@@ -1,33 +1,33 @@
 import AppKit
 import SwiftUI
 
-/// "关于"窗口：版本、组件状态、诊断信息、第三方许可。
-/// 不显示任何账号 ID、实例 ID；诊断信息里的路径把用户目录换成 ~，可以直接贴进 issue。
+/// The About window: version, component status, diagnostics, third-party licenses.
+/// Shows no account or instance IDs; diagnostics replace the home directory with ~ so they can go straight into an issue.
 struct AboutInfo {
-    var appVersion: String        // 0.3.0，没有 tag 时是 0.0.0
-    var fullVersion: String       // git describe，和 core 的版本号对比用
+    var appVersion: String        // 0.3.0; 0.0.0 without a tag
+    var fullVersion: String       // git describe, compared with the core's version
     var commit: String
     var coreVersion: String
     var pluginVersion: String?
     var testedVersion: String?
     var pluginPath: String
-    var warnings: [String]
+    var warnings: [Msg]
     var repoURL: URL?
 
     static func current(coreVersion: String, selfCheck: SelfCheck?) -> AboutInfo {
         let info = Bundle.main.infoDictionary ?? [:]
         let s = { (k: String) in (info[k] as? String) ?? "" }
         return AboutInfo(appVersion: s("CFBundleShortVersionString").isEmpty ? "0.0.0" : s("CFBundleShortVersionString"),
-                         fullVersion: s("SSMTVersion"), commit: s("SSMTCommit").isEmpty ? "开发构建" : s("SSMTCommit"),
+                         fullVersion: s("SSMTVersion"), commit: s("SSMTCommit").isEmpty ? "dev" : s("SSMTCommit"),
                          coreVersion: coreVersion, pluginVersion: selfCheck?.pluginVersion, testedVersion: selfCheck?.testedVersion,
                          pluginPath: selfCheck?.plugin ?? "", warnings: selfCheck?.warnings ?? [],
                          repoURL: URL(string: s("SSMTRepoURL")).flatMap { $0.scheme == "https" ? $0 : nil })
     }
 
-    /// plugin 是随 app 打包的，还是用了本机安装的。
+    /// Whether the plugin is the bundled one or a locally installed one.
     var pluginBundled: Bool { !pluginPath.isEmpty && pluginPath.hasPrefix(Bundle.main.bundleURL.path + "/") }
     var pluginVerified: Bool { pluginVersion != nil && pluginVersion == testedVersion }
-    /// core 和 app 一起打包，版本应该总是一致；开发时单独换了 core 才会不一样。
+    /// The core ships inside the app, so versions should always match; they differ only when a core is swapped during development.
     var coreMatches: Bool { fullVersion.isEmpty || coreVersion.isEmpty || coreVersion == fullVersion }
 
     static var macOS: String {
@@ -38,27 +38,29 @@ struct AboutInfo {
         return "\(v.majorVersion).\(v.minorVersion).\(v.patchVersion) · \(arch)"
     }
 
-    /// 把用户目录换成 ~：路径里的用户名也是个人信息。
+    /// Replaces the home directory with ~: the user name in a path is personal information too.
     static func tilde(_ path: String) -> String {
         let home = CoreClient.home.path
         return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
     }
 
     var pluginSource: String {
-        pluginPath.isEmpty ? "找不到" : pluginBundled ? "随 app 打包" : "本机安装：\(Self.tilde(pluginPath))"
+        pluginPath.isEmpty ? L("about.plugin.missing") : pluginBundled ? L("about.plugin.bundled") : L("about.plugin.local", ["path": Self.tilde(pluginPath)])
     }
 
-    /// 复制给 issue 用的诊断信息。
+    /// Diagnostics for an issue report. Always English, whatever the UI language, so maintainers can read them.
     func diagnostics(configPath: String) -> String {
+        let source = pluginPath.isEmpty ? "not found" : pluginBundled ? "bundled" : "local: \(Self.tilde(pluginPath))"
         var lines = [
-            "SSM Tunnel \(appVersion)（\(commit)）",
-            "core: \(coreVersion.isEmpty ? "未知" : coreVersion)\(coreMatches ? "" : "（与 app 的 \(fullVersion) 不一致）")",
-            "session-manager-plugin: \(pluginVersion ?? "未知")\(pluginVerified ? "（已验证）" : "（已验证的是 \(testedVersion ?? "?")）")，\(pluginSource)",
+            "SSM Tunnel \(appVersion) (\(commit))",
+            "core: \(coreVersion.isEmpty ? "unknown" : coreVersion)\(coreMatches ? "" : " (app is \(fullVersion))")",
+            "session-manager-plugin: \(pluginVersion ?? "unknown")\(pluginVerified ? " (verified)" : " (verified: \(testedVersion ?? "?"))"), \(source)",
             "macOS: \(Self.macOS)",
-            "配置文件: \(Self.tilde(configPath))",
-            "日志目录: \(Self.tilde(CoreClient.logDir.path))",
+            "UI language: \(L10n.language) (setting: \(L10n.preference))",
+            "config: \(Self.tilde(configPath))",
+            "logs: \(Self.tilde(CoreClient.logDir.path))",
         ]
-        lines += warnings.map { "自检警告: \(Self.tilde($0))" }
+        lines += warnings.map { "self-check: \(Self.tilde($0.english))" }
         return lines.joined(separator: "\n")
     }
 }
@@ -69,32 +71,33 @@ struct AboutView: View {
     let onLogs: () -> Void
     let onLicenses: () -> Void
     @State private var copied = false
+    @ObservedObject private var lang = LanguageObserver.shared
 
     var body: some View {
         VStack(spacing: 14) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 88, height: 88)
             VStack(spacing: 3) {
                 Text("SSM Tunnel").font(.title2.weight(.semibold))
-                Text("版本 \(info.appVersion)（\(info.commit)）").font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                Text(L("about.version", ["version": info.appVersion, "commit": info.commit])).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
             }
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
                 GridRow {
                     Text("core").foregroundStyle(.secondary)
                     if info.coreMatches {
-                        Text("与 app 同版本")
+                        Text(L("about.core.matches"))
                     } else {
-                        Text("\(info.coreVersion)，与 app 不一致").foregroundStyle(.orange)
+                        Text(L("about.core.mismatch", ["version": info.coreVersion])).foregroundStyle(.orange)
                     }
                 }
                 GridRow {
                     Text("session-manager-plugin").foregroundStyle(.secondary)
                     HStack(spacing: 6) {
-                        Text(info.pluginVersion ?? "未知").font(.body.monospacedDigit())
+                        Text(info.pluginVersion ?? L("about.unknown")).font(.body.monospacedDigit())
                         if info.pluginVerified {
-                            Label("已验证", systemImage: "checkmark.seal.fill").labelStyle(.titleAndIcon).foregroundStyle(.green)
+                            Label(L("about.verified"), systemImage: "checkmark.seal.fill").labelStyle(.titleAndIcon).foregroundStyle(.green)
                         } else {
-                            Label("未经验证", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                                .help("验证过的版本是 \(info.testedVersion ?? "?")")
+                            Label(L("about.unverified"), systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                                .help(L("about.unverified.tip", ["version": info.testedVersion ?? "?"]))
                         }
                     }
                 }
@@ -114,19 +117,19 @@ struct AboutView: View {
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
 
             HStack {
-                Button(copied ? "已复制" : "复制诊断信息") {
+                Button(copied ? L("alert.copied") : L("about.copy_diagnostics")) {
                     onCopy()
                     copied = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
                 }
-                .help("版本、系统、plugin 来源、配置和日志的位置、自检警告。不含账号 ID、实例 ID 或任何凭证")
-                Button("打开日志目录", action: onLogs)
+                .help(L("about.copy_diagnostics.tip"))
+                Button(L("menu.open_logs"), action: onLogs)
             }
-            Text("凭证只从 ~/.aws 读取，和 aws CLI 共用；不上传任何数据。日志只存在本机，写入前已去掉凭证。")
+            Text(L("about.privacy"))
                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 14) {
-                if let url = info.repoURL { Link("项目主页", destination: url) }
-                Button("第三方许可", action: onLicenses).buttonStyle(.link)
+                if let url = info.repoURL { Link(L("about.homepage"), destination: url) }
+                Button(L("about.licenses"), action: onLicenses).buttonStyle(.link)
             }
             .font(.caption)
             Text("© ssm-tunnel contributors").font(.caption2).foregroundStyle(.tertiary)
@@ -140,7 +143,7 @@ final class AboutWindowController: NSWindowController {
     convenience init(info: AboutInfo, configPath: String) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 460), styleMask: [.titled, .closable],
                               backing: .buffered, defer: false)
-        window.title = "关于 SSM Tunnel"
+        window.title = L("menu.about")
         window.isReleasedWhenClosed = false
         self.init(window: window)
         let view = AboutView(info: info,
@@ -149,15 +152,18 @@ final class AboutWindowController: NSWindowController {
                              onLicenses: { AboutWindowController.showLicenses() })
         window.contentViewController = NSHostingController(rootView: view)
         window.center()
+        NotificationCenter.default.addObserver(forName: L10n.changed, object: nil, queue: .main) { [weak window] _ in
+            window?.title = L("menu.about")
+        }
     }
 
-    /// session-manager-plugin 是 Apache-2.0：分发时附带它的 NOTICE、LICENSE，在 Finder 里选中给用户看。
+    /// session-manager-plugin is Apache-2.0: its NOTICE and LICENSE ship with the app; select them in Finder.
     static func showLicenses() {
         let dir = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/session-manager-plugin")
         let files = ["NOTICE", "LICENSE", "THIRD-PARTY"].map { dir.appendingPathComponent($0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
         if files.isEmpty {
-            UI.inform("找不到许可文件", "开发构建可能没有附带；正式的 app 包里在 Contents/Resources/session-manager-plugin 下。")
+            UI.inform(L("about.licenses_missing"), L("about.licenses_missing.body"))
         } else {
             NSWorkspace.shared.activateFileViewerSelecting(files)
         }

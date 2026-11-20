@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/signal"
 	"sync/atomic"
@@ -13,6 +12,8 @@ import (
 	"ssm-tunnel/internal/core"
 	"ssm-tunnel/internal/paths"
 	"ssm-tunnel/internal/rpc"
+
+	"ssm-tunnel/internal/msg"
 )
 
 // Version is the ssmt version, injected at build time with -ldflags.
@@ -54,9 +55,12 @@ func cmdServe(args []string) (int, error) {
 			case e.AccountsChanged:
 				conn.Notify("state.changed", map[string]any{"accounts": true})
 			case e.Notify:
-				conn.Notify("notify", map[string]any{"level": levelName[e.Level], "tunnel": e.Tunnel, "text": e.Text, "action": e.Action})
+				// Notifications carry a message key and args, never prose (docs/rpc-protocol.md, Messages).
+				conn.Notify("notify", notifyParams{Level: levelName[e.Level], Tunnel: e.Tunnel, Profile: e.Profile,
+					Key: e.Msg.Key, Args: e.Msg.Args, Action: e.Action})
 			default:
-				conn.Notify("log", map[string]any{"level": levelName[e.Level], "tunnel": e.Tunnel, "text": e.Text})
+				// log is diagnostic English for the UI's own log; it is not meant for display.
+				conn.Notify("log", map[string]any{"level": levelName[e.Level], "tunnel": e.Tunnel, "text": e.String()})
 			}
 		},
 		Confirm: func(ctx context.Context, c core.Confirmation) bool {
@@ -80,7 +84,8 @@ func cmdServe(args []string) (int, error) {
 	go func() {
 		// Silently renew the profiles signed in last time: on failure just notify, never open a browser (4.2).
 		for name, err := range m.SilentLogin(ctx) {
-			hooks.Emit(core.Event{Level: core.Warn, Notify: true, Action: "login", Text: fmt.Sprintf("%s needs to sign in again: %v", name, err)})
+			hooks.Emit(core.Event{Level: core.Warn, Notify: true, Action: "login", Profile: name,
+				Msg: msg.New("profile.sign_in_needed", "profile", name, "error", err.Error())})
 		}
 	}()
 
@@ -97,17 +102,43 @@ func cmdServe(args []string) (int, error) {
 	return ExitOK, nil
 }
 
-// rpcError converts a core error into an RPC error code.
+type notifyParams struct {
+	Level   string   `json:"level"`
+	Tunnel  string   `json:"tunnel,omitempty"`
+	Profile string   `json:"profile,omitempty"`
+	Key     string   `json:"key"`
+	Args    msg.Args `json:"args,omitempty"`
+	Action  string   `json:"action,omitempty"`
+}
+
+// rpcError converts a core error into an RPC error. message is English; data carries the message key and
+// args for the UI (and the profile for CodeNeedsLogin).
 func rpcError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var re *rpc.Error
+	if errors.As(err, &re) {
+		return re
+	}
+	m := msg.From(err)
+	data := errData{Key: m.Key, Args: m.Args}
+	code := rpc.CodeApp
 	var ue *core.UsageError
-	if errors.As(err, &ue) {
-		return &rpc.Error{Code: rpc.CodeInvalidParams, Message: err.Error()}
-	}
 	var ce *core.CredentialsError
-	if errors.As(err, &ce) {
-		return &rpc.Error{Code: rpc.CodeNeedsLogin, Message: err.Error(), Data: map[string]string{"profile": ce.Profile}}
+	switch {
+	case errors.As(err, &ce):
+		code, data.Profile = rpc.CodeNeedsLogin, ce.Profile
+	case errors.As(err, &ue):
+		code = rpc.CodeInvalidParams
 	}
-	return err
+	return &rpc.Error{Code: code, Message: err.Error(), Data: data}
+}
+
+type errData struct {
+	Key     string   `json:"key"`
+	Args    msg.Args `json:"args,omitempty"`
+	Profile string   `json:"profile,omitempty"`
 }
 
 func registerMethods(conn *rpc.Conn, m *core.Manager) {
@@ -142,8 +173,8 @@ func registerMethods(conn *rpc.Conn, m *core.Manager) {
 		}
 		if in.Protocol != rpc.ProtocolVersion {
 			// The core and the UI ship together, so versions normally match; on a mismatch refuse to work and ask for a reinstall.
-			return nil, &rpc.Error{Code: rpc.CodeVersion, Message: fmt.Sprintf(
-				"protocol version mismatch (UI %d, core %d); please reinstall", in.Protocol, rpc.ProtocolVersion)}
+			m := msg.New("core.protocol_mismatch", "ui", in.Protocol, "core", rpc.ProtocolVersion)
+			return nil, &rpc.Error{Code: rpc.CodeVersion, Message: m.String(), Data: errData{Key: m.Key, Args: m.Args}}
 		}
 		helloed.Store(true)
 		return map[string]any{"protocol": rpc.ProtocolVersion, "version": Version}, nil

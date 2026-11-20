@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	"ssm-tunnel/internal/auth"
+
+	"ssm-tunnel/internal/msg"
 )
 
 // Level is the severity of an event.
@@ -23,7 +25,12 @@ const (
 type Event struct {
 	Tunnel string // tunnel name; empty for global events
 	Level  Level
-	Text   string
+	// Msg is what the user sees (notifications, CLI output). Required when Notify is set.
+	Msg msg.M
+	// Text is diagnostic English for the log when there is no Msg. It is never shown in the UI.
+	Text string
+	// Profile is set on account-level notifications, so that a "login" action knows which profile.
+	Profile string
 	// Status, when non-nil, means the tunnel state changed.
 	Status *TunnelStatus
 	// Notify means the event deserves a system notification (errors, expired credentials, push failures, etc., 4.4).
@@ -42,21 +49,20 @@ type TunnelStatus struct {
 	Active     int    `json:"active"`
 	LocalPort  int    `json:"localPort"`
 	PluginPort int    `json:"pluginPort,omitempty"`
-	Reason     string `json:"reason,omitempty"`
-	LastError  string `json:"lastError,omitempty"`
-	RDPUser    string `json:"rdpUser,omitempty"`
-	RDPReady   bool   `json:"rdpReady,omitempty"`
+	// Reason is the stable code of why the last session ended ("idle", "credentials", ...; see tunnel.Reason.Code).
+	Reason    string `json:"reason,omitempty"`
+	LastError *msg.M `json:"lastError,omitempty"`
+	RDPUser   string `json:"rdpUser,omitempty"`
+	RDPReady  bool   `json:"rdpReady,omitempty"`
 	// LastKeyPush is the time of the most recent public key push (RFC 3339), shown in the menu's Details (4.4).
 	LastKeyPush string `json:"lastKeyPush,omitempty"`
 	// Instance is the instance state (offline, unregistered, gone, old agent); nil when not queried yet.
 	Instance *InstanceInfo `json:"instance,omitempty"`
 }
 
-// Confirmation is an action that needs user confirmation (4.4 item 12: actions that modify an instance must be confirmed).
-type Confirmation struct {
-	Title string `json:"title"`
-	Body  string `json:"body"`
-}
+// Confirmation is an action that needs user confirmation (4.4 item 12: actions that modify an instance must be
+// confirmed). Its key selects the title; "<key>.body" and "<key>.ok" are the body and the confirm button.
+type Confirmation = msg.M
 
 // Hooks are the callbacks between core and the UI.
 type Hooks struct {
@@ -68,6 +74,14 @@ type Hooks struct {
 	ShowSecret func(tunnel, user, password string)
 	// OnIdentity is called when credentials are verified, so the Manager can update the account's sign-in state (the menu shows account ID and time left).
 	OnIdentity func(profile string, id *auth.Identity)
+}
+
+// String is the event's text for the CLI and the log.
+func (e Event) String() string {
+	if !e.Msg.IsZero() {
+		return e.Msg.String()
+	}
+	return e.Text
 }
 
 func (h Hooks) emit(e Event) {

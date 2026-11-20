@@ -89,7 +89,7 @@ func TestSelfCheckWarnsOnAWSFilesMismatch(t *testing.T) {
 	m := core.NewManager(env, filepath.Join(home, "missing.yaml"), core.Hooks{})
 	hasWarning := func() bool {
 		for _, w := range m.Check(context.Background()).Warnings {
-			if strings.Contains(w, filepath.Join("work", "aws-config")) { // the warning names the command line's config file
+			if strings.Contains(w.String(), filepath.Join("work", "aws-config")) { // the warning names the command line's config file
 				return true
 			}
 		}

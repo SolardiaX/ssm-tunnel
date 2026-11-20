@@ -10,6 +10,8 @@ import (
 	"ssm-tunnel/internal/config"
 	"ssm-tunnel/internal/knownhosts"
 	"ssm-tunnel/internal/paths"
+
+	"ssm-tunnel/internal/msg"
 )
 
 // HostKeyScope is the scope for clearing host key entries (4.6). In all three scopes instance IDs come only from the app's own config.
@@ -22,7 +24,7 @@ const (
 )
 
 // HostKeyTargets returns the instance IDs to clear. stale scans profile by profile; skipped lists the profiles that could not be scanned and why.
-func HostKeyTargets(ctx context.Context, env *Env, cfg *config.Config, scope HostKeyScope, t *config.Tunnel) (ids []string, skipped map[string]string, err error) {
+func HostKeyTargets(ctx context.Context, env *Env, cfg *config.Config, scope HostKeyScope, t *config.Tunnel) (ids []string, skipped map[string]msg.M, err error) {
 	seen := map[string]bool{}
 	add := func(id string) {
 		if !seen[id] {
@@ -41,18 +43,18 @@ func HostKeyTargets(ctx context.Context, env *Env, cfg *config.Config, scope Hos
 			add(t.Target)
 		}
 	case ScopeStale:
-		skipped = map[string]string{}
+		skipped = map[string]msg.M{}
 		for _, p := range cfg.Profiles {
 			if len(p.Tunnels) == 0 {
 				continue
 			}
 			res, err := Scan(ctx, env, cfg, p.Name, ScanOptions{})
 			if err != nil {
-				skipped[p.Name] = err.Error()
+				skipped[p.Name] = msg.From(err)
 				continue
 			}
 			for r, e := range res.Failed {
-				skipped[p.Name+" · "+r] = e
+				skipped[p.Name+" · "+r] = msg.New(msg.KeyError, "error", e)
 			}
 			for _, t := range res.Plan.Gone {
 				add(t.Target)

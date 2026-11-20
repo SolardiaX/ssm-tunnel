@@ -39,7 +39,7 @@ func cmdLogin(args []string) (int, error) {
 		for _, p := range profiles {
 			mark, note := "✓", kindLabel[p.Kind]
 			if !p.Allowed {
-				mark, note = "✗", note+": unusable, "+p.Reason
+				mark, note = "✗", note+": unusable, "+p.Reason.String()
 			}
 			fmt.Printf("  %s %-24s %s\n", mark, p.Name, note)
 		}

@@ -1,6 +1,7 @@
 import Foundation
 
-// 与 docs/rpc-protocol.md 对应的数据结构。界面只显示这些数据，**拿不到任何凭证或 RDP 密码**（5.4）。
+// Data structures matching docs/rpc-protocol.md. The UI only displays these and **never receives credentials or RDP passwords** (5.4).
+// Text meant for the user arrives as `Msg` (key + args) and is translated here; free-form fields (names, IDs) are data.
 
 struct Snapshot: Decodable {
     var accounts: [Account]
@@ -11,7 +12,7 @@ struct Snapshot: Decodable {
     var autoLogin: Bool
     var plugin: String
 
-    // 列表缺失或为 null 时当作空列表：一个字段不合预期不能让整份快照解码失败（那样菜单就永远是空的）。
+    // A missing or null list decodes as empty: one unexpected field must not fail the whole snapshot (the menu would stay empty).
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         accounts = try c.decodeIfPresent([Account].self, forKey: .accounts) ?? []
@@ -30,10 +31,13 @@ struct Account: Decodable {
     var profile: String
     var kind: String
     var allowed: Bool
-    var reason: String?
+    /// Why the profile can't be used (when `allowed` is false).
+    var reason: Msg?
     var loggedIn: Bool
     var accountId: String?
-    var expiresIn: String?
+    /// When the credentials expire (RFC 3339); absent when they don't expire or aren't known.
+    var expiresAt: String?
+    var expired: Bool?
     var inConfig: Bool?
 }
 
@@ -44,15 +48,16 @@ struct TunnelStatus: Decodable {
     var active: Int
     var localPort: Int
     var pluginPort: Int?
+    /// Why the last session ended: a stable code such as "idle" or "credentials" (UI key "reason.<code>").
     var reason: String?
-    var lastError: String?
+    var lastError: Msg?
     var rdpUser: String?
     var rdpReady: Bool?
     var lastKeyPush: String?
     var instance: InstanceInfo?
 }
 
-/// 实例的状态（4.4 的 ⊘ ⚠ ①）。PingStatus 是 SSM 的缓存值，只是提示，不是保证。
+/// Instance status (the ⊘ ⚠ ① marks in 4.4). PingStatus is cached by SSM: a hint, not a guarantee.
 struct InstanceInfo: Decodable {
     var gone: Bool?
     var state: String?
@@ -86,14 +91,14 @@ struct KeyInfo: Decodable {
 
 struct ConfigInfo: Decodable {
     var path: String
-    var error: String?
+    var error: Msg?
 }
 
 struct SelfCheck: Decodable {
     var plugin: String
     var pluginVersion: String?
     var testedVersion: String?
-    var warnings: [String]?
+    var warnings: [Msg]?
 }
 
 struct StateResult: Decodable {
@@ -101,11 +106,13 @@ struct StateResult: Decodable {
     var selfCheck: SelfCheck
 }
 
+/// One copyable item; the label comes from the key ("info.<key>").
 struct InfoItem: Decodable {
     var key: String
-    var label: String
     var value: String
-    var note: String?
+    var note: Msg?
+
+    var label: String { L("info." + key) }
 }
 
 struct ConnectInfo: Decodable {
@@ -115,11 +122,11 @@ struct ConnectInfo: Decodable {
     var target: String
     var kind: String
     var items: [InfoItem]
-    var remark: String?
-    var warnings: [String]?
+    var remark: Msg?
+    var warnings: [Msg]?
 }
 
-/// scan.progress 通知（4.3）。
+/// The scan.progress notification (4.3).
 struct ScanProgress: Decodable {
     var profile: String
     var stage: String
@@ -134,9 +141,9 @@ struct ScanView: Decodable {
     var regions: [String]?
     var allRegions: Bool?
     var skipped: [String]?
-    var regionNote: String?
+    var regionNote: Msg?
     var newRegions: [String]?
-    var failed: [String: String]?
+    var failed: [String: Msg]?
     var candidates: [Candidate]?
     var gone: [String]?
 }
@@ -154,7 +161,7 @@ struct Candidate: Decodable, Identifiable {
     var localPort: Int?
     var writable: Bool
     var existing: String?
-    var note: String?
+    var notes: [Msg]?
 }
 
 struct HostKeyEntry: Decodable {
@@ -167,25 +174,28 @@ struct HostKeyView: Decodable {
     var path: String
     var entries: [HostKeyEntry]
     var hashed: Int
-    var skipped: [String: String]?
+    var skipped: [String: Msg]?
     var backup: String?
 }
 
-struct Confirmation: Decodable {
-    var title: String
-    var body: String
-}
+/// confirm.request: the message key selects the title, body and confirm button ("msg.<key>", ".body", ".ok").
+typealias Confirmation = Msg
 
 struct NotifyEvent: Decodable {
     var level: String
     var tunnel: String?
-    var text: String
+    /// Set on sign-in notifications so "Sign In Again" knows which profile.
+    var profile: String?
+    var key: String
+    var args: [String: JSONValue]?
     var action: String?
+
+    var msg: Msg { Msg(key: key, args: args) }
 }
 
 struct Empty: Codable {}
 
-/// tunnel.details 的结果（"详情"窗口）。不含任何凭证或密码。
+/// Result of tunnel.details (the Details window). No credentials or passwords.
 struct DetailsView: Decodable {
     var tunnel: TunnelStatus
     var kind: String

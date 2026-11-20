@@ -135,16 +135,16 @@ func TestLoadProfiles(t *testing.T) {
 			continue
 		}
 		if p.Kind != tc.kind || p.Allowed != tc.allowed {
-			t.Errorf("%s: kind=%s allowed=%v reason=%q, want kind=%s allowed=%v", tc.name, p.Kind, p.Allowed, p.Reason, tc.kind, tc.allowed)
+			t.Errorf("%s: kind=%s allowed=%v reason=%v, want kind=%s allowed=%v", tc.name, p.Kind, p.Allowed, p.Reason, tc.kind, tc.allowed)
 		}
-		if !p.Allowed && p.Reason == "" {
+		if !p.Allowed && p.Reason.IsZero() {
 			t.Errorf("%s: a disallowed profile must have a reason", tc.name)
 		}
 	}
 	if g, _ := Find(ps, "global"); g.SSOSession != "corp" || g.Region != "ap-northeast-1" {
 		t.Errorf("global: %+v", g)
 	}
-	if s, _ := Find(ps, "static-user"); s.Reason != "static keys are not supported" {
+	if s, _ := Find(ps, "static-user"); s.Reason.Key != "profile.reason.static_keys" {
 		t.Errorf("static key reason: %q", s.Reason)
 	}
 }

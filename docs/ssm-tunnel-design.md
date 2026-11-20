@@ -256,13 +256,15 @@ Names from the SSM side are not used: the `Name` field of `DescribeInstanceInfor
 Disconnect All (shown only while tunnels are running)
 Other Profiles ▸ (other profiles in ~/.aws/config)
 SSH ▸ (Key: fingerprint · Copy Public Key · Rotate · Open Folder │ ssh_config: Copy Include Line · Open │ known_hosts: Remove Deleted Instances · Clear All)
-Settings ▸ (Sign In Automatically · Launch at Login │ Edit Config · Reload Config · Open Logs Folder)
+Settings ▸ (Sign In Automatically · Launch at Login · Language ▸ │ Edit Config · Reload Config)
 About · Quit
 ```
 
 The menu is grouped by account: the account row shows sign-in status, account ID, and remaining time, and its tunnels are listed directly below. When one account's tunnels span regions, each region gets a small heading ("Tokyo · ap-northeast-1"; place names follow the AWS console, unknown regions show only the code); with a single region there is no heading. Only profiles used in `config.yaml` are shown; the rest go into "Other Profiles", with the same submenus (see 4.2); when the config has no profiles at all (new user), all are shown. Menu rows carry only the most-used information: name, local port (`:23001`; the full address is in "Connection Info"), and status; the instance ID and full error messages are in the tooltip and "Details". Long text (self-check warnings, reasons for unavailability) is cut to one line in the menu, with the full text in a tooltip or dialog, so the menu does not get stretched wide.
 
 Visual conventions of the menu: not signed in uses a gray dashed circle (it is the normal state, so not red); expired uses orange; red and orange are reserved for problems that need attention; the status text of connected tunnels is green; column widths are computed from actual content, so long names don't push later columns onto the next line; the bottom items Other Profiles, SSH, Settings, About, and Quit have SF Symbols icons. Holding ⌥ turns tunnel rows into "Connect / Disconnect <name>", which take effect with one click (the tunnel row itself has a submenu, and clicking it does nothing).
+
+**Language**: the UI ships English and Simplified Chinese. It follows the system language by default (Settings ▸ Language ▸ System Default); picking a language applies at once, without a relaunch. The core never sends display text: notifications, errors, and other messages are a key plus arguments that the UI translates (see the "Messages" section of `rpc-protocol.md`), so a newly chosen language also applies to state already shown. The CLI, logs, and "Copy Diagnostics" are always English.
 
 Each account's submenu (`▸`): Sign In… / Sign In Again, **Refresh Instances**, Sign Out (when signed in). "Refresh Instances" lives only here, not repeated under each group.
 

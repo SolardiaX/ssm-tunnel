@@ -3,7 +3,6 @@ package session
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"regexp"
 	"strconv"
@@ -15,6 +14,8 @@ import (
 	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
 
 	"ssm-tunnel/internal/tunnel"
+
+	"ssm-tunnel/internal/msg"
 )
 
 // PortForwardDocument is the session document used for port forwarding.
@@ -127,12 +128,12 @@ func CheckPing(ctx context.Context, api API, target string) (*Ping, error) {
 }
 
 // Explain turns the check result into a one-line message for the user; it returns "" when Online.
-func (p *Ping) Explain(region string) string {
+func (p *Ping) Explain(region string) msg.M {
 	switch {
 	case !p.Registered:
-		return fmt.Sprintf("the instance is not registered with SSM (checked only in %s; a wrong region, an instance role without AmazonSSMManagedInstanceCore, or an instance that cannot reach the SSM endpoints all cause this)", region)
+		return msg.New("instance.not_registered", "region", region)
 	case p.PingStatus != string(ssmtypes.PingStatusOnline):
-		return "the instance's SSM Agent status is " + p.PingStatus + " (a cached value; the instance may actually be reachable)"
+		return msg.New("instance.ping_status", "status", p.PingStatus)
 	}
-	return ""
+	return msg.M{}
 }

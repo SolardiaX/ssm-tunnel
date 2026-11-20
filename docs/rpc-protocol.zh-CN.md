@@ -9,6 +9,22 @@
 - core 是并发处理请求的：界面在收到 `hello` 的回复之前不要发其他请求。
 - **消息里永远不含 token、凭证、私钥或 RDP 密码**。复制 RDP 密码用 `tunnel.copySecret`，由 core 自己写剪贴板。
 - core 不信任界面传来的任何值：参数里出现未定义的字段会被拒绝（`-32602`），隧道只能用配置里已有的标识。
+- **core 从不发送给人看的成段文字。** 给用户看的内容都是消息（下面的 `Msg`），由界面翻译。
+
+## 消息
+
+`Msg` 是一个固定的 key 加上具名参数：
+
+```json
+{"key":"tunnel.renamed","args":{"old":"web-1","new":"web"}}
+```
+
+- 界面在自己的字符串表里查这个 key（`ui/macos/Resources/<语言>.lproj/Localizable.strings`，键名为 `msg.<key>`），填入 `{name}` 占位符；当前语言没有就用英文，英文也没有就显示 key 本身。
+- 英文模板在 `internal/msg/catalog.go`，CLI 输出和英文界面用的都是它。`TestUICatalogs` 检查界面的两种语言都包含所有 key，且占位符一致。
+- `error` 参数是不翻译的详情（AWS SDK 的错误等）。模板里没有 `{error}` 时，界面把它放在消息后面（通知正文，或者 tooltip 里冒号之后）。
+- 参数值可以是字符串、数字、布尔值、列表（按当前语言的分隔符连接）或嵌套的 `Msg` 对象（原地展开）。
+- 通用 key `error`（模板为 `{error}`）用来包装没有专门 key 的错误。
+- **key 是协议的一部分**：不能改名，也不能挪作他用；需要时新增 key。
 
 ## 握手
 
@@ -52,8 +68,8 @@
 | 方法 | 参数 | 说明 |
 |---|---|---|
 | `state.changed` | `{tunnel: TunnelStatus}` 或 `{accounts: true}` | 一条隧道的状态变了，界面据此刷新菜单；或者账号的登录状态变了（登录、连接、扫描时验证过凭证），界面重新拉取快照 |
-| `notify` | `{level, tunnel, text, action}` | 需要发系统通知的事件。`action` 是建议的按钮：`login`（重新登录）、`force-connect`（仍然尝试连接）、空串表示没有 |
-| `log` | `{level, tunnel, text}` | 不需要通知、但可以显示在日志视图里的事件 |
+| `notify` | `{level, tunnel?, profile?, key, args?, action?}` | 需要发系统通知的事件，`key` 和 `args` 是一条 `Msg`。`action` 是建议的按钮：`login`（重新登录；`profile` 指明哪个，没有时按 `tunnel` 推出）、`force-connect`（仍然尝试连接）、`edit-config`（编辑配置），没有时省略 |
+| `log` | `{level, tunnel, text}` | 给界面自己记日志用的英文诊断信息，不翻译，也不用于显示 |
 | `scan.progress` | `{profile, stage, done, total, region?}` | `discovery.scan` 进行中的进度。`stage`：`auth`（验证凭证）、`regions`（列出已启用的 region）、`scan`（逐个 region 扫描，`done`/`total` 是已完成/总数，`region` 是刚完成的那个）。界面据此在扫描窗口里显示进度 |
 
 `level` 是 `info`、`warn` 或 `error`。
@@ -62,20 +78,21 @@
 
 | 方法 | 参数 | 界面回复 | 说明 |
 |---|---|---|---|
-| `confirm.request` | `{title, body}` | `{ok: bool}` | 会修改实例的操作（RDP 凭据下发）要用户确认。界面关闭或不回复视为拒绝 |
+| `confirm.request` | `Msg` | `{ok: bool}` | 会修改实例的操作（RDP 凭据下发）要用户确认。key 对应标题，`<key>.body` 和 `<key>.ok` 是正文和确认按钮，参数相同。界面关闭或不回复视为拒绝 |
 
 ## 数据结构
 
 ```jsonc
 // Snapshot
 {
-  "accounts": [{"profile":"global","kind":"sso","allowed":true,"loggedIn":true,"accountId":"123456789012","expiresIn":"7h 后过期","inConfig":true},
-               {"profile":"legacy","kind":"static","allowed":false,"reason":"静态密钥不受支持","loggedIn":false,"inConfig":false}],
+  "accounts": [{"profile":"global","kind":"sso","allowed":true,"loggedIn":true,"accountId":"123456789012","expiresAt":"2026-11-19T21:40:00Z","inConfig":true},
+               {"profile":"legacy","kind":"static","allowed":false,"reason":{"key":"profile.reason.static_keys"},"loggedIn":false,"inConfig":false}],
+  // expiresAt：凭证的过期时间（不会过期时没有），界面据此显示剩余时间。过期后 expired 为 true（此时 loggedIn 为 false）
   // inConfig：config.yaml 里用到了这个 profile。界面的账号区只显示这些，其余收进"其他 profile"；一个都没有时全部显示
   "tunnels":  [TunnelStatus, ...],             // 配置顺序
   "groups":   [{"profile":"global","region":"ap-northeast-1","tunnels":["<隧道标识>", ...]}],
   "sshKey":   {"path":"~/.ssh/ssm-tunnel/id_ed25519","fingerprint":"SHA256:...","publicKey":"ssh-ed25519 AAAA... ssmt@host"},   // 还没生成时没有这个字段
-  "config":   {"path":"/Users/x/.config/ssm-tunnel/config.yaml","error":"第 18 行：..."}, // 有错时继续用上一份正确的配置
+  "config":   {"path":"/Users/x/.config/ssm-tunnel/config.yaml","error":{"key":"error","args":{"error":"line 18: ..."}}}, // 有错时继续用上一份正确的配置
   "autoLogin": true,
   "plugin":   "/Applications/SSM Tunnel.app/Contents/Helpers/session-manager-plugin"
 }
@@ -88,8 +105,8 @@
   "active": 2,                // 当前连接数
   "localPort": 23001,
   "pluginPort": 62195,
-  "reason": "",               // 结束或重试的原因（人话）
-  "lastError": "",            // 只有算错误的原因才有
+  "reason": "idle",           // 结束或重试的原因代码：idle · user_stop · shutdown · server_idle · credentials · target_not_connected · throttled · access_denied · port_in_use · plugin_died。界面显示 Msg "reason.<代码>"
+  "lastError": {"key":"error","args":{"error":"…"}},   // Msg；只有算错误的原因才有
   "rdpUser": "ssmt-alice",    // 开了凭据下发、已经下发成功时
   "rdpReady": true,           // 菜单显示"•••••••• 已就绪"，界面看不到明文
   "lastKeyPush": "2026-11-19T13:40:11+08:00",  // 最近一次推送公钥的时间
@@ -104,14 +121,14 @@
 }
 
 // SelfCheck
-{"plugin":"/usr/local/bin/session-manager-plugin","pluginVersion":"1.2.835.0","testedVersion":"1.2.835.0","warnings":[]}
+{"plugin":"/usr/local/bin/session-manager-plugin","pluginVersion":"1.2.835.0","testedVersion":"1.2.835.0","warnings":[Msg, ...]}
 ```
 
 ```jsonc
 // HostKeyView
 {"path":"/Users/x/.ssh/known_hosts","entries":[{"line":12,"host":"i-0a1b2c3d4e5f67890","keyType":"ssh-ed25519"}],
  "hashed":0,                          // 无法判断归属的哈希条目数，提示用户手工处理
- "skipped":{"global":"凭证无效…"},    // stale 时没能扫描的 profile
+ "skipped":{"global":{"key":"profile.credentials_invalid","args":{"profile":"global","error":"…"}}},    // stale 时没能扫描的 profile（Msg）
  "backup":"/Users/x/.ssh/known_hosts.ssm-tunnel-bak"}  // 实际删除后才有
 ```
 
@@ -121,15 +138,16 @@
  "regions":["ap-northeast-1","us-west-2", …],  // 实际扫描成功的 region
  "allRegions":true,                           // 扫的是账号里所有已启用的 region；false 时界面提供"扫描全部 region"
  "skipped":["me-central-1"],                  // 无权访问（SCP 禁掉、opt-in 没开通）、静默跳过的 region
- "regionNote":"",                             // 比如没有 ec2:DescribeRegions 权限、退回了默认 region 时的说明
+ "regionNote":{"key":"scan.region_fallback","args":{"regions":["ap-northeast-1"]}},  // 可选的 Msg，比如没有 ec2:DescribeRegions 权限时
  "newRegions":["ap-northeast-1"],             // 写入时会新记进这个 profile 的 regions
- "failed":{"eu-west-1":"…"},                  // 真正失败的 region
+ "failed":{"eu-west-1":Msg},                  // 真正失败的 region
  "candidates":[{"instanceId":"i-…","region":"ap-northeast-1","label":"docker test","platform":"Ubuntu 24.04",
-                "name":"docker-test","remotePort":22,"osUser":"ubuntu","localPort":23001,"writable":true}],
+                "name":"docker-test","remotePort":22,"osUser":"ubuntu","localPort":23001,"writable":true,
+                "notes":[{"key":"scan.note.old_agent","args":{"version":"3.0.222.0"}}]}],   // notes：可选的 Msg 列表
  "gone":["<隧道标识>"]}
 ```
 
-`Info` 的字段见 `internal/connectinfo`。
+`Info` 的字段见 `internal/connectinfo`：每一项是 `{key, value, note?}`（界面用 `info.<key>` 作标签，`note` 是 `Msg`），另有可选的 `remark`（`Msg`）和 `warnings`（`[Msg]`）。
 
 `state` 与菜单图标的对应（4.4）：`connected` ●、`disconnected` ○、`idle` ◌ 已空闲断开、`server_idle` ◌ 服务端空闲断开（要和本地空闲断开区分显示，4.7）、`error` ⚠、`no_access` ⊗、`retrying` 显示"重试中"。隧道没在运行时，`instance` 里的问题优先显示：已不存在 > 已停止 > 未注册到 SSM（⚠）> 离线（⊘）；`oldAgent` 在任何状态下都加上 ①。
 
@@ -140,10 +158,12 @@
 | `-32700` | 消息无法解析 |
 | `-32601` | 未知的方法 |
 | `-32602` | 参数不对（含未定义的字段、配置里不存在的隧道标识） |
-| `-32000` | 业务错误，`message` 是给用户看的一句话 |
+| `-32000` | 业务错误 |
 | `-32001` | 还没有 `hello` |
 | `-32002` | 协议版本不一致 |
 | `-32004` | profile 的凭证无效或过期，`data.profile` 是哪个 profile；界面提示先登录，登录后重试 |
+
+方法返回的错误里，`message` 是英文（用于日志），`data: {key, args, profile?}` 是一条 `Msg`，界面显示它。
 
 ## 版本规则
 

@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// 带闭包的菜单项。
+/// A menu item backed by a closure.
 final class ActionItem: NSMenuItem {
     private var handler: (() -> Void)?
 
@@ -16,7 +16,7 @@ final class ActionItem: NSMenuItem {
 }
 
 enum UI {
-    /// 菜单里的小标题（"密钥"、"ssh_config"）。
+    /// A small section title inside a menu ("Key", "ssh_config").
     static func header(_ text: String) -> NSMenuItem {
         let item = NSMenuItem()
         item.attributedTitle = NSAttributedString(string: text, attributes: [
@@ -27,14 +27,15 @@ enum UI {
         return item
     }
 
-    /// 带颜色的 SF Symbol。fill 版的符号（checkmark.circle.fill 等）要给两种颜色，否则里面的对勾和底色同色，看起来就是一个实心圆点。
+    /// A colored SF Symbol. `.fill` circle symbols (checkmark.circle.fill etc.) need two palette colors, otherwise the
+    /// glyph and its background share one color and the icon looks like a solid dot.
     static func symbol(_ name: String, _ color: NSColor) -> NSImage? {
         let colors: [NSColor] = name.hasSuffix(".fill") && name.contains(".circle") ? [.white, color] : [color]
         let cfg = NSImage.SymbolConfiguration(pointSize: 11, weight: .regular).applying(.init(paletteColors: colors))
         return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(cfg)
     }
 
-    /// 状态图标（4.4）。
+    /// State icon (4.4).
     static func stateIcon(_ state: String) -> NSImage? {
         switch state {
         case "connected": return symbol("circle.fill", .systemGreen)
@@ -46,44 +47,49 @@ enum UI {
         }
     }
 
-    /// 菜单行的图标和文字（4.4）。隧道在运行时显示隧道状态；没在运行时，实例层面的问题优先：
-    /// 已不存在 > 已停止 > 未注册到 SSM > 离线 > 隧道自己的状态（无权连接、空闲断开、出错……）。
+    /// Icon and text for a tunnel row (4.4). A running tunnel shows its own state; otherwise instance problems come
+    /// first: gone > stopped > not registered with SSM > offline > the tunnel's own state (no access, idle, error…).
     static func display(_ t: TunnelStatus) -> (icon: NSImage?, text: String, color: NSColor, dim: Bool) {
         let running = ["connected", "connecting", "retrying"].contains(t.state)
         if !running, let i = t.instance {
-            if i.gone == true { return (symbol("nosign", .tertiaryLabelColor), "实例已不存在", .tertiaryLabelColor, true) }
-            if i.state == "stopped" { return (symbol("slash.circle", .systemGray), "实例已停止", .secondaryLabelColor, true) }
-            if i.registered == false { return (symbol("exclamationmark.triangle.fill", .systemOrange), "未注册到 SSM", .systemRed, false) }
-            if let p = i.pingStatus, p != "Online" { return (symbol("slash.circle", .systemGray), "实例离线", .secondaryLabelColor, true) }
+            if i.gone == true { return (symbol("nosign", .tertiaryLabelColor), L("state.instance_gone"), .tertiaryLabelColor, true) }
+            if i.state == "stopped" { return (symbol("slash.circle", .systemGray), L("state.instance_stopped"), .secondaryLabelColor, true) }
+            if i.registered == false { return (symbol("exclamationmark.triangle.fill", .systemOrange), L("state.not_registered"), .systemRed, false) }
+            if let p = i.pingStatus, p != "Online" { return (symbol("slash.circle", .systemGray), L("state.instance_offline"), .secondaryLabelColor, true) }
         }
         let color: NSColor = t.state == "connected" ? .systemGreen
             : t.state == "error" ? .systemOrange : (["idle", "server_idle"].contains(t.state) ? .systemYellow : .secondaryLabelColor)
         return (stateIcon(t.state), stateText(t), color, t.state == "no_access")
     }
 
-    /// 实例离线或未注册时，连接前要提醒（PingStatus 是缓存值，提供"仍然尝试连接"，4.5）。
+    /// Warn before connecting to an offline or unregistered instance (PingStatus is cached, so offer "Connect Anyway", 4.5).
     static func offlineReason(_ t: TunnelStatus) -> String? {
         guard let i = t.instance, i.gone != true else { return nil }
-        if i.state == "stopped" { return "实例已停止" }
-        if i.registered == false { return "实例没有注册到 SSM" }
-        if let p = i.pingStatus, p != "Online" { return "实例的 SSM Agent 状态是 \(p)" }
+        if i.state == "stopped" { return L("offline.stopped") }
+        if i.registered == false { return L("offline.not_registered") }
+        if let p = i.pingStatus, p != "Online" { return L("offline.ping", ["status": p]) }
         return nil
+    }
+
+    /// "The instance is offline. Connect anyway?" PingStatus is cached by SSM; the instance may be reachable (4.5).
+    static func confirmOffline(_ why: String) -> Bool {
+        confirm(L("offline.confirm", ["why": why]), L("offline.confirm.body"), ok: L("button.connect_anyway"))
     }
 
     static func stateText(_ t: TunnelStatus) -> String {
         switch t.state {
-        case "connected": return t.active > 0 ? "\(t.active) 个连接" : "已连接"
-        case "connecting": return "连接中…"
-        case "retrying": return "重试中…"
-        case "idle": return "已空闲断开"
-        case "server_idle": return "服务端空闲断开"
-        case "error": return "出错"
-        case "no_access": return "无权连接"
+        case "connected": return t.active > 0 ? L(t.active == 1 ? "state.connections.one" : "state.connections", ["count": t.active]) : L("state.connected")
+        case "connecting": return L("state.connecting")
+        case "retrying": return L("state.retrying")
+        case "idle": return L("state.idle")
+        case "server_idle": return L("state.server_idle")
+        case "error": return L("state.error")
+        case "no_access": return L("state.no_access")
         default: return ""
         }
     }
 
-    /// 一行带制表位的菜单文字：名字加粗，其余等宽对齐。
+    /// A menu row with tab stops: the name in bold, the rest aligned in columns.
     static func row(_ cols: [(String, NSFont, NSColor)], tabs: [CGFloat]) -> NSAttributedString {
         let p = NSMutableParagraphStyle()
         p.tabStops = tabs.map { NSTextTab(textAlignment: .left, location: $0) }
@@ -96,12 +102,13 @@ enum UI {
         return s
     }
 
-    /// 文字在给定字体下的宽度，用来按实际内容算制表位：写死的制表位遇到长名字会被挤到下一个制表位甚至折成两行。
+    /// Width of the text in a font. Tab stops are computed from the actual content: fixed stops push long names to
+    /// the next stop or even wrap the row onto two lines.
     static func width(_ s: String, _ font: NSFont) -> CGFloat {
         ceil((s as NSString).size(withAttributes: [.font: font]).width)
     }
 
-    /// 各列的制表位：每列取这一列最宽的内容再加间距。
+    /// Tab stops per column: the widest content of the column plus a gap.
     static func tabs(_ columns: [[(String, NSFont)]], gap: CGFloat = 16, min: CGFloat = 60) -> [CGFloat] {
         var x: CGFloat = 0
         var out: [CGFloat] = []
@@ -116,23 +123,42 @@ enum UI {
     static let mono = NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize - 1, weight: .regular)
     static let small = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
 
+    /// Terminal-style display width: East Asian wide characters count as two columns (for aligned copied text).
+    static func displayWidth(_ s: String) -> Int {
+        s.unicodeScalars.reduce(0) { n, u in
+            let v = u.value
+            let wide = (0x1100...0x115F).contains(v) || (0x2E80...0xA4CF).contains(v) || (0xAC00...0xD7A3).contains(v)
+                || (0xF900...0xFAFF).contains(v) || (0xFE30...0xFE4F).contains(v) || (0xFF00...0xFF60).contains(v) || (0xFFE0...0xFFE6).contains(v)
+            return n + (wide ? 2 : 1)
+        }
+    }
+
+    /// "3h left" / "45m left" from an RFC 3339 expiry; nil when unknown.
+    static func expiresIn(_ at: String?) -> String? {
+        guard let at, let d = ISO8601DateFormatter().date(from: at) else { return nil }
+        let s = d.timeIntervalSinceNow
+        if s <= 0 { return L("account.expired") }
+        if s < 3600 { return L("account.expires_minutes", ["n": max(1, Int(s / 60))]) }
+        return L("account.expires_hours", ["n": Int(s / 3600)])
+    }
+
     static func copy(_ s: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(s, forType: .string)
     }
 
-    /// 确认框。会修改实例的操作必须先确认（第 7 节第 12 条）。
-    static func confirm(_ title: String, _ body: String, ok: String = "确认") -> Bool {
+    /// Confirmation dialog. Anything that modifies an instance must be confirmed first (section 7, item 12).
+    static func confirm(_ title: String, _ body: String, ok: String = L("button.confirm")) -> Bool {
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
         a.messageText = title
         a.informativeText = body
         a.addButton(withTitle: ok)
-        a.addButton(withTitle: "取消")
+        a.addButton(withTitle: L("button.cancel"))
         return a.runModal() == .alertFirstButtonReturn
     }
 
-    /// 两个按钮的弹窗：点第一个返回 true，第二个返回 false。
+    /// A two-button dialog: true for the first button, false for the second.
     static func confirm(_ title: String, _ body: String, ok: String, other: String) -> Bool {
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
@@ -143,38 +169,27 @@ enum UI {
         return a.runModal() == .alertFirstButtonReturn
     }
 
-    /// 菜单里的长文字截短到一行（完整内容放 tooltip 或弹窗）。
+    /// Shortens long text to one menu line (the full text goes into a tooltip or dialog).
     static func short(_ s: String, _ max: Int = 28) -> String {
         let line = s.split(separator: "\n").first.map(String.init) ?? s
-        // 优先在第一个句读处断开
-        if let cut = line.firstIndex(where: { "，。；：（(".contains($0) }), line.distance(from: line.startIndex, to: cut) <= max, line.distance(from: line.startIndex, to: cut) >= 6 {
+        // Prefer cutting at the first clause break.
+        if let cut = line.firstIndex(where: { "，。；：（(;:".contains($0) }), line.distance(from: line.startIndex, to: cut) <= max, line.distance(from: line.startIndex, to: cut) >= 6 {
             return String(line[..<cut]) + "…"
         }
         return line.count > max ? String(line.prefix(max)) + "…" : line
     }
 
-    /// region 的中文地名（AWS 控制台的叫法，去掉"亚太地区"之类的前缀）。不认识的返回 nil。
+    /// The region's place name as the AWS console calls it ("Tokyo"), or nil for regions we don't know.
     static func regionName(_ region: String) -> String? {
-        [
-            "us-east-1": "弗吉尼亚北部", "us-east-2": "俄亥俄", "us-west-1": "加利福尼亚北部", "us-west-2": "俄勒冈",
-            "ca-central-1": "加拿大中部", "ca-west-1": "卡尔加里", "mx-central-1": "墨西哥", "sa-east-1": "圣保罗",
-            "eu-central-1": "法兰克福", "eu-central-2": "苏黎世", "eu-west-1": "爱尔兰", "eu-west-2": "伦敦",
-            "eu-west-3": "巴黎", "eu-south-1": "米兰", "eu-south-2": "西班牙", "eu-north-1": "斯德哥尔摩",
-            "ap-east-1": "香港", "ap-east-2": "台北", "ap-south-1": "孟买", "ap-south-2": "海得拉巴",
-            "ap-northeast-1": "东京", "ap-northeast-2": "首尔", "ap-northeast-3": "大阪",
-            "ap-southeast-1": "新加坡", "ap-southeast-2": "悉尼", "ap-southeast-3": "雅加达", "ap-southeast-4": "墨尔本",
-            "ap-southeast-5": "马来西亚", "ap-southeast-7": "泰国", "me-south-1": "巴林", "me-central-1": "阿联酋",
-            "il-central-1": "特拉维夫", "af-south-1": "开普敦", "cn-north-1": "北京", "cn-northwest-1": "宁夏",
-            "us-gov-west-1": "GovCloud 美国西部", "us-gov-east-1": "GovCloud 美国东部",
-        ][region]
+        L10n.lookup("region." + region)
     }
 
-    /// "东京 · ap-northeast-1"；不认识的 region 只显示代码。
+    /// "Tokyo · ap-northeast-1"; unknown regions show only the code.
     static func regionLabel(_ region: String) -> String {
         regionName(region).map { "\($0) · \(region)" } ?? region
     }
 
-    /// 菜单项前面的 SF Symbol 图标（macOS 26 的系统菜单普遍带图标）。
+    /// SF Symbol icon in front of a menu item (macOS 26 system menus generally have them).
     static func icon(_ name: String) -> NSImage? {
         let img = NSImage(systemSymbolName: name, accessibilityDescription: nil)
         img?.isTemplate = true
@@ -190,7 +205,7 @@ enum UI {
         a.runModal()
     }
 
-    /// 用默认的纯文本编辑器打开文件（配置文件、ssh_config）。
+    /// Opens a file (config, ssh_config) in the default plain-text editor.
     static func openInEditor(_ path: String) {
         let url = URL(fileURLWithPath: path)
         if let editor = NSWorkspace.shared.urlForApplication(toOpen: .plainText) {

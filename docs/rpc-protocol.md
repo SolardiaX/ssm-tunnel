@@ -9,6 +9,22 @@ Corresponds to 5.4 of the design document. The UI runs `ssmt serve --stdio` as a
 - The core handles requests concurrently: the UI must not send other requests before receiving the reply to `hello`.
 - **Messages never contain tokens, credentials, private keys, or RDP passwords.** To copy an RDP password, use `tunnel.copySecret`, and the core writes the clipboard itself.
 - The core trusts no value from the UI: undefined fields in params are rejected (`-32602`), and tunnels can only be referenced by identities that already exist in the config.
+- **The core never sends prose for display.** Text meant for the user is a message (`Msg`, below) that the UI translates.
+
+## Messages
+
+A `Msg` is a stable key plus named arguments:
+
+```json
+{"key":"tunnel.renamed","args":{"old":"web-1","new":"web"}}
+```
+
+- The UI looks the key up in its own catalog (`ui/macos/Resources/<lang>.lproj/Localizable.strings`, as `msg.<key>`), fills the `{name}` placeholders and falls back to English, then to the key itself.
+- The English templates live in `internal/msg/catalog.go`; they are what the CLI prints and what the English UI shows. `TestUICatalogs` checks that both UI languages have every key with the same placeholders.
+- An `error` argument is untranslated detail (an AWS SDK error and so on). When the template doesn't contain `{error}`, the UI shows it after the message (as a notification body, or after ": " in a tooltip).
+- Argument values are strings, numbers, booleans, lists (joined with the language's list separator), or nested `Msg` objects (rendered in place).
+- The generic key `error` (template `{error}`) wraps errors that have no key of their own.
+- **Keys are part of the protocol**: never rename or repurpose one; add a new key instead.
 
 ## Handshake
 
@@ -52,8 +68,8 @@ Notifications (no `id`):
 | Method | Params | Description |
 |---|---|---|
 | `state.changed` | `{tunnel: TunnelStatus}` or `{accounts: true}` | A tunnel's state changed, and the UI refreshes the menu accordingly; or an account's sign-in status changed (credentials were verified during sign-in, connect, or scan), and the UI fetches the snapshot again |
-| `notify` | `{level, tunnel, text, action}` | An event that warrants a system notification. `action` is the suggested button: `login` (Sign In Again), `force-connect` (Connect Anyway), or an empty string for none |
-| `log` | `{level, tunnel, text}` | An event that doesn't need a notification but can be shown in a log view |
+| `notify` | `{level, tunnel?, profile?, key, args?, action?}` | An event that warrants a system notification; `key` and `args` are a `Msg`. `action` is the suggested button: `login` (Sign In Again; `profile` says which, or it follows from `tunnel`), `force-connect` (Connect Anyway), `edit-config` (Edit Config), or absent for none |
+| `log` | `{level, tunnel, text}` | Diagnostic English for the UI's own log. Not translated and not meant for display |
 | `scan.progress` | `{profile, stage, done, total, region?}` | Progress of an ongoing `discovery.scan`. `stage`: `auth` (checking credentials), `regions` (listing enabled regions), `scan` (scanning region by region; `done`/`total` are completed/total, `region` is the one just finished). The UI uses it to show progress in the scan window |
 
 `level` is `info`, `warn`, or `error`.
@@ -62,20 +78,21 @@ Requests (core → UI, reply required):
 
 | Method | Params | UI reply | Description |
 |---|---|---|---|
-| `confirm.request` | `{title, body}` | `{ok: bool}` | Operations that modify the instance (RDP credential provisioning) need user confirmation. The UI closing or not replying counts as a refusal |
+| `confirm.request` | `Msg` | `{ok: bool}` | Operations that modify the instance (RDP credential provisioning) need user confirmation. The key gives the title; `<key>.body` and `<key>.ok` are the body and the confirm button, with the same args. The UI closing or not replying counts as a refusal |
 
 ## Data Structures
 
 ```jsonc
 // Snapshot
 {
-  "accounts": [{"profile":"global","kind":"sso","allowed":true,"loggedIn":true,"accountId":"123456789012","expiresIn":"Expires in 7h","inConfig":true},
-               {"profile":"legacy","kind":"static","allowed":false,"reason":"Static keys are not supported","loggedIn":false,"inConfig":false}],
+  "accounts": [{"profile":"global","kind":"sso","allowed":true,"loggedIn":true,"accountId":"123456789012","expiresAt":"2026-11-19T21:40:00Z","inConfig":true},
+               {"profile":"legacy","kind":"static","allowed":false,"reason":{"key":"profile.reason.static_keys"},"loggedIn":false,"inConfig":false}],
+  // expiresAt: when the credentials expire (absent when they don't); the UI shows the time left. expired: true once past it (loggedIn is then false)
   // inConfig: this profile is used in config.yaml. The UI's account section shows only these, and puts the rest under "Other Profiles"; if there are none, all are shown
   "tunnels":  [TunnelStatus, ...],             // config order
   "groups":   [{"profile":"global","region":"ap-northeast-1","tunnels":["<tunnel id>", ...]}],
   "sshKey":   {"path":"~/.ssh/ssm-tunnel/id_ed25519","fingerprint":"SHA256:...","publicKey":"ssh-ed25519 AAAA... ssmt@host"},   // absent until the key is generated
-  "config":   {"path":"/Users/x/.config/ssm-tunnel/config.yaml","error":"line 18: ..."}, // on error, the last valid config stays in use
+  "config":   {"path":"/Users/x/.config/ssm-tunnel/config.yaml","error":{"key":"error","args":{"error":"line 18: ..."}}}, // on error, the last valid config stays in use
   "autoLogin": true,
   "plugin":   "/Applications/SSM Tunnel.app/Contents/Helpers/session-manager-plugin"
 }
@@ -88,8 +105,8 @@ Requests (core → UI, reply required):
   "active": 2,                // current number of connections
   "localPort": 23001,
   "pluginPort": 62195,
-  "reason": "",               // reason for ending or retrying (human-readable)
-  "lastError": "",            // set only for reasons that count as errors
+  "reason": "idle",           // why the session ended or is retrying, as a code: idle · user_stop · shutdown · server_idle · credentials · target_not_connected · throttled · access_denied · port_in_use · plugin_died. The UI shows Msg "reason.<code>"
+  "lastError": {"key":"error","args":{"error":"…"}},   // Msg; set only for reasons that count as errors
   "rdpUser": "ssmt-alice",    // when credential provisioning is on and has succeeded
   "rdpReady": true,           // the menu shows "•••••••• ready"; the UI never sees the plaintext
   "lastKeyPush": "2026-11-19T13:40:11+08:00",  // time of the most recent public key push
@@ -104,14 +121,14 @@ Requests (core → UI, reply required):
 }
 
 // SelfCheck
-{"plugin":"/usr/local/bin/session-manager-plugin","pluginVersion":"1.2.835.0","testedVersion":"1.2.835.0","warnings":[]}
+{"plugin":"/usr/local/bin/session-manager-plugin","pluginVersion":"1.2.835.0","testedVersion":"1.2.835.0","warnings":[Msg, ...]}
 ```
 
 ```jsonc
 // HostKeyView
 {"path":"/Users/x/.ssh/known_hosts","entries":[{"line":12,"host":"i-0a1b2c3d4e5f67890","keyType":"ssh-ed25519"}],
  "hashed":0,                          // number of hashed entries whose ownership can't be determined; tell the user to handle them by hand
- "skipped":{"global":"Invalid credentials…"},    // profiles that couldn't be scanned for stale
+ "skipped":{"global":{"key":"profile.credentials_invalid","args":{"profile":"global","error":"…"}}},    // profiles that couldn't be scanned for stale (Msg)
  "backup":"/Users/x/.ssh/known_hosts.ssm-tunnel-bak"}  // present only after an actual removal
 ```
 
@@ -121,15 +138,16 @@ Requests (core → UI, reply required):
  "regions":["ap-northeast-1","us-west-2", …],  // regions actually scanned successfully
  "allRegions":true,                           // scanned every enabled region in the account; when false, the UI offers "Scan All Regions"
  "skipped":["me-central-1"],                  // regions without access (blocked by SCP, opt-in not enabled), skipped silently
- "regionNote":"",                             // e.g. an explanation when ec2:DescribeRegions was denied and the default region was used
+ "regionNote":{"key":"scan.region_fallback","args":{"regions":["ap-northeast-1"]}},  // optional Msg, e.g. when ec2:DescribeRegions was denied
  "newRegions":["ap-northeast-1"],             // will be newly recorded into this profile's regions on write
- "failed":{"eu-west-1":"…"},                  // regions that actually failed
+ "failed":{"eu-west-1":Msg},                  // regions that actually failed
  "candidates":[{"instanceId":"i-…","region":"ap-northeast-1","label":"docker test","platform":"Ubuntu 24.04",
-                "name":"docker-test","remotePort":22,"osUser":"ubuntu","localPort":23001,"writable":true}],
+                "name":"docker-test","remotePort":22,"osUser":"ubuntu","localPort":23001,"writable":true,
+                "notes":[{"key":"scan.note.old_agent","args":{"version":"3.0.222.0"}}]}],   // notes: optional Msg list
  "gone":["<tunnel id>"]}
 ```
 
-For the fields of `Info`, see `internal/connectinfo`.
+For the fields of `Info`, see `internal/connectinfo`: each item is `{key, value, note?}` (the UI labels it as `info.<key>`; `note` is a `Msg`), plus an optional `remark` (`Msg`) and `warnings` (`[Msg]`).
 
 How `state` maps to menu icons (4.4): `connected` ●, `disconnected` ○, `idle` ◌ Idle disconnected, `server_idle` ◌ Server idle disconnect (must be shown distinctly from a local idle disconnect, 4.7), `error` ⚠, `no_access` ⊗, `retrying` shows "Retrying". When a tunnel isn't running, problems in `instance` take precedence: no longer exists > stopped > not registered with SSM (⚠) > offline (⊘); `oldAgent` adds ① in any state.
 
@@ -140,10 +158,12 @@ How `state` maps to menu icons (4.4): `connected` ●, `disconnected` ○, `idle
 | `-32700` | Message could not be parsed |
 | `-32601` | Unknown method |
 | `-32602` | Invalid params (including undefined fields and tunnel identities not in the config) |
-| `-32000` | Application error; `message` is a one-line sentence for the user |
+| `-32000` | Application error |
 | `-32001` | No `hello` yet |
 | `-32002` | Protocol version mismatch |
 | `-32004` | The profile's credentials are invalid or expired; `data.profile` says which profile. The UI prompts the user to sign in first and retries after sign-in |
+
+Errors from methods carry `message` in English (for logs) and `data: {key, args, profile?}`, a `Msg` that the UI shows instead.
 
 ## Versioning Rules
 

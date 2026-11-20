@@ -62,14 +62,14 @@ func cmdScan(args []string) (int, error) {
 	for r, e := range res.Failed {
 		fmt.Fprintf(os.Stderr, "  %s scan failed: %s\n", r, e)
 	}
-	if res.RegionNote != "" {
-		fmt.Fprintln(os.Stderr, "note: "+res.RegionNote)
+	if !res.RegionNote.IsZero() {
+		fmt.Fprintln(os.Stderr, "note: "+res.RegionNote.String())
 	}
 	printPlan(res.Plan, res.Regions)
 	if n := len(res.Skipped); n > 0 {
 		fmt.Printf("Skipped %d regions without access (%s)\n", n, strings.Join(res.Skipped, ", "))
 	}
-	if !res.AllRegions && res.RegionNote == "" {
+	if !res.AllRegions && res.RegionNote.IsZero() {
 		fmt.Println("Only the regions listed in the config were scanned; if new instances run in other regions, add --all-regions")
 	}
 	if len(res.Plan.New()) == 0 || !apply {
@@ -99,9 +99,9 @@ func printPlan(p *discovery.Plan, scanned []string) {
 		}
 		switch {
 		case c.Existing != nil:
-			fmt.Printf("  = %-14s %s  %-15s %s\n", c.Existing.Name, inst.ID, inst.Region, c.Note)
+			fmt.Printf("  = %-14s %s  %-15s %s\n", c.Existing.Name, inst.ID, inst.Region, c.NoteText())
 		case !c.Writable:
-			fmt.Printf("  ! %-14s %s  %-15s %s\n", label, inst.ID, inst.Region, c.Note)
+			fmt.Printf("  ! %-14s %s  %-15s %s\n", label, inst.ID, inst.Region, c.NoteText())
 		default:
 			t := c.Tunnel
 			remote := fmt.Sprint(t.RemotePort)
@@ -113,8 +113,8 @@ func printPlan(p *discovery.Plan, scanned []string) {
 				line += "  " + inst.PingStatus
 			}
 			fmt.Println(line)
-			if c.Note != "" {
-				fmt.Printf("      %s\n", c.Note)
+			if len(c.Notes) > 0 {
+				fmt.Printf("      %s\n", c.NoteText())
 			}
 		}
 	}

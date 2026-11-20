@@ -7,6 +7,8 @@ import (
 
 	"ssm-tunnel/internal/config"
 	"ssm-tunnel/internal/sshconfig"
+
+	"ssm-tunnel/internal/msg"
 )
 
 // Host is the address shown to users. Always 127.0.0.1, never localhost, to avoid resolution-order ambiguity (4.5).
@@ -14,22 +16,22 @@ const Host = "127.0.0.1"
 
 // Item is one entry of the connection info; in the UI each entry is copied on click.
 type Item struct {
-	Key   string `json:"key"`   // stable machine-readable key for --json and the UI
-	Label string `json:"label"` // display label
+	Key   string `json:"key"` // stable machine-readable key for --json and the UI (which labels it as "info.<key>")
+	Label string `json:"-"`   // English label for the CLI
 	Value string `json:"value"`
-	Note  string `json:"note,omitempty"` // extra note, not copied
+	Note  *msg.M `json:"note,omitempty"` // extra note, not copied
 }
 
 // Info is the connection info of a tunnel (4.10.1). **It never contains the RDP password.**
 type Info struct {
-	Tunnel   string   `json:"tunnel"`
-	Profile  string   `json:"profile"`
-	Region   string   `json:"region"`
-	Target   string   `json:"target"`
-	Kind     string   `json:"kind"` // "ssh", "rdp" or "tcp"
-	Items    []Item   `json:"items"`
-	Remark   string   `json:"remark,omitempty"`
-	Warnings []string `json:"warnings,omitempty"`
+	Tunnel   string  `json:"tunnel"`
+	Profile  string  `json:"profile"`
+	Region   string  `json:"region"`
+	Target   string  `json:"target"`
+	Kind     string  `json:"kind"` // "ssh", "rdp" or "tcp"
+	Items    []Item  `json:"items"`
+	Remark   *msg.M  `json:"remark,omitempty"`
+	Warnings []msg.M `json:"warnings,omitempty"`
 }
 
 const userPlaceholder = "<username>"
@@ -52,9 +54,9 @@ func Build(t *config.Tunnel, rdpUser string) *Info {
 		}
 		if t.RDP != nil && rdpUser != "" {
 			info.Items = append(info.Items, Item{Key: "rdp_user", Label: "RDP user", Value: rdpUser,
-				Note: "The password changes on every connection, so do not let your client save it; use \"Copy RDP Password\" in the menu to copy it"})
+				Note: msg.New("info.note.rdp_user").Ptr()})
 		} else {
-			info.Remark = "User name and password come from the instance's own accounts; the app is not involved"
+			info.Remark = msg.New("info.remark.own_accounts").Ptr()
 		}
 	default:
 		info.Kind = "tcp"
@@ -71,7 +73,7 @@ func buildSSH(info *Info, t *config.Tunnel, port string) {
 	user := t.SSH.OSUser
 	if user == "" {
 		user = userPlaceholder
-		info.Warnings = append(info.Warnings, "ssh.os_user is not set; set it for this tunnel in config.yaml")
+		info.Warnings = append(info.Warnings, msg.New("info.no_os_user"))
 	}
 	key, keyOK, why := sshconfig.IdentityFile(t)
 
@@ -79,7 +81,7 @@ func buildSSH(info *Info, t *config.Tunnel, port string) {
 	if keyOK {
 		opts = append(opts, "-i", key)
 	} else {
-		info.Warnings = append(info.Warnings, why)
+		info.Warnings = append(info.Warnings, msg.New(msg.KeyError, "error", why))
 	}
 	// HashKnownHosts=no is required: known_hosts cleanup relies on "entries written via the app are always plaintext" (4.6).
 	opts = append(opts, "-o", "HostKeyAlias="+t.Target, "-o", "HashKnownHosts=no")
@@ -93,10 +95,10 @@ func buildSSH(info *Info, t *config.Tunnel, port string) {
 	}
 	if keyOK {
 		info.Items = append(info.Items, Item{Key: "identity_file", Label: "Private key", Value: key,
-			Note: "Tools that import the key (such as Termius) need to re-import it after key rotation"})
+			Note: msg.New("info.note.identity_file").Ptr()})
 	}
 	info.Items = append(info.Items,
-		Item{Key: "ssh_alias", Label: "SSH alias", Value: t.Name, Note: "Requires " + sshconfig.IncludeLine},
+		Item{Key: "ssh_alias", Label: "SSH alias", Value: t.Name, Note: msg.New("info.note.ssh_alias", "include", sshconfig.IncludeLine).Ptr()},
 		Item{Key: "host_key_alias", Label: "HostKeyAlias", Value: t.Target},
 		Item{Key: "ssh_command", Label: "SSH command", Value: fmt.Sprintf("ssh -p %s %s %s", port, o, dest)},
 		Item{Key: "scp_command", Label: "scp command", Value: fmt.Sprintf("scp -P %s %s <local-file> %s:<remote-path>", port, o, dest)},
@@ -114,8 +116,8 @@ func (info *Info) Text() string {
 	for _, it := range info.Items {
 		fmt.Fprintf(&b, "%s%s  %s\n", it.Label, strings.Repeat(" ", width-displayWidth(it.Label)), it.Value)
 	}
-	if info.Remark != "" {
-		b.WriteString(info.Remark + "\n")
+	if info.Remark != nil {
+		b.WriteString(info.Remark.String() + "\n")
 	}
 	return b.String()
 }

@@ -70,25 +70,25 @@ func TestBuild(t *testing.T) {
 	}{
 		{"i-0a1b2c3d4e5f67890", "docker-test", 22, 23001, true, "ubuntu", ""},
 		{"i-05c3e9a7b1d2f4e68", "win-jump", 3389, 23002, false, "", "Windows"},
-		{"i-0123a45b67c89d0e1", "web-1-2", 22, 23004, true, "ec2-user", "only a single connection is supported"},
-		{"i-0456b78c90d12e3f4", "ssm-1", 22, 23005, true, "", "could not infer the login user name"},
+		{"i-0123a45b67c89d0e1", "web-1-2", 22, 23004, true, "ec2-user", "only one connection at a time"},
+		{"i-0456b78c90d12e3f4", "ssm-1", 22, 23005, true, "", "Could not infer the login user name"},
 		{"i-0c0c0c0c0c0c0c0c0", "ssm-2", 22, 23006, true, "admin", ""},
 	}
 	for _, w := range want {
 		c := got[w.id]
 		tn := c.Tunnel
 		if !c.Writable || c.Existing != nil || tn.Name != w.name || tn.RemotePort != w.remote || tn.LocalPort != w.port ||
-			tn.SSH != w.ssh || tn.OSUser != w.user || !strings.Contains(c.Note, w.note) {
-			t.Errorf("%s: %+v note=%q, want %+v", w.id, tn, c.Note, w)
+			tn.SSH != w.ssh || tn.OSUser != w.user || !strings.Contains(c.NoteText(), w.note) {
+			t.Errorf("%s: %+v note=%q, want %+v", w.id, tn, c.NoteText(), w)
 		}
 	}
 	if c := got["i-0b7f6e5d4c3b2a190"]; c.Existing == nil || c.Existing.Name != "web-1" {
 		t.Errorf("an instance already in the config must not be appended again: %+v", c)
 	}
-	if c := got["i-0aaaa1111bbbb2222"]; c.Existing == nil || !strings.Contains(c.Note, "global-admin / shared") {
+	if c := got["i-0aaaa1111bbbb2222"]; c.Existing == nil || !strings.Contains(c.NoteText(), "global-admin / shared") {
 		t.Errorf("an instance in another profile must not be appended either (global dedup by instance ID): %+v", c)
 	}
-	if c := got["i-0789c01d23e45f678"]; c.Writable || c.Note != "not registered with SSM" {
+	if c := got["i-0789c01d23e45f678"]; c.Writable || c.NoteText() != "Not registered with SSM" {
 		t.Errorf("an instance not registered with SSM is listed but not written: %+v", c)
 	}
 	if len(p.New()) != 5 {

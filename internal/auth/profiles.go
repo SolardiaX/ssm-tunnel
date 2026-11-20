@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"ssm-tunnel/internal/msg"
 )
 
 // Kind is the credential type of a profile (4.2).
@@ -29,7 +31,7 @@ type Profile struct {
 	Allowed bool
 	// Reason explains why the profile is not allowed; the menu shows it disabled with
 	// this reason (do not just hide it, 4.2).
-	Reason string
+	Reason msg.M
 	// SSOSession is the sso-session name of an SSO profile; empty for the legacy sso_start_url form.
 	SSOSession string
 	// Source is the source profile of an AssumeRole profile.
@@ -172,23 +174,23 @@ func (c *classifier) classify(name string, visiting map[string]bool) *Profile {
 	defer func() { c.done[name] = p }()
 
 	if !reProfileName.MatchString(name) {
-		p.Kind, p.Reason = KindUnknown, "profile names may only contain [A-Za-z0-9._-]"
+		p.Kind, p.Reason = KindUnknown, msg.New("profile.reason.bad_name")
 		return p
 	}
 	switch {
 	// Check static keys first: the SDK uses aws_access_key_id directly, regardless of what else the profile contains.
 	case c.static[name]:
-		p.Kind, p.Reason = KindStatic, "static keys are not supported"
+		p.Kind, p.Reason = KindStatic, msg.New("profile.reason.static_keys")
 	case s["role_arn"] != "":
 		p.Kind = KindAssumeRole
 		p.Source = s["source_profile"]
 		mfa := s["mfa_serial"] != ""
 		switch {
 		case s["web_identity_token_file"] != "":
-			p.Kind, p.Reason = KindUnknown, "web identity profiles are not supported"
+			p.Kind, p.Reason = KindUnknown, msg.New("profile.reason.web_identity")
 		case p.Source != "":
 			if visiting[name] {
-				p.Reason = "source_profile forms a cycle"
+				p.Reason = msg.New("profile.reason.source_cycle")
 				return p
 			}
 			visiting[name] = true
@@ -196,34 +198,34 @@ func (c *classifier) classify(name string, visiting map[string]bool) *Profile {
 			delete(visiting, name)
 			switch {
 			case c.raw[p.Source] == nil:
-				p.Reason = "source profile " + p.Source + " does not exist"
+				p.Reason = msg.New("profile.reason.source_missing", "source", p.Source)
 			case src.Kind == KindSSO || src.Kind == KindProcess:
 				p.Allowed = src.Allowed
 				if !p.Allowed {
-					p.Reason = "source profile " + p.Source + " is unavailable: " + src.Reason
+					p.Reason = msg.New("profile.reason.source_unavailable", "source", p.Source, "reason", src.Reason)
 				}
 			case src.Kind == KindAssumeRole && src.Allowed:
 				p.Allowed = true
 			case mfa:
 				p.Allowed = true
 			default:
-				p.Reason = "source profile " + p.Source + " is not SSO or credential_process, and no mfa_serial is configured"
+				p.Reason = msg.New("profile.reason.source_no_mfa", "source", p.Source)
 			}
 		case s["credential_source"] != "":
 			if mfa {
 				p.Allowed = true
 			} else {
-				p.Reason = "credential_source is an uncontrolled credential source; mfa_serial is required"
+				p.Reason = msg.New("profile.reason.credential_source")
 			}
 		default:
-			p.Reason = "role_arn is set but there is no source_profile or credential_source"
+			p.Reason = msg.New("profile.reason.role_no_source")
 		}
 	case s["sso_session"] != "" || s["sso_start_url"] != "":
 		p.Kind, p.Allowed, p.SSOSession = KindSSO, true, s["sso_session"]
 	case s["credential_process"] != "":
 		p.Kind, p.Allowed = KindProcess, true
 	default:
-		p.Kind, p.Reason = KindUnknown, "no recognizable credential configuration"
+		p.Kind, p.Reason = KindUnknown, msg.New("profile.reason.unrecognized")
 	}
 	return p
 }

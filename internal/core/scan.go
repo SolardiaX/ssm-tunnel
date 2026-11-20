@@ -3,11 +3,9 @@ package core
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
@@ -18,6 +16,8 @@ import (
 	"ssm-tunnel/internal/discovery"
 	"ssm-tunnel/internal/state"
 	"ssm-tunnel/internal/tunnel"
+
+	"ssm-tunnel/internal/msg"
 )
 
 // ScanResult is the result of one instance discovery.
@@ -27,7 +27,7 @@ type ScanResult struct {
 	Skipped    []string          // regions silently skipped for lack of access (blocked by SCP, opt-in not enabled)
 	Failed     map[string]string // regions that really failed, with reasons
 	AllRegions bool              // this scan covered all enabled regions of the account
-	RegionNote string            // a note for the user, e.g. fell back to the default region without ec2:DescribeRegions permission
+	RegionNote msg.M             // a note for the user, e.g. fell back to the default region without ec2:DescribeRegions permission
 	Found      []discovery.Instance
 	Plan       *discovery.Plan
 }
@@ -62,8 +62,11 @@ type CredentialsError struct {
 	Err     error
 }
 
-func (e *CredentialsError) Error() string {
-	return fmt.Sprintf("credentials for %s are invalid, sign in first: %v", e.Profile, e.Err)
+func (e *CredentialsError) Error() string { return e.Message().String() }
+
+// Message implements msg.Messager.
+func (e *CredentialsError) Message() msg.M {
+	return msg.New("profile.credentials_invalid", "profile", e.Profile, "error", e.Err.Error())
 }
 
 func (e *CredentialsError) Unwrap() error { return e.Err }
@@ -79,10 +82,10 @@ func configuredRegions(cfg *config.Config, profile string) []string {
 
 // regionsToScan decides which regions to scan (4.3): the regions in the config if listed; otherwise, or when asked to scan all,
 // all enabled regions of the account via ec2:DescribeRegions; without that permission it falls back to the profile's default region.
-func regionsToScan(ctx context.Context, cfg *config.Config, p auth.Profile, opts ScanOptions) (regions []string, all bool, note string, err error) {
+func regionsToScan(ctx context.Context, cfg *config.Config, p auth.Profile, opts ScanOptions) (regions []string, all bool, note msg.M, err error) {
 	configured := configuredRegions(cfg, p.Name)
 	if len(configured) > 0 && !opts.AllRegions {
-		return configured, false, "", nil
+		return configured, false, msg.M{}, nil
 	}
 	home := p.Region
 	if home == "" && len(configured) > 0 {
@@ -93,31 +96,30 @@ func regionsToScan(ctx context.Context, cfg *config.Config, p auth.Profile, opts
 	}
 	awsCfg, err := auth.LoadConfig(ctx, p.Name, home)
 	if err != nil {
-		return nil, false, "", err
+		return nil, false, msg.M{}, err
 	}
 	list, lerr := discovery.ListRegions(ctx, ec2.NewFromConfig(awsCfg))
 	if lerr == nil && len(list) > 0 {
-		return list, true, "", nil
+		return list, true, msg.M{}, nil
 	}
 	fallback := configured
 	if len(fallback) == 0 && p.Region != "" {
 		fallback = []string{p.Region}
 	}
 	if len(fallback) == 0 {
-		return nil, false, "", &UsageError{fmt.Errorf("cannot list the account's regions (%v) and profile %q has no default region; set regions for it in config.yaml", lerr, p.Name)}
+		return nil, false, msg.M{}, &UsageError{msg.Wrap(lerr, "scan.no_regions", "profile", p.Name)}
 	}
-	return fallback, false, fmt.Sprintf("No ec2:DescribeRegions permission, scanned only %s; grant that action or list the instance's region under regions in the config",
-		strings.Join(fallback, ", ")), nil
+	return fallback, false, msg.New("scan.region_fallback", "regions", fallback), nil
 }
 
 // Scan scans the profile's instances and builds a write plan (read-only, writes no files).
 func Scan(ctx context.Context, env *Env, cfg *config.Config, profile string, opts ScanOptions) (*ScanResult, error) {
 	prof, ok := auth.Find(env.Profiles, profile)
 	if !ok {
-		return nil, &UsageError{fmt.Errorf("profile %q not found in ~/.aws/config", profile)}
+		return nil, &UsageError{msg.Errorf("profile.not_found", "profile", profile)}
 	}
 	if !prof.Allowed {
-		return nil, &UsageError{fmt.Errorf("profile %q is unavailable: %s", profile, prof.Reason)}
+		return nil, &UsageError{msg.Errorf("profile.unavailable", "profile", profile, "reason", prof.Reason)}
 	}
 	if !opts.Verified {
 		opts.report(ScanProgress{Stage: "auth"})
