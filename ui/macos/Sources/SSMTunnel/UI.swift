@@ -27,10 +27,10 @@ enum UI {
         return item
     }
 
-    /// A colored SF Symbol. `.fill` circle symbols (checkmark.circle.fill etc.) need two palette colors, otherwise the
+    /// A colored SF Symbol. `.fill` circle and triangle symbols (checkmark.circle.fill etc.) need two palette colors, otherwise the
     /// glyph and its background share one color and the icon looks like a solid dot.
     static func symbol(_ name: String, _ color: NSColor) -> NSImage? {
-        let colors: [NSColor] = name.hasSuffix(".fill") && name.contains(".circle") ? [.white, color] : [color]
+        let colors: [NSColor] = name.hasSuffix(".fill") && (name.contains(".circle") || name.contains(".triangle")) ? [.white, color] : [color]
         let cfg = NSImage.SymbolConfiguration(pointSize: 11, weight: .regular).applying(.init(paletteColors: colors))
         return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(cfg)
     }
@@ -172,7 +172,8 @@ enum UI {
     /// Shortens long text to one menu line (the full text goes into a tooltip or dialog).
     static func short(_ s: String, _ max: Int = 28) -> String {
         let line = s.split(separator: "\n").first.map(String.init) ?? s
-        // Prefer cutting at the first clause break.
+        if line.count <= max { return line }
+        // Too long: prefer cutting at the first clause break.
         if let cut = line.firstIndex(where: { "，。；：（(;:".contains($0) }), line.distance(from: line.startIndex, to: cut) <= max, line.distance(from: line.startIndex, to: cut) >= 6 {
             return String(line[..<cut]) + "…"
         }

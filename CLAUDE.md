@@ -22,7 +22,9 @@ Guidance for AI coding agents working in this repository.
 - The core never sends user-facing prose to the UI. It sends a stable message key plus arguments,
   e.g. `{"key":"tunnel.idle_closed","args":{"min":30}}` (catalog: `internal/msg`).
   - Add a key to `internal/msg` (English template) **and** to both UI catalogs.
-  - Keys are part of the RPC protocol: never rename or repurpose one; add a new key instead. List them in `docs/rpc-protocol.md`.
+  - Keys are part of the RPC protocol: never rename or repurpose one; add a new key instead. `internal/msg/catalog.go`
+    is the list of keys; the format is documented in `docs/rpc-protocol.md` ("Messages").
+  - `go test ./internal/msg` checks the UI catalogs against the core, and that Go sources contain no CJK text.
   - Free-form detail (AWS SDK errors etc.) goes into an arg such as `error` and is shown untranslated.
 - The macOS UI ships English (development language, fallback) and Simplified Chinese
   (`ui/macos/Resources/{en,zh-Hans}.lproj`). Language defaults to the system and can be overridden in Settings.

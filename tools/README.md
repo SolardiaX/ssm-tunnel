@@ -18,7 +18,7 @@ The path of `session-manager-plugin` is still hard-coded as `/usr/local/bin/sess
 | `fetch-plugin.sh` | Downloads and verifies the session-manager-plugin bundled with the app (pinned version, hashes, Amazon signature); see `third_party/session-manager-plugin/README.md` |
 | `test-linux.sh` | Runs the tests in a Linux container (`make test-linux`): the test binaries are cross-compiled on the host, so the container doesn't need Go; runs as a regular user with the repository mounted read-only |
 | `gen-icon.swift` | Generates the macOS app icon `ui/macos/Resources/AppIcon.icns` (drawn with CoreGraphics, no SF Symbols): `swift tools/gen-icon.swift ui/macos/Resources/AppIcon.icns` |
-| `gen-mockup.py` | Generates `ssm-tunnel-mockup.html`. To change the UI mockup, edit this script and then run: `python3 tools/gen-mockup.py docs/ssm-tunnel-mockup.html` |
+| `gen-mockup.py` | Generates the UI mockup `docs/ssm-tunnel-mockup.html` (English) and `docs/ssm-tunnel-mockup.zh-CN.html` (Chinese). Labels come from the app's string tables (`ui/macos/Resources/*.lproj/Localizable.strings`) and the menu is built by a port of the Swift code, so update the script when the UI changes, then run: `python3 tools/gen-mockup.py` (optional argument: output directory, default `docs/`). It fails on a missing string key |
 | `verify-plugin.sh` | Verifies `session-manager-plugin`'s direct-launch arguments, `localPortNumber=0`, and `HostKeyAlias` behavior. The conclusions are in 4.5 / 4.6 of the design document |
 | `verify-iam-policy.sh` | Creates a temporary IAM role with only the least-privilege policy attached, runs the full flow to check whether the policy is sufficient, and deletes the role automatically afterwards. The conclusions are in Section 6 of the design document |
 

@@ -608,7 +608,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sub.autoenablesItems = false
         sub.addItem(UI.header(L("ssh.key")))
         if let k = snap.sshKey {
-            let fp = ActionItem(UI.short(k.fingerprint, 26), nil)
+            let fp = ActionItem(k.fingerprint.count > 30 ? k.fingerprint.prefix(30) + "…" : k.fingerprint, nil)
             fp.toolTip = k.fingerprint
             sub.addItem(fp)
             sub.addItem(ActionItem(L("ssh.copy_public_key")) { [weak self] in self?.copied(k.publicKey) })

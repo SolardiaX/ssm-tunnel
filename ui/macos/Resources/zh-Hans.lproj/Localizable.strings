@@ -165,7 +165,7 @@
 "settings.language.system" = "跟随系统（{language}）";
 
 "notify.action.login" = "重新登录";
-"notify.action.force_connect" = "仍然尝试连接";
+"notify.action.force_connect" = "仍然连接";
 "notify.action.edit_config" = "编辑配置";
 
 "scan.title" = "实例发现 · {profile}";
