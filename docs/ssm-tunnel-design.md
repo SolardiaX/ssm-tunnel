@@ -149,7 +149,7 @@ The app reads `~/.aws/config` and `~/.aws/credentials` and determines each profi
 
 | Type | How it is detected | Allowed | Sign-in method |
 |---|---|---|---|
-| IAM Identity Center (SSO) | Has `sso_session`, or has `sso_start_url` | ✅ Recommended | The MVP calls `aws sso login --profile <name>` to authorize in the browser; later replaced by a native implementation using the SDK's `ssooidc` (see Section 8) |
+| IAM Identity Center (SSO) | Has `sso_session`, or has `sso_start_url` | ✅ Recommended | The MVP calls `aws sso login --profile <name>` to authorize in the browser. The app started from Finder or as a login item gets launchd's minimal `PATH`, so after `PATH` the core looks for `aws` in the standard install locations (`/usr/local/bin`, `/opt/homebrew/bin`, `/usr/local/aws-cli`, `~/.local/bin`, …), never by running a shell; later replaced by a native implementation using the SDK's `ssooidc` (see Section 8) |
 | `credential_process` (an organization's credential tool) | Has `credential_process` | ✅ | Invoked by the SDK. If the identity behind the credential tool has expired, prompt the user to re-authenticate the way that tool requires |
 | AssumeRole | Has `role_arn` + `source_profile` or `credential_source` | ✅ Conditional | The source profile must be one of the two types above, or have `mfa_serial` configured |
 | Static keys | The profile or its source profile has `aws_access_key_id` | ❌ Not allowed | **Grayed out in the menu with the reason** ("Static keys are not supported"), not hidden — otherwise a user who only has static-key profiles sees an empty list and has no idea why their profiles are missing |

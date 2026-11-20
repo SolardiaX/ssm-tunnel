@@ -85,7 +85,11 @@ func cmdDoctor(args []string) (int, error) {
 		c.ok("%d usable profiles (run ssmt login for details)", usable)
 	}
 	if hasSSO {
-		out, err := exec.CommandContext(ctx, "aws", "--version").CombinedOutput()
+		var out []byte
+		awsPath, err := auth.FindAWSCLI()
+		if err == nil {
+			out, err = exec.CommandContext(ctx, awsPath, "--version").CombinedOutput()
+		}
 		switch {
 		case err != nil:
 			c.fail("aws CLI not found: SSO sign-in requires AWS CLI v2")

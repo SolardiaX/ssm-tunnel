@@ -149,7 +149,7 @@ app 读取 `~/.aws/config` 和 `~/.aws/credentials`，判断每个 profile 的�
 
 | 类型 | 判断依据 | 是否允许 | 登录方式 |
 |---|---|---|---|
-| IAM Identity Center（SSO） | 有 `sso_session`，或者有 `sso_start_url` | ✅ 推荐 | MVP 调用 `aws sso login --profile <name>` 在浏览器里授权；以后改用 SDK 的 `ssooidc` 原生实现（见 8 节） |
+| IAM Identity Center（SSO） | 有 `sso_session`，或者有 `sso_start_url` | ✅ 推荐 | MVP 调用 `aws sso login --profile <name>` 在浏览器里授权。从 Finder 或登录项启动的 app 只有 launchd 给的最小 `PATH`，所以 core 在 `PATH` 之后再到标准安装位置（`/usr/local/bin`、`/opt/homebrew/bin`、`/usr/local/aws-cli`、`~/.local/bin` 等）找 `aws`，绝不通过执行 shell 来找；以后改用 SDK 的 `ssooidc` 原生实现（见 8 节） |
 | `credential_process`（企业内部的凭证工具） | 有 `credential_process` | ✅ | 由 SDK 调用。如果凭证工具背后的身份认证过期，提示用户按该工具的方式重新认证 |
 | AssumeRole | 有 `role_arn` + `source_profile` 或 `credential_source` | ✅ 有条件 | 源 profile 必须是上面两类之一，或者配了 `mfa_serial` |
 | 静态密钥 | 自己或源 profile 有 `aws_access_key_id` | ❌ 不可用 | 菜单里**灰显并写明原因**（"静态密钥不受支持"），不要直接隐藏——否则只有静态密钥 profile 的用户会看到一个空列表，不知道为什么自己的 profile 不见了 |

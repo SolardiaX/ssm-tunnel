@@ -259,6 +259,7 @@
 "details.refresh_failed" = "Refresh failed: {error}";
 
 /* Messages from the core */
+"msg.auth.aws_cli_missing" = "AWS CLI v2 not found; SSO sign-in needs it. Install it from aws.amazon.com/cli (a built-in sign-in is planned)";
 "msg.check.aws_files_mismatch" = "The command line uses AWS config {cli} but the app reads {app} (the app doesn't inherit shell variables such as AWS_CONFIG_FILE); they may see different profiles";
 "msg.check.plugin_unverified" = "session-manager-plugin {version} is not verified (verified: {tested})";
 "msg.config.invalid" = "The config has errors; still using the previous config";

@@ -259,6 +259,7 @@
 "details.refresh_failed" = "刷新失败：{error}";
 
 /* Messages from the core */
+"msg.auth.aws_cli_missing" = "找不到 AWS CLI v2，SSO 登录需要它。请从 aws.amazon.com/cli 安装（内置登录正在计划中）";
 "msg.check.aws_files_mismatch" = "命令行用的 AWS 配置是 {cli}，app 读的是 {app}（app 不继承 shell 的 AWS_CONFIG_FILE 等环境变量），两边看到的 profile 可能不同";
 "msg.check.plugin_unverified" = "session-manager-plugin {version} 未经验证（已验证 {tested}）";
 "msg.config.invalid" = "配置有错误，仍使用上一份配置";

@@ -159,9 +159,9 @@ func SSOLogin(ctx context.Context, p Profile, out io.Writer) error {
 	if p.Kind != KindSSO {
 		return fmt.Errorf("profile %q is not an SSO profile", p.Name)
 	}
-	awsPath, err := exec.LookPath("aws")
+	awsPath, err := FindAWSCLI()
 	if err != nil {
-		return errors.New("aws CLI v2 not found; SSO sign-in requires it (a native implementation is planned)")
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, SSOLoginTimeout)
 	defer cancel()
