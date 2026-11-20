@@ -92,6 +92,7 @@ struct ConfigInfo: Decodable {
 struct SelfCheck: Decodable {
     var plugin: String
     var pluginVersion: String?
+    var testedVersion: String?
     var warnings: [String]?
 }
 

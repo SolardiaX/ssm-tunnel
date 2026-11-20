@@ -61,7 +61,7 @@ func main() {
 			ActivationPolicy: application.ActivationPolicyAccessory,
 		},
 		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID:      "io.github.solardiax.ssm-tunnel.wails",
+			UniqueID:      "org.ssm-tunnel.app.wails",
 			EncryptionKey: singleInstanceKey(),
 		},
 		OnShutdown: func() { a.core.Stop(45 * time.Second) },

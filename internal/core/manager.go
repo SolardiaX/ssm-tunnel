@@ -762,14 +762,16 @@ func (m *Manager) Shutdown() { m.DisconnectAll() }
 
 // SelfCheck 是启动自检的结果（4.9），放在菜单顶部。
 type SelfCheck struct {
-	Plugin        string   `json:"plugin"`
-	PluginVersion string   `json:"pluginVersion,omitempty"`
+	Plugin        string `json:"plugin"`
+	PluginVersion string `json:"pluginVersion,omitempty"`
+	// TestedVersion 是验证过的 plugin 版本（随 app 打包的就是它），界面的"关于"里据此标"已验证"。
+	TestedVersion string   `json:"testedVersion"`
 	Warnings      []string `json:"warnings,omitempty"`
 }
 
 // Check 做启动自检。
 func (m *Manager) Check(ctx context.Context) SelfCheck {
-	sc := SelfCheck{Plugin: m.env.PluginPath}
+	sc := SelfCheck{Plugin: m.env.PluginPath, TestedVersion: plugin.TestedVersion}
 	if v, err := plugin.Version(ctx, m.env.PluginPath); err != nil {
 		sc.Warnings = append(sc.Warnings, err.Error())
 	} else {

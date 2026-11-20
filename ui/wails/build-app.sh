@@ -33,7 +33,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>io.github.solardiax.ssm-tunnel.wails</string>
+  <key>CFBundleIdentifier</key><string>org.ssm-tunnel.app.wails</string>
   <key>CFBundleName</key><string>SSM Tunnel (Wails)</string>
   <key>CFBundleExecutable</key><string>SSMTunnelWails</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>

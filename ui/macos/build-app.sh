@@ -3,12 +3,21 @@
 #   Contents/MacOS/SSMTunnel                界面
 #   Contents/Helpers/ssmt                   core（Go）
 #   Contents/Helpers/session-manager-plugin 随 app 打包的 plugin，保留 AWS 自己的签名
-# 用法：ui/macos/build-app.sh [输出目录]   环境变量：BUNDLE_ID、VERSION、UNIVERSAL=1
+# 用法：ui/macos/build-app.sh [输出目录]   环境变量：BUNDLE_ID、VERSION、REPO_URL、UNIVERSAL=1
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=${1:-$ROOT/build}
-BUNDLE_ID=${BUNDLE_ID:-io.github.solardiax.ssm-tunnel}
+BUNDLE_ID=${BUNDLE_ID:-org.ssm-tunnel.app}
 VERSION=${VERSION:-$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo dev)}
+# 版本号（"关于"里显示）：打在 tag 上时是 tag（去掉 v）；tag 之后的开发构建用最近的 tag；没有 tag 时是 0.0.0。
+# CFBundleVersion 用提交数（单调递增），commit 另外记一个键，不再和版本号重复。
+SHORT_VERSION=$(sed -nE 's/^v?([0-9]+\.[0-9]+(\.[0-9]+)?).*/\1/p' <<<"$VERSION")
+SHORT_VERSION=${SHORT_VERSION:-0.0.0}
+BUILD_NUMBER=$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 0)
+COMMIT=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)
+[[ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null)" ]] && COMMIT="$COMMIT-dirty"
+# 项目主页（"关于"里的链接）：不写死，发布时由 CI 传入；为空时不显示链接。
+REPO_URL=${REPO_URL:-}
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 APP="$OUT/SSM Tunnel.app"
 
@@ -70,8 +79,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleExecutable</key><string>SSMTunnel</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>CFBundleShortVersionString</key><string>$SHORT_VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
+  <key>SSMTVersion</key><string>$VERSION</string>
+  <key>SSMTCommit</key><string>$COMMIT</string>
+  <key>SSMTRepoURL</key><string>$REPO_URL</string>
+  <key>NSHumanReadableCopyright</key><string>© ssm-tunnel contributors</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>

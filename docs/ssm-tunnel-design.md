@@ -631,7 +631,7 @@ func (t *Tunnel) connClosed() {
 - **开机自启（可选）**：macOS 用 `SMAppService` 或 LaunchAgent，Windows 用注册表的 Run 键，Linux 用 XDG autostart。
 - **每个外部调用都要有独立 deadline**，全部派生自一个根 ctx。没有 per-call deadline 时，一个挂住的调用（网络停滞、企业身份认证提示、VPN 暂停）会**永久阻塞发起它的 goroutine**，而那个 goroutine 可能正是凭证刷新、会话清理或启动流程所在——之后只能重启才能恢复。给可能交互的操作更长的预算（`aws sso login` 会等用户点浏览器，**没有超时就是永久挂死**），只读查询给短预算。
   - 另外要**收紧 AWS SDK 自带的 retryer**：它默认会重试很久，和我们自己的重试叠乘会把限流放大。
-- **关于**：显示 app、plugin 和 CLI 的版本，方便排查问题。
+- **关于**：一个独立的小窗口。显示版本（打在 tag 上时是 tag，开发构建显示 commit；`CFBundleVersion` 用提交数）、core 是否与 app 同版本、plugin 版本是否已验证以及是随 app 打包还是本机安装、macOS 版本和架构；"复制诊断信息"给 issue 用，路径里的用户目录换成 `~`，不含账号 ID、实例 ID 或凭证；"第三方许可"在 Finder 里选中 plugin 的 NOTICE、LICENSE（Apache-2.0 要求分发时附带）；项目主页链接由打包时的 `REPO_URL` 决定，为空时不显示。版权写"© ssm-tunnel contributors"，不写个人名字。
 
 ### 4.10 客户端工具支持
 
@@ -910,7 +910,7 @@ li.wei.devrole-admin   → ssmt-li.wei.dev-aea7    # 前 10 字符尾部不是 .
 | 托盘 app | macOS 上是 `SSM Tunnel.app`，Windows 上是 `ssm-tunnel.exe`（显示名为 SSM Tunnel）。托盘 app 不放进 PATH，所以不会和 aws-ssm-tools 的 `ssm-tunnel` 命令冲突 |
 | core / CLI | `ssmt`（core 和 CLI 是同一个二进制，见 5.2） |
 | 配置目录、环境变量 | `ssm-tunnel`（见 4.1）、`SSM_TUNNEL_CONFIG` |
-| bundle ID | `com.<org>.ssm-tunnel` |
+| bundle ID | `org.ssm-tunnel.app`（不含个人账号名；打包时可用 `BUNDLE_ID` 覆盖）。改 bundle ID 后，系统会把它当成另一个 app：登录项、通知权限要重新授予 |
 
 定名前要确认 `ssmt` 没有重名：搜一下 Homebrew、PyPI、npm 和 GitHub。
 

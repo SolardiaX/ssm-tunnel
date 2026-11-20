@@ -101,7 +101,7 @@
 }
 
 // SelfCheck
-{"plugin":"/usr/local/bin/session-manager-plugin","pluginVersion":"1.2.835.0","warnings":[]}
+{"plugin":"/usr/local/bin/session-manager-plugin","pluginVersion":"1.2.835.0","testedVersion":"1.2.835.0","warnings":[]}
 ```
 
 ```jsonc

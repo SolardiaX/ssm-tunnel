@@ -9,7 +9,7 @@ import (
 
 // 每个测试用一个临时命名的私有剪贴板，绝不碰用户的系统剪贴板。
 func privateBoard(t *testing.T) *Board {
-	b := &Board{Name: fmt.Sprintf("io.github.solardiax.ssm-tunnel.test.%d.%s", os.Getpid(), t.Name())}
+	b := &Board{Name: fmt.Sprintf("org.ssm-tunnel.test.%d.%s", os.Getpid(), t.Name())}
 	t.Cleanup(func() { releaseForTest(b.Name) })
 	return b
 }

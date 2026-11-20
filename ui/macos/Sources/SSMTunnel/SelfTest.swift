@@ -64,6 +64,7 @@ final class UISelfTest {
         if tunnel == "@instances" { return runInstances() }
         if tunnel == "@shot" { return runShot() }
         if tunnel == "@scan" { return runScan() }
+        if tunnel == "@about" { return runAbout() }
         log("== 等菜单加载")
         wait(30, "菜单加载", { self.tunnelItem() != nil && self.app.infos.count == (self.app.snapshot?.tunnels.count ?? -1) }) { ok in
             self.check(ok, "菜单里出现了隧道 \(self.tunnel)，连接信息已加载")
@@ -158,6 +159,31 @@ final class UISelfTest {
                         if let w { self.shootWindow(w, "/tmp/ssmt-scan-done.png"); w.close() }
                         self.finish()
                     }
+                }
+            }
+        }
+    }
+
+    /// "关于"窗口：能打开；诊断信息不含用户目录、账号 ID、实例 ID；截窗口自己的图。
+    func runAbout() {
+        wait(30, "快照", { self.app.snapshot != nil }) { _ in
+            self.app.about()
+            self.wait(10, "关于窗口", { NSApp.windows.contains { $0.title == "关于 SSM Tunnel" && $0.isVisible } }) { ok in
+                self.check(ok, "打开了关于窗口")
+                let info = AboutInfo.current(coreVersion: "x", selfCheck: self.app.selfCheck)
+                let diag = info.diagnostics(configPath: CoreClient.home.appendingPathComponent(".config/ssm-tunnel/config.yaml").path)
+                self.log(diag)
+                self.check(!diag.contains(CoreClient.home.path), "诊断信息里没有用户目录（已换成 ~）")
+                let ids = (self.app.snapshot?.accounts.compactMap(\.accountId) ?? []) + (self.app.snapshot?.tunnels.map(\.id) ?? [])
+                self.check(!ids.contains { !$0.isEmpty && diag.contains($0) }, "诊断信息里没有账号 ID、隧道标识")
+                self.check(diag.range(of: "i-[0-9a-f]{8,}", options: .regularExpression) == nil, "诊断信息里没有实例 ID")
+                if let w = NSApp.windows.first(where: { $0.title == "关于 SSM Tunnel" }), let out = ProcessInfo.processInfo.environment["SSMT_UI_SHOT"], !out.isEmpty {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                        self.shootWindow(w, out)
+                        self.finish()
+                    }
+                } else {
+                    self.finish()
                 }
             }
         }

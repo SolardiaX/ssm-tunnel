@@ -13,7 +13,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let menu = NSMenu()
 
     private(set) var snapshot: Snapshot?
-    private var selfCheck: SelfCheck?
+    private(set) var selfCheck: SelfCheck?
     private(set) var infos: [String: ConnectInfo] = [:]
     private var coreVersion = ""
     private var coreDown: String?
@@ -801,11 +801,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return item
     }
 
-    private func about() {
-        NSApp.activate(ignoringOtherApps: true)
-        let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-        let credits = NSAttributedString(string: "core（ssmt）\(coreVersion)\nsession-manager-plugin \(selfCheck?.pluginVersion ?? "未知")\n\(selfCheck?.plugin ?? "")")
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationVersion: app, .credits: credits])
+    private var aboutWindow: AboutWindowController?
+
+    func about() {
+        core.call("config.path", as: [String: String].self) { [weak self] r in
+            guard let self else { return }
+            let path = (try? r.get())?["path"] ?? ""
+            self.aboutWindow?.close()
+            let wc = AboutWindowController(info: AboutInfo.current(coreVersion: self.coreVersion, selfCheck: self.selfCheck), configPath: path)
+            self.aboutWindow = wc
+            NSApp.activate(ignoringOtherApps: true)
+            wc.showWindow(nil)
+        }
     }
 }
 
