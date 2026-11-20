@@ -988,6 +988,7 @@ The core and the CLI are the same binary. Phase one has only the CLI, so this co
 | `ssmt rdp forget <name>` | Delete the `ssmt-*` accounts the app created on this instance (see 4.11) |
 | `ssmt config path` / `reload` / `check` | Config file path, reload, validate only without running |
 | `ssmt doctor` | Startup self-check (see 4.9): plugin version, `aws` CLI availability, config validity, port usage, and known `AccessDenied` results (e.g. the account isn't authorized for RDP credential provisioning, see Section 6) |
+| `ssmt version` | Version (the git tag it was built from), commit, UI ↔ core protocol version, Go version and platform; `--json` for scripts; `ssmt --version` is the same |
 | `ssmt serve --stdio` | JSON-RPC service for the UI (see 5.4), not for users |
 
 - **On idle timeout or server-side disconnect, `ssmt up` prints the reason and exits** with a non-zero exit code. This is consistent with "when a session ends, it ends" (see Section 2), and leaves no idle process behind. To avoid being disconnected, use `--no-idle-timeout`, equivalent to `idle_timeout: 0`.

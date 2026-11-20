@@ -987,6 +987,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 | `ssmt rdp forget <name>` | 删除这台实例上 app 创建的 `ssmt-*` 账号（见 4.11） |
 | `ssmt config path` / `reload` / `check` | 配置文件路径、重新加载、只校验不运行 |
 | `ssmt doctor` | 启动自检（见 4.9）：plugin 版本、`aws` CLI 可用性、配置合法性、端口占用，以及已知的 `AccessDenied`（比如该账号未授权 RDP 凭据下发，见第 6 节） |
+| `ssmt version` | 版本（构建所用的 git tag）、commit、界面与 core 的协议版本、Go 版本和平台；`--json` 供脚本使用；`ssmt --version` 效果相同 |
 | `ssmt serve --stdio` | 给界面用的 JSON-RPC 服务（见 5.4），不面向用户 |
 
 - **`ssmt up` 在空闲超时或服务端断开时，打印原因并退出**，退出码非 0。这和"会话结束就是结束"一致（见第 2 节），不会留下一个空转的进程。不想被断开就用 `--no-idle-timeout`，等价于 `idle_timeout: 0`。

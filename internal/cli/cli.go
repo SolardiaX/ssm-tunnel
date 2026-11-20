@@ -37,6 +37,7 @@ var commands = map[string]func(args []string) (int, error){
 	"config":  cmdConfig,  // 5.5, path / reload / check
 	"doctor":  cmdDoctor,  // 4.9 startup self-check
 	"serve":   cmdServe,   // 5.4, --stdio, for the UI, not meant for users
+	"version": cmdVersion, // 5.5, also --version
 }
 
 // Run parses the arguments, dispatches to the matching command and returns the process exit code.
@@ -45,12 +46,15 @@ func Run(args []string) (int, error) {
 		usage()
 		return ExitUsage, nil
 	}
+	if args[0] == "--version" || args[0] == "-V" {
+		args = append([]string{"version"}, args[1:]...)
+	}
 	cmd, ok := commands[args[0]]
 	if !ok {
 		usage()
 		return ExitUsage, fmt.Errorf("unknown command %q", args[0])
 	}
-	if args[0] != "serve" {
+	if args[0] != "serve" && args[0] != "version" {
 		noteAWSFiles()
 	}
 	return cmd(args[1:])
@@ -104,5 +108,6 @@ Commands (see design doc 5.5):
   rdp forget <name> [--yes]              delete the ssmt-* accounts the app created on the instance
   config path|reload|check               config file operations
   doctor                                 startup self-check
+  version [--json]                       print the version (also --version)
   serve --stdio                          JSON-RPC service for the UI`)
 }

@@ -152,6 +152,7 @@ ssmt hostkey forget <name>|--all|--stale      remove host keys from known_hosts
 ssmt rdp forget <name>                        delete ssmt-* accounts the app created on an instance
 ssmt config path|check|reload                 the config file
 ssmt doctor                                   read-only self-check
+ssmt version [--json]                         version, commit and protocol (also --version)
 ssmt serve --stdio                            JSON-RPC service used by the app
 ```
 
