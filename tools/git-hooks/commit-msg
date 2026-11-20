@@ -1,0 +1,16 @@
+#!/bin/bash
+# Rejects commit messages that aren't English (CLAUDE.md: commit messages are English only).
+# Install with `make hooks` (sets core.hooksPath to tools/git-hooks).
+set -euo pipefail
+msg=$(grep -v '^#' "$1" || true)
+if perl -CSD -ne 'exit 1 if /[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\x{3000}-\x{303F}\x{FF00}-\x{FFEF}]/' <<<"$msg"; then
+  :
+else
+  echo "commit-msg: the commit message must be English (found CJK characters)" >&2
+  exit 1
+fi
+subject=$(head -n1 <<<"$msg")
+if (( ${#subject} > 72 )); then
+  echo "commit-msg: keep the subject line within 72 characters (${#subject})" >&2
+  exit 1
+fi

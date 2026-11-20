@@ -14,6 +14,7 @@ Guidance for AI coding agents working in this repository.
 - Commit locally; **never push** unless explicitly asked.
 - Commit messages are **English only**: imperative subject ≤ 72 chars, optional body wrapped at 72.
 - Author: `SolardiaX <solardiax@icloud.com>`.
+- `make hooks` installs `tools/git-hooks` (rejects non-English commit messages and subjects over 72 characters).
 
 ## Language and i18n
 
@@ -28,6 +29,8 @@ Guidance for AI coding agents working in this repository.
   Every user-visible string goes through `L()`; never hard-code UI text.
 - Docs are bilingual: `name.md` (English, primary) and `name.zh-CN.md` (Simplified Chinese) with a language switch
   line at the top. Change both in the same commit; keep headings and section numbers 1:1.
+- `README.md` / `README.zh-CN.md` screenshots come from `tools/readme-shots.sh` (made-up demo data, menu window only);
+  rerun it after visible menu changes.
 - `tools/gen-mockup.py` generates `docs/ssm-tunnel-mockup*.html`; keep the mockup in sync with the real UI and regenerate after UI changes.
 - Use inclusive language (allowlist/denylist, primary/replica).
 

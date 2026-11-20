@@ -179,7 +179,23 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - State
 
+    #if DEBUG
+    /// Demo mode for README screenshots (SSMT_UI_DEMO): a fixed, made-up state instead of the core's.
+    private var demo = false
+
+    func loadDemo(_ s: StateResult, infos: [String: ConnectInfo]) {
+        demo = true
+        snapshot = s.state
+        selfCheck = s.selfCheck
+        self.infos = infos
+        rebuild()
+    }
+    #endif
+
     private func refresh() {
+        #if DEBUG
+        if demo { return rebuild() }
+        #endif
         core.call("state.get", as: StateResult.self) { [weak self] r in
             guard let self else { return }
             if case .failure(let e) = r {

@@ -1,78 +1,191 @@
-# ssm-tunnel
+<div align="center">
 
-把 SSM Session Manager 端口转发映射到 `127.0.0.1` 的固定端口，SSH 连接时自动经 EC2 Instance Connect 推送公钥。
-现有工具（ssh、VS Code、Termius、Royal TSX、mstsc 等）连固定地址即可使用，实例不需要 key pair、公网 IP 或入站端口。
+<img src="docs/images/icon.png" width="96" alt="SSM Tunnel icon">
 
-- 设计文档：[`docs/ssm-tunnel-design.md`](docs/ssm-tunnel-design.md)
-- 界面示意稿：[`docs/ssm-tunnel-mockup.html`](docs/ssm-tunnel-mockup.html)
+# SSM Tunnel
 
-## 目录结构
+**Fixed local ports for AWS Systems Manager port forwarding, from your menu bar.**
+
+Connect `ssh`, VS Code, Termius, Royal TSX or `mstsc` to `127.0.0.1:<port>` and reach EC2 instances with no
+key pairs, public IPs or inbound ports.
+
+English | [简体中文](README.zh-CN.md)
+
+[![CI](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?logo=githubactions&logoColor=white)](.github/workflows/ci.yml)
+![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)
+![macOS](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)
+![Languages](https://img.shields.io/badge/UI-English%20%7C%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-555)
+
+<img src="docs/images/menu.png" width="500" alt="The SSM Tunnel menu">
+
+</div>
+
+## Why
+
+SSM Session Manager can forward a port without opening the instance to the network, but the stock workflow is a
+long `aws ssm start-session` command per instance, a different random port each time, and a separate step to get a
+key onto the box. SSM Tunnel keeps a tunnel per instance on a port that never changes, pushes your SSH public key
+through EC2 Instance Connect on each connection, and closes idle tunnels by itself.
+
+## Features
+
+- **Stable addresses.** Each tunnel listens on `127.0.0.1` and `[::1]` at a fixed port, so saved connections in
+  your tools keep working. Tunnels start on demand from the menu or the CLI.
+- **No key management on instances.** For SSH tunnels the app pushes a public key with EC2 Instance Connect just
+  before each connection; nothing is stored on the instance.
+- **Instance discovery.** Scan an account (all enabled regions or the ones you list), pick instances, and the app
+  appends tunnels to `config.yaml` without touching existing entries.
+- **Grouped by account.** The menu shows each AWS profile with its sign-in state and time left, and its tunnels
+  with live status: connections, idle disconnect, offline or missing instances, missing permissions.
+- **Sign-in built on your AWS CLI setup.** Profiles come from `~/.aws/config` (SSO, `credential_process`, assume
+  role with MFA). The app stores no credentials.
+- **Copy-ready connection info.** Host, port, user, key path, a generated `ssh_config` snippet for `ssh <alias>`,
+  and full `ssh` / `scp` commands.
+- **Windows RDP, optionally.** Opt-in per tunnel: the app creates a dedicated local account with a fresh password for
+  each connection and scrambles it on disconnect.
+- **Resilient.** Retries with backoff, recovers after sleep and network changes, and cleans up sessions left behind
+  by a crash.
+- **English and Simplified Chinese.** Follows the system language; switch any time in Settings.
+
+<details>
+<summary>Connection info submenu</summary>
+
+<img src="docs/images/connection-info.png" width="380" alt="Connection info submenu">
+
+</details>
+
+## How it works
 
 ```
-cmd/ssmt/              core 与 CLI 共用的二进制入口（5.2、5.5）
-internal/
-  cli/                 命令集与退出码（5.5）；serve 是界面用的 JSON-RPC 服务
-  core/                连接流程的唯一实现；Manager 管理多条隧道（serve 用）
-  rpc/                 每行一条的 JSON-RPC 2.0，双向调用（5.4）
-  paths/               各平台文件位置（4.1）
-  config/              配置解析校验、追加写入（逐字节保留原文）、热加载与差异比较（4.1、4.3、4.8）
-  state/               state.json 与 pids/ 进程记录（4.1、4.9）
-  atomicfile/          临时文件 + rename 的原子写入
-  filelock/            跨进程共享状态锁，打在旁置文件上（4.9）
-  proc/                进程存活、完整可执行文件名、父进程、结束进程
-  auth/                profile 类型识别、登录与身份（4.2）
-  discovery/           实例发现、取名、端口分配、按实例 ID 去重（4.3）
-  tunnel/              双栈监听、隧道生命周期、空闲断开、终止原因、重试（4.5、4.7）
-  relay/               双向字节转发与 accept 循环（4.5）
-  plugin/              session-manager-plugin 子进程管理（4.5）
-  session/             StartSession / TerminateSession、PingStatus 预检、启动清理（4.5）
-  sshkey/              app 管理的密钥与公钥推送（4.6）
-  knownhosts/          known_hosts 清理（4.6）
-  sshconfig/           只含数据的 ssh_config 片段（4.10.2）
-  connectinfo/         连接信息（4.10.1）
-  rdp/                 Windows RDP 凭据下发（4.11）
-  netwatch/            睡眠唤醒与网络变化（4.12）
-  probe/               存活探测（4.13）
-ui/macos/              Swift 托盘界面（阶段 2）
-ui/windows/            C# / WPF 托盘界面（阶段 3）
-third_party/           随 app 打包的 session-manager-plugin
-tools/                 设计阶段的验证脚本
-docs/                  设计文档、界面示意稿、JSON-RPC 协议
+ ssh / VS Code / RDP client
+          │  127.0.0.1:23001
+          ▼
+ ┌──────────────────────┐   JSON-RPC over stdio   ┌───────────────────────┐
+ │ ssmt (core, Go)      │◀───────────────────────▶│ SSM Tunnel.app (Swift)│
+ │ listener · relay     │                         │ menu bar UI           │
+ └──────────┬───────────┘                         └───────────────────────┘
+            │ session-manager-plugin
+            ▼
+   AWS Systems Manager ──▶ EC2 instance (SSM Agent)
 ```
 
-## 命令
+The core (`ssmt`) does all the work and is also a complete CLI. The menu bar app is a thin native client: it starts
+the core as a child process and talks to it over a pipe; it opens no sockets and never sees credentials. See the
+[design document](docs/ssm-tunnel-design.md) and the [protocol](docs/rpc-protocol.md).
 
-```
-ssmt login [<profile>] / logout <profile>     登录、注销；不带参数列出所有 profile
-ssmt ls [--json]                              列出所有隧道及状态
-ssmt scan <profile> [--apply]                 扫描实例；--apply 才写入配置
-ssmt up <name> [--no-idle-timeout] [--force]  前台建立隧道并转发，Ctrl-C 退出
-ssmt info <name> [--json]                     连接信息（不含 RDP 密码）
-ssmt key show|rotate                          app 管理的 SSH 密钥
-ssmt hostkey forget <name>|--all|--stale      清除 known_hosts 里的主机密钥记录
-ssmt rdp forget <name>                        删除实例上 app 创建的 ssmt-* 账号
-ssmt config path|check|reload                 配置文件
-ssmt doctor                                   启动自检（只读）
-ssmt serve --stdio                            界面用的 JSON-RPC 服务，见 docs/rpc-protocol.md
-```
+## Requirements
 
-## 尚未验证
+- macOS 13 or later for the app. The CLI also builds for Linux and Windows.
+- AWS CLI v2, for SSO sign-in.
+- Instances with SSM Agent and the `AmazonSSMManagedInstanceCore` policy, reachable from SSM (NAT or VPC endpoints).
+  SSH tunnels also need `ec2-instance-connect` on the instance (preinstalled on Amazon Linux and Ubuntu AMIs).
+- IAM permissions for `ssm:StartSession`, `ssm:TerminateSession`, `ec2-instance-connect:SendSSHPublicKey`, and for
+  discovery `ec2:DescribeInstances`, `ssm:DescribeInstanceInformation`, `ec2:DescribeRegions`. A ready-to-use policy
+  is in [section 6 of the design document](docs/ssm-tunnel-design.md#6-prerequisites).
 
-macOS 上做过对真实 AWS 的端到端测试（SSH 隧道）；Linux 在容器里跑过全部单元测试；Windows 只做了交叉编译的 `go vet`，要靠 CI 第一次真正运行。
-需要实测的项目见设计文档第 10 节，其中 RDP 凭据下发（4.11）必须有一台 Windows 实例。
+`session-manager-plugin` is bundled with the app; the CLI uses the one on your `PATH`.
 
-## 构建
+## Install
+
+There are no binary releases yet. Build from source (needs Go and Xcode):
 
 ```sh
-make build   # 产物在 build/ssmt，版本号取自 git describe
-make test    # go test -race ./...
-make lint    # gofmt + go vet
-make test-linux  # 在 Linux 容器里跑测试（需要 Docker）
-make macos-app   # macOS 托盘 app（需要 Xcode）
+git clone <repository URL> ssm-tunnel && cd ssm-tunnel
+make macos-app            # build/SSM Tunnel.app
+open "build/SSM Tunnel.app"
 ```
 
-CI（`.github/workflows/ci.yml`）在 Linux、macOS、Windows 上跑 `go test -race`，并完整打包一次 macOS app。
+`make build` builds just the CLI into `build/ssmt`.
 
-## 推进顺序
+## Quick start
 
-阶段 1 是 core + CLI（Go），之后依次是 macOS 界面、Windows 界面。详见设计文档第 11 节。
+1. Make sure `aws sts get-caller-identity --profile <profile>` works.
+2. Open SSM Tunnel, choose your profile in the menu, then **Sign In…** and **Refresh Instances**.
+3. Select instances in the discovery window and click **Add**. Tunnels appear under the profile.
+4. Click a tunnel ▸ **Connect** (or hold ⌥ and click the row), then point your tool at the address in
+   **Connection Info**.
+5. For `ssh <alias>`, add `Include ~/.ssh/ssm-tunnel/ssh_config` at the top of `~/.ssh/config`
+   (SSH ▸ Copy Include Line).
+
+From the command line:
+
+```sh
+ssmt login dev
+ssmt scan dev --apply          # discover instances and write the config
+ssmt up web-1                  # run a tunnel in the foreground; Ctrl-C to stop
+ssh -p 23001 ec2-user@127.0.0.1
+```
+
+## Configuration
+
+`~/.config/ssm-tunnel/config.yaml` (created by discovery; edit it by hand any time, it reloads automatically):
+
+```yaml
+defaults:
+  port_base: 23000     # first port for new tunnels
+  idle_timeout: 30s    # disconnect after this long without a client; 0 = never
+profiles:
+  - profile: dev       # a profile in ~/.aws/config; no credentials here
+    regions: [us-east-1, eu-west-1]
+    tunnels:
+      - name: web-1
+        region: us-east-1
+        target: i-0123456789abcdef0
+        remote_port: 22
+        local_port: 23001
+        ssh:
+          os_user: ec2-user
+```
+
+All options are described in [section 4.1 of the design document](docs/ssm-tunnel-design.md#41-configuration-file).
+
+## CLI
+
+```
+ssmt login [<profile>] / logout <profile>     sign in or out; without arguments, list profiles
+ssmt ls [--json]                              list tunnels and their state
+ssmt scan <profile> [--apply]                 discover instances; --apply writes the config
+ssmt up <name> [--no-idle-timeout] [--force]  run a tunnel in the foreground
+ssmt info <name> [--json]                     connection info (never includes RDP passwords)
+ssmt key show|rotate                          the app-managed SSH key
+ssmt hostkey forget <name>|--all|--stale      remove host keys from known_hosts
+ssmt rdp forget <name>                        delete ssmt-* accounts the app created on an instance
+ssmt config path|check|reload                 the config file
+ssmt doctor                                   read-only self-check
+ssmt serve --stdio                            JSON-RPC service used by the app
+```
+
+## Security
+
+- No credentials are stored or sent over the UI pipe; RDP passwords stay in the core's memory and go straight to the
+  clipboard, which is cleared after 60 seconds.
+- Listeners bind to loopback only, and a port already taken by another process is refused rather than shared.
+- Anything that changes an instance (RDP account provisioning or deletion) asks for confirmation.
+- Logs stay on your Mac and are redacted. **Copy Diagnostics** in About gives versions and paths without account or
+  instance IDs.
+
+See [section 7 of the design document](docs/ssm-tunnel-design.md#7-security-baseline-mandatory-even-for-the-mvp).
+
+## Development
+
+```sh
+make build lint test     # gofmt + go vet, go test -race ./...
+make test-linux          # tests in a Linux container (needs Docker)
+make macos-app           # the app bundle
+```
+
+Repository layout: `cmd/ssmt` and `internal/` (core and CLI), `ui/macos` (Swift app), `ui/windows` (planned),
+`docs` (design, protocol, [UI mockup](docs/ssm-tunnel-mockup.html)), `tools` (verification scripts).
+Contributor conventions, including how to add UI strings, are in [CLAUDE.md](CLAUDE.md) and
+[ui/macos/README.md](ui/macos/README.md).
+
+## Status
+
+macOS and the CLI are tested end to end against real AWS accounts over SSH. Linux runs the full unit test suite;
+Windows is cross-compiled and vetted, with a native UI planned. RDP credential provisioning still needs testing on a
+real Windows instance. Open items are tracked in [section 10 of the design document](docs/ssm-tunnel-design.md#10-open-questions-and-pending-decisions).
+
+## License
+
+Not chosen yet. `session-manager-plugin`, bundled with the app, is licensed by AWS under the Apache License 2.0;
+its license files ship inside the app.

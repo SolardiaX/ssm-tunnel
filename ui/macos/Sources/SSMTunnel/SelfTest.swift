@@ -105,6 +105,17 @@ final class UISelfTest {
         // For a signed-in shot use a temporary HOME with auto sign-in on in state.json (silent renewal; never opens a browser).
         // Never call profile.login in tests: with expired credentials it opens the browser for SSO.
         let logged = env["SSMT_UI_SHOT_LOGGEDIN"] ?? "" // wait for this profile's silent sign-in
+        // SSMT_UI_DEMO=<json>: made-up state for README screenshots ({"state":…, "selfCheck":…, "infos":{id: Info}}).
+        if let path = env["SSMT_UI_DEMO"], let data = FileManager.default.contents(atPath: path) {
+            struct Demo: Decodable { var state: Snapshot; var selfCheck: SelfCheck; var infos: [String: ConnectInfo] }
+            do {
+                let d = try JSONDecoder().decode(Demo.self, from: data)
+                app.loadDemo(StateResult(state: d.state, selfCheck: d.selfCheck), infos: d.infos)
+            } catch {
+                log("demo state: \(error)")
+                exit(1)
+            }
+        }
         wait(40, "snapshot", { self.app.snapshot != nil && self.app.infos.count == (self.app.snapshot?.tunnels.count ?? -1)
             && (logged.isEmpty || self.app.snapshot?.accounts.first { $0.profile == logged }?.loggedIn == true) }) { _ in
             self.dump(self.app.menu)
