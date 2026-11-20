@@ -110,6 +110,7 @@ Requests (core → UI, reply required):
   "rdpUser": "ssmt-alice",    // when credential provisioning is on and has succeeded
   "rdpReady": true,           // the menu shows "•••••••• ready"; the UI never sees the plaintext
   "lastKeyPush": "2026-11-19T13:40:11+08:00",  // time of the most recent public key push
+  "rev": 42,                  // increases with every status change the core publishes (all tunnels share one counter); state.changed and state.get can arrive out of order, so keep the higher rev
   "instance": {               // instance status; absent if never queried. Queried on successful sign-in, connect, or scan, and every 5 minutes
     "gone": false,            // the instance no longer exists in EC2 (or is terminated)
     "state": "running",       // EC2 state

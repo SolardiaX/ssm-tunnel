@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -33,6 +34,36 @@ var ErrEnvCredentials = errors.New("AWS_ACCESS_KEY_ID is set in the environment 
 // region (a pitfall hit in testing, section 6). The SDK's built-in retryer is limited to 2 attempts
 // so it does not multiply with our own retries and amplify throttling (4.5, 4.9).
 func LoadConfig(ctx context.Context, profile, region string) (aws.Config, error) {
+	cfg, err := loadConfig(ctx, profile, region)
+	if err != nil {
+		return cfg, err
+	}
+	credCache.Lock()
+	defer credCache.Unlock()
+	if c, ok := credCache.m[profile]; ok {
+		cfg.Credentials = c
+	} else {
+		credCache.m[profile] = cfg.Credentials
+	}
+	return cfg, nil
+}
+
+// credCache shares one credentials cache per profile across configs. Each new aws.Config would otherwise fetch
+// role credentials again (about a second for SSO), on every connect, scan and refresh. The SDK's cache refreshes
+// them before they expire; Forget drops them when they are known to be bad or replaced.
+var credCache = struct {
+	sync.Mutex
+	m map[string]aws.CredentialsProvider
+}{m: map[string]aws.CredentialsProvider{}}
+
+// Forget drops the cached credentials of a profile: after sign-in or sign-out, or when AWS rejected them.
+func Forget(profile string) {
+	credCache.Lock()
+	defer credCache.Unlock()
+	delete(credCache.m, profile)
+}
+
+func loadConfig(ctx context.Context, profile, region string) (aws.Config, error) {
 	if os.Getenv("AWS_ACCESS_KEY_ID") != "" {
 		return aws.Config{}, ErrEnvCredentials
 	}
@@ -84,12 +115,15 @@ func CheckIdentity(ctx context.Context, p Profile) (*Identity, error) {
 	ctx, cancel := context.WithTimeout(ctx, IdentityTimeout)
 	defer cancel()
 
-	cfg, err := LoadConfig(ctx, p.Name, region)
+	// Always fresh credentials here: this is the check that the sign-in is still valid. On success they become
+	// the cached ones for the profile.
+	cfg, err := loadConfig(ctx, p.Name, region)
 	if err != nil {
 		return nil, err
 	}
 	creds, err := cfg.Credentials.Retrieve(ctx)
 	if err != nil {
+		Forget(p.Name)
 		return nil, err
 	}
 	if isStaticSource(creds.Source) {
@@ -97,8 +131,12 @@ func CheckIdentity(ctx context.Context, p Profile) (*Identity, error) {
 	}
 	out, err := sts.NewFromConfig(cfg).GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
 	if err != nil {
+		Forget(p.Name)
 		return nil, err
 	}
+	credCache.Lock()
+	credCache.m[p.Name] = cfg.Credentials
+	credCache.Unlock()
 	id := &Identity{
 		Profile:   p.Name,
 		Account:   aws.ToString(out.Account),

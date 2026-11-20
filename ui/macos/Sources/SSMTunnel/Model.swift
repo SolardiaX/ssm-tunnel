@@ -54,6 +54,8 @@ struct TunnelStatus: Decodable {
     var rdpUser: String?
     var rdpReady: Bool?
     var lastKeyPush: String?
+    /// Increases with every change the core publishes; the UI keeps the higher one (updates can arrive out of order).
+    var rev: UInt64?
     var instance: InstanceInfo?
 }
 

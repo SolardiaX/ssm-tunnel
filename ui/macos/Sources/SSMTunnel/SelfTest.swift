@@ -68,6 +68,7 @@ final class UISelfTest {
         if tunnel == "@about" { return runAbout() }
         if tunnel == "@details" { return runDetails() }
         if tunnel == "@lang" { return runLanguage() }
+        if tunnel == "@icon" { return runIcon() }
         log("== waiting for the menu")
         wait(30, "menu", { self.tunnelItem() != nil && self.app.infos.count == (self.app.snapshot?.tunnels.count ?? -1) }) { ok in
             self.check(ok, "tunnel \(self.tunnel) is in the menu, connection info loaded")
@@ -284,6 +285,39 @@ final class UISelfTest {
         }
     }
 
+    /// Menu bar icon states rendered side by side, on a light and a dark strip, at 8x (SSMT_UI_SHOT). Draws the
+    /// images directly; never captures the real menu bar (it shows other apps' icons).
+    func runIcon() {
+        let states: [TrayIcon.State] = [.idle, .connected, .working(phase: 0), .working(phase: 1), .working(phase: 2), .copied]
+        let scale: CGFloat = 8, pad: CGFloat = 6
+        let cell = NSSize(width: TrayIcon.size.width + pad, height: TrayIcon.size.height + pad)
+        let out = NSImage(size: NSSize(width: cell.width * CGFloat(states.count) * scale, height: cell.height * 2 * scale), flipped: false) { r in
+            for (row, (bg, fg)) in [(NSColor(white: 0.93, alpha: 1), NSColor.black), (NSColor(white: 0.15, alpha: 1), NSColor.white)].enumerated() {
+                bg.setFill()
+                NSRect(x: 0, y: CGFloat(1 - row) * cell.height * scale, width: r.width, height: cell.height * scale).fill()
+                for (i, st) in states.enumerated() {
+                    let icon = TrayIcon.image(st)
+                    let tinted = NSImage(size: icon.size, flipped: false) { ir in
+                        icon.draw(in: ir)
+                        fg.set()
+                        ir.fill(using: .sourceAtop)
+                        return true
+                    }
+                    tinted.draw(in: NSRect(x: (CGFloat(i) * cell.width + pad / 2) * scale, y: (CGFloat(1 - row) * cell.height + pad / 2) * scale,
+                                           width: icon.size.width * scale, height: icon.size.height * scale))
+                }
+            }
+            return true
+        }
+        if let path = ProcessInfo.processInfo.environment["SSMT_UI_SHOT"], let tiff = out.tiffRepresentation,
+           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: path))
+            log("icon sheet \(path)")
+        }
+        check(TrayIcon.image(.idle).isTemplate, "the menu bar icon is a template image")
+        finish()
+    }
+
     /// Language (Settings › Language): switching applies at once, without a relaunch, in both directions. Uses
     /// L10n.apply so the user's saved choice is not touched.
     func runLanguage() {
@@ -353,11 +387,24 @@ final class UISelfTest {
 
     func connect() {
         log("== connect through the menu")
+        let clicked = Date()
         guard let sub = tunnelItem()?.submenu, perform(sub, L("tunnel.connect")) else {
             check(false, "submenu has Connect")
             return finish()
         }
+        // Feedback must be immediate: the row says connecting right after the click, before the core answers.
+        check(tunnelItem().map { title($0).contains(L("state.connecting")) } ?? false,
+              "row says connecting right after the click: \(tunnelItem().map(title) ?? "none")")
+        // Watch the states the menu goes through; none may go back to disconnected on the way.
+        var seen: [String] = []
+        let watch = Timer(timeInterval: 0.05, repeats: true) { _ in
+            if let st = self.status()?.state, seen.last != st { seen.append(st) }
+        }
+        RunLoop.main.add(watch, forMode: .common)
         wait(60, "connect", { self.status()?.state == "connected" }) { ok in
+            watch.invalidate()
+            self.log(String(format: "connected after %.1f s; states: %@", Date().timeIntervalSince(clicked), seen.joined(separator: " → ")))
+            self.check(!seen.contains("disconnected"), "no flash back to disconnected while connecting: \(seen)")
             self.check(ok, "state is connected (\(self.status()?.state ?? "?") \(self.status()?.lastError?.full ?? ""))")
             guard ok else { return self.finish() }
             self.check(self.tunnelItem().map { self.title($0).contains(L("state.connected")) } ?? false, "row says connected")

@@ -181,8 +181,8 @@ func (p *page) cascade(first []item, subs []sub, menubar bool, crop, tip string)
 	}
 	bar := ""
 	if menubar {
-		bar = `<div class="menubar"><span class="mbi">` + sf("point.3.filled.connected.trianglepath.dotted", "label", "sf mb") + `</span>` +
-			`<span class="mbcap">` + esc(p.p.Menubar) + `: point.3.filled.connected.trianglepath.dotted</span></div>`
+		bar = `<div class="menubar"><span class="mbi">` + sf("tray.connected", "label", "sf mb") + `</span>` +
+			`<span class="mbcap">` + esc(p.p.Menubar) + `</span></div>`
 	}
 	return `<div class="scene">` + bar + `<div class="cascade" style="min-height:` + itoa(h) + `px">` + strings.Join(panels, "") + `</div></div>`
 }
@@ -364,7 +364,7 @@ func (p *page) sStates2() string {
 		{profile: "prod", kind: "sso", allowed: true},
 	}
 	newUser := p.mainMenu(menuOpts{accounts: fresh})
-	const icon = "point.3.connected.trianglepath.dotted"
+	const icon = "tray.idle"
 	pr := p.p
 	return `<div class="row">` + fig(esc(pr.SStarting), scene(starting, icon)) +
 		fig(esc(pr.SFailed), scene(failed, icon)) +
@@ -575,7 +575,7 @@ func (p *page) aboutView() string {
 			sf("checkmark.seal.fill", "green", "sf")+` `+esc(p.L("about.verified"))+`</span>`) +
 		g("", `<span class="cap s">`+esc(p.L("about.plugin.bundled"))+`</span>`) +
 		g("macOS", esc(macOS))
-	body := `<div class="about"><div class="appicon">` + sf("point.3.filled.connected.trianglepath.dotted", "white", "sf") + `</div>` +
+	body := `<div class="about"><div class="appicon">` + sf("tray.connected", "white", "sf") + `</div>` +
 		`<div class="an">SSM Tunnel</div><div class="k-sec">` + esc(p.L("about.version", "version", appVersion, "commit", appCommit)) + `</div>` +
 		`<div class="dbox">` + grid + `</div>` +
 		`<div class="bar c"><span class="btn" title="` + esc(p.L("about.copy_diagnostics.tip")) + `">` + esc(p.L("about.copy_diagnostics")) + `</span>` +
@@ -622,7 +622,7 @@ func (p *page) notifications() string {
 		if body != "" {
 			nb = `<div class=nbody>` + esc(body) + `</div>`
 		}
-		out.WriteString(`<figure><div class="notif"><div class="nicon">` + sf("point.3.filled.connected.trianglepath.dotted", "white", "sf") + `</div>` +
+		out.WriteString(`<figure><div class="notif"><div class="nicon">` + sf("tray.connected", "white", "sf") + `</div>` +
 			`<div class="ntext"><div class="ntitle">` + esc(title) + `</div>` + nb + `</div>` + b + `</div>` +
 			`<figcaption>` + esc(p.p.Ncases[i]) + `</figcaption></figure>`)
 	}

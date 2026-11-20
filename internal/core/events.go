@@ -56,6 +56,9 @@ type TunnelStatus struct {
 	RDPReady  bool   `json:"rdpReady,omitempty"`
 	// LastKeyPush is the time of the most recent public key push (RFC 3339), shown in the menu's Details (4.4).
 	LastKeyPush string `json:"lastKeyPush,omitempty"`
+	// Rev increases with every change the Manager publishes (across all tunnels). Updates can reach the UI out of
+	// order (a snapshot requested before a change can arrive after it), so the UI keeps the higher Rev.
+	Rev uint64 `json:"rev,omitempty"`
 	// Instance is the instance state (offline, unregistered, gone, old agent); nil when not queried yet.
 	Instance *InstanceInfo `json:"instance,omitempty"`
 }

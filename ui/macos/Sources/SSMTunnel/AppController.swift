@@ -127,7 +127,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 refresh() // an account's sign-in state changed
             } else if let wrap = try? JSONDecoder().decode([String: TunnelStatus].self, from: data), let t = wrap["tunnel"],
                var snap = snapshot, let i = snap.tunnels.firstIndex(where: { $0.id == t.id }) {
-                snap.tunnels[i] = t
+                #if DEBUG
+                if ProcessInfo.processInfo.environment["SSMT_UI_TRACE"] != nil {
+                    print("TRACE \(Date().timeIntervalSince1970) state.changed \(t.name) \(t.state) rev=\(t.rev ?? 0) old=\(snap.tunnels[i].rev ?? 0)")
+                }
+                #endif
+                snap.tunnels[i] = merge(t, over: snap.tunnels[i])
                 snapshot = snap
                 rebuild()
                 refreshDetailWindows()
@@ -209,7 +214,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             guard case .success(let s) = r else { return }
             self.stateError = nil
-            self.snapshot = s.state
+            var fresh = s.state
+            let old = Dictionary((self.snapshot?.tunnels ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            fresh.tunnels = fresh.tunnels.map { self.merge($0, over: old[$0.id]) }
+            self.snapshot = fresh
             self.selfCheck = s.selfCheck
             self.rebuild()
             self.refreshDetailWindows()
@@ -243,17 +251,43 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refresh()
     }
 
+    /// Animation of the "working" icon; runs only while something is in progress.
+    private var iconTimer: Timer?
+    private var iconPhase = 0
+
     private func updateIcon() {
+        if coreDown != nil {
+            stopIconAnimation()
+            statusItem.button?.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "SSM Tunnel")
+            return
+        }
         let connected = snapshot?.tunnels.contains { $0.state == "connected" } ?? false
         let working = !busy.isEmpty || (snapshot?.tunnels.contains { ["connecting", "retrying"].contains($0.state) } ?? false)
-        let name = flashIcon ? "checkmark.circle" : working ? "arrow.triangle.2.circlepath"
-            : (connected ? "point.3.filled.connected.trianglepath.dotted" : "point.3.connected.trianglepath.dotted")
-        let img = NSImage(systemSymbolName: name, accessibilityDescription: "SSM Tunnel")
-        img?.isTemplate = true
-        statusItem.button?.image = img
-        if coreDown != nil {
-            statusItem.button?.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "SSM Tunnel")
+        let state: TrayIcon.State = flashIcon ? .copied : working ? .working(phase: iconPhase) : connected ? .connected : .idle
+        statusItem.button?.image = TrayIcon.image(state)
+        if working && !flashIcon {
+            startIconAnimation()
+        } else {
+            stopIconAnimation()
         }
+    }
+
+    private func startIconAnimation() {
+        guard iconTimer == nil else { return }
+        // Common modes: keeps moving while the menu is open (event tracking).
+        let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.iconPhase += 1
+            self.updateIcon()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        iconTimer = t
+    }
+
+    private func stopIconAnimation() {
+        iconTimer?.invalidate()
+        iconTimer = nil
+        iconPhase = 0
     }
 
     // MARK: - Menu
@@ -700,9 +734,46 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Tunnels the user just asked to connect, with the Rev they had then. Until the core publishes a newer Rev, the
+    /// menu shows them as connecting, so a click changes the row and the icon at once.
+    private var pendingConnect: [String: UInt64] = [:]
+
+    /// Picks the newer of two versions of a tunnel's status. Updates can arrive out of order (a state.get sent when the
+    /// menu closed may answer after the first state.changed of a connect), so the higher Rev wins; equal Revs take the
+    /// incoming one (it may carry fresher instance info).
+    private func merge(_ incoming: TunnelStatus, over old: TunnelStatus?) -> TunnelStatus {
+        let rev = incoming.rev ?? 0
+        if let p = pendingConnect[incoming.id] {
+            if rev <= p, let old { return old }
+            pendingConnect[incoming.id] = nil
+        }
+        if let old, (old.rev ?? 0) > rev { return old }
+        return incoming
+    }
+
     private func connect(_ t: TunnelStatus, force: Bool) {
-        core.call("tunnel.connect", ["id": t.id, "force": force], as: Empty.self) { r in
-            if case .failure(let e) = r { UI.inform(L("alert.connect_failed"), e.userMessage, style: .warning) }
+        if var snap = snapshot, let i = snap.tunnels.firstIndex(where: { $0.id == t.id }),
+           !["connected", "connecting", "retrying"].contains(snap.tunnels[i].state) {
+            pendingConnect[t.id] = snap.tunnels[i].rev ?? 0
+            snap.tunnels[i].state = "connecting"
+            snap.tunnels[i].reason = nil
+            snap.tunnels[i].lastError = nil
+            snapshot = snap
+            rebuild()
+            // If the core never publishes (it was already running), stop pretending after a while.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+                if self?.pendingConnect.removeValue(forKey: t.id) != nil { self?.refresh() }
+            }
+        }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["SSMT_UI_TRACE"] != nil { print("TRACE \(Date().timeIntervalSince1970) connect \(t.name)") }
+        #endif
+        core.call("tunnel.connect", ["id": t.id, "force": force], as: Empty.self) { [weak self] r in
+            if case .failure(let e) = r {
+                self?.pendingConnect[t.id] = nil
+                self?.refresh()
+                UI.inform(L("alert.connect_failed"), e.userMessage, style: .warning)
+            }
         }
     }
 

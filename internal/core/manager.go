@@ -50,6 +50,7 @@ type Manager struct {
 	watcher    *config.Watcher
 	runs       map[string]*run // keyed by tunnel ID
 	status     map[string]TunnelStatus
+	rev        uint64 // last TunnelStatus.Rev handed out (under mu)
 	identities map[string]*auth.Identity
 	scans      map[string]*ScanResult
 	clipboard  *clipboard.Board
@@ -319,6 +320,12 @@ func (m *Manager) emitAll() {
 	}
 }
 
+// freshIdentity reports whether a verified identity can be trusted without asking STS again: it doesn't expire, or
+// expires later than RenewBefore from now.
+func freshIdentity(id *auth.Identity, now time.Time) bool {
+	return !id.CanExpire || id.Expires.IsZero() || id.Expires.Sub(now) > RenewBefore
+}
+
 // Account is one profile in the snapshot.
 type Account struct {
 	Profile   string `json:"profile"`
@@ -467,6 +474,9 @@ func (m *Manager) Connect(id string, opts ConnectOptions) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &run{cancel: cancel, done: make(chan struct{})}
 	m.runs[id] = r
+	if ident := m.identities[t.Profile]; ident != nil && freshIdentity(ident, m.now()) {
+		opts.Verified = ident
+	}
 	m.mu.Unlock()
 
 	h := m.hooks
@@ -481,6 +491,8 @@ func (m *Manager) Connect(id string, opts ConnectOptions) error {
 			if info, ok := m.instances[id]; ok {
 				s.Instance = &info
 			}
+			m.rev++
+			s.Rev = m.rev
 			m.status[id] = s
 			m.mu.Unlock()
 			e.Status = &s
@@ -628,6 +640,7 @@ func (m *Manager) SilentLogin(ctx context.Context) map[string]error {
 
 // Logout removes the profile from the auto sign-in list. The app stores no credentials; they live in the AWS CLI / SDK's own cache.
 func (m *Manager) Logout(profile string) {
+	auth.Forget(profile)
 	m.mu.Lock()
 	delete(m.identities, profile)
 	m.mu.Unlock()
@@ -688,7 +701,7 @@ func (m *Manager) Scan(ctx context.Context, profile string, opts ScanOptions) (*
 	id := m.identities[profile]
 	m.mu.Unlock()
 	// The menu shows signed in and far from expiry: no need to verify the identity again.
-	opts.Verified = id != nil && (!id.CanExpire || id.Expires.IsZero() || time.Until(id.Expires) > RenewBefore)
+	opts.Verified = id != nil && freshIdentity(id, m.now())
 	res, err := Scan(ctx, m.env, cfg, profile, opts)
 	if err != nil {
 		return nil, err

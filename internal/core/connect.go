@@ -59,6 +59,10 @@ type ConnectOptions struct {
 	NoIdleTimeout bool
 	// Force tries anyway when PingStatus is not Online or an RDP AccessDenied was remembered earlier (4.5, 4.11).
 	Force bool
+	// Verified is an identity the caller checked recently and that is far from expiring (the menu shows it signed
+	// in). Connect then skips its own sts:GetCallerIdentity, which takes one to a few seconds; if the credentials
+	// turn out to be invalid anyway, StartSession fails and is classified as expired credentials as usual.
+	Verified *auth.Identity
 }
 
 // UsageError reports a configuration or argument error (not a connection failure).
@@ -99,6 +103,9 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 		h.emit(Event{Tunnel: t.Name, Level: lv, Notify: notify, Msg: m})
 	}
 	fail := func(r tunnel.Reason, err error) (tunnel.Reason, error) {
+		if r == tunnel.ReasonCredentials {
+			auth.Forget(t.Profile) // AWS rejected them: fetch new ones next time
+		}
 		publish(func(s *TunnelStatus) {
 			s.State, s.Reason, s.LastError = stateFor(r), r.Code(), msg.FromPtr(err)
 		})
@@ -122,13 +129,16 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 		return fail(tunnel.ReasonNone, &UsageError{msg.Errorf("profile.not_found", "profile", t.Profile)})
 	}
 
-	// Step 1: check credentials.
-	id, err := auth.CheckIdentity(ctx, prof)
-	if err != nil {
-		return fail(tunnel.ReasonCredentials, &CredentialsError{Profile: t.Profile, Err: err})
-	}
-	if h.OnIdentity != nil {
-		h.OnIdentity(t.Profile, id)
+	// Step 1: check credentials (unless the caller just did).
+	id := opts.Verified
+	if id == nil {
+		var err error
+		if id, err = auth.CheckIdentity(ctx, prof); err != nil {
+			return fail(tunnel.ReasonCredentials, &CredentialsError{Profile: t.Profile, Err: err})
+		}
+		if h.OnIdentity != nil {
+			h.OnIdentity(t.Profile, id)
+		}
 	}
 	awsCfg, err := auth.LoadConfig(ctx, t.Profile, t.Region)
 	if err != nil {
@@ -283,6 +293,9 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 		s.Reason = r.Code()
 		s.LastError = msg.FromPtr(err)
 	})
+	if r == tunnel.ReasonCredentials {
+		auth.Forget(t.Profile)
+	}
 	if r.IsError() {
 		tell(Error, true, endMsg(r, err))
 	} else if r != tunnel.ReasonUserStop && r != tunnel.ReasonShutdown {

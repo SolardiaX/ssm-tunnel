@@ -15,11 +15,20 @@ func ring(r, w, extra string) string {
 
 var plainRing = ring("6.2", "1.3", "")
 
+// trayBase is TrayIcon.swift's drawing (a 22x16 template, y flipped for SVG), scaled into the 16x16 box.
+const trayBase = `<g transform="translate(0 2.18) scale(0.727)" fill="none" stroke="currentColor" stroke-linecap="round">` +
+	`<path d="M1.6 13.4V10A4.4 4.4 0 0 1 10.4 10V13.4" stroke-width="1.6" stroke-linecap="butt" stroke-linejoin="round"/>` +
+	`<path d="M0.6 13.4H11.4" stroke-width="1.2"/><path d="M4.4 10.4H11" stroke-width="1.5"/>` +
+	`<circle cx="12" cy="10.4" r="0.8" fill="currentColor" stroke="none"/><circle cx="14.2" cy="10.4" r="0.8" fill="currentColor" stroke="none"/>`
+
 var symbols = map[string]string{
-	"circle.fill":   `<circle cx="8" cy="8" r="6.6" fill="currentColor"/>`,
-	"circle":        plainRing,
-	"circle.dotted": ring("6.2", "1.7", `stroke-linecap="round" stroke-dasharray="0.01 2.73"`),
-	"circle.dashed": ring("6.2", "1.3", `stroke-dasharray="2.6 1.3"`),
+	// The menu bar icon (TrayIcon.swift): hollow port when idle, filled when a tunnel is connected.
+	"tray.idle":      trayBase + `<circle cx="19.2" cy="10.4" r="1.9" stroke-width="1.4"/></g>`,
+	"tray.connected": trayBase + `<circle cx="19.2" cy="10.4" r="2.6" fill="currentColor" stroke="none"/></g>`,
+	"circle.fill":    `<circle cx="8" cy="8" r="6.6" fill="currentColor"/>`,
+	"circle":         plainRing,
+	"circle.dotted":  ring("6.2", "1.7", `stroke-linecap="round" stroke-dasharray="0.01 2.73"`),
+	"circle.dashed":  ring("6.2", "1.3", `stroke-dasharray="2.6 1.3"`),
 	"arrow.triangle.2.circlepath": `<g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">` +
 		`<path d="M2.6 7.2A5.5 5.5 0 0 1 12.4 4.6"/><path d="M13.4 8.8A5.5 5.5 0 0 1 3.6 11.4"/></g>` +
 		`<path d="M13.6 1.9v4.2h-4.2z M2.4 14.1V9.9h4.2z" fill="currentColor"/>`,
@@ -58,10 +67,6 @@ var symbols = map[string]string{
 		`<path d="M5.2 8.1 7.1 10 10.8 6.2" fill="none" stroke="#fff" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`,
 	"arrow.up.forward.square": `<rect x="2" y="2" width="12" height="12" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.2"/>` +
 		`<path d="M6 10 10.2 5.8M6.6 5.6h3.8v3.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>`,
-	"point.3.connected.trianglepath.dotted": `<path d="M8 3.6 3.6 11.6h8.8z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-dasharray="1.2 1.3"/>` +
-		`<g fill="#fff" stroke="currentColor" stroke-width="1.2"><circle cx="8" cy="3.2" r="1.9"/><circle cx="3.2" cy="12" r="1.9"/><circle cx="12.8" cy="12" r="1.9"/></g>`,
-	"point.3.filled.connected.trianglepath.dotted": `<path d="M8 3.6 3.6 11.6h8.8z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-dasharray="1.2 1.3"/>` +
-		`<g fill="currentColor"><circle cx="8" cy="3.2" r="2.1"/><circle cx="3.2" cy="12" r="2.1"/><circle cx="12.8" cy="12" r="2.1"/></g>`,
 	"chevron.right": `<path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`,
 	"checkmark":     `<path d="M3.4 8.4 6.6 11.6 12.6 4.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`,
 	"minus":         `<path d="M4 8h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>`,
