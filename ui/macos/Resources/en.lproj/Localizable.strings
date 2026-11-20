@@ -226,7 +226,7 @@
 "details.rdp_user" = "RDP user";
 "details.os_user" = "Login user";
 "details.idle" = "Idle timeout";
-"details.idle.after" = "Disconnects after {seconds} s without connections";
+"details.idle.after" = "Disconnects after {duration} without connections";
 "details.idle.never" = "Never";
 "details.last_key_push" = "Last key push";
 "details.end_reason" = "Ended because";

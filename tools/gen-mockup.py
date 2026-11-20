@@ -117,6 +117,10 @@ def tabs(columns, gap=16, minimum=60):
     return out
 
 
+# UI.duration(1800) as DateComponentsFormatter writes it.
+DURATION_30M = {"en": "30 minutes", "zh": "30分钟"}
+
+
 def short(s, mx=28):
     """UI.short: one menu line, unchanged if it fits; otherwise cut at the first clause break or after mx characters."""
     line = s.split("\n")[0]
@@ -516,7 +520,8 @@ class Page:
             if i.get("ping") and i["ping"] != "Online":
                 return ("slash.circle", "gray"), self.L("state.instance_offline"), "sec", True
         st = t["state"]
-        color = "green" if st == "connected" else "orange" if st == "error" else "yellow" if st in ("idle", "server_idle") else "sec"
+        # Status text: UI.connectedText / UI.idleText, darker on light menus than the icon colors.
+        color = "ctext" if st == "connected" else "orange" if st == "error" else "itext" if st in ("idle", "server_idle") else "sec"
         return self.state_icon(st), self.state_text(t), color, st == "no_access"
 
     # --- connection info (connectinfo.Build)
@@ -683,7 +688,7 @@ class Page:
         return rows
 
     def problems_menu(self):
-        return [self.item(short(r), tip=r) for r in self.problems_rows()]
+        return [self.item(short(r, 60), tip=r) for r in self.problems_rows()]
 
     def account_menu(self, a, busy=False):
         idle = not busy
@@ -703,11 +708,12 @@ class Page:
             out = [self.item(self.L("state.instance_gone"), disabled=True, tip=self.L("tunnel.gone_tip"))]
         out.append(self.item(self.L("tunnel.connection_info"), submenu=True, hl=hl_info, sid="info"))
         out.append(self.item(self.L("tunnel.details")))
-        if t["kind"] == "rdp":
+        if t["kind"] == "rdp" and (t.get("rdp_ready") or t.get("provision", True)):
             out.append(self.SEP)
             if t.get("rdp_ready"):
                 out.append(self.item(self.L("tunnel.copy_rdp_password")))
-            out.append(self.item(self.L("tunnel.delete_rdp_accounts")))
+            if t.get("provision", True):  # only where the app manages accounts (rdpProvision)
+                out.append(self.item(self.L("tunnel.delete_rdp_accounts")))
         return out
 
     def info_menu(self, info):
@@ -1037,7 +1043,7 @@ class Page:
         tunnel = [row(self.L("details.local_address"), "127.0.0.1:23001", True, True),
                   row(self.L("details.remote_port"), "22", True),
                   row(self.L("details.os_user"), "ec2-user", True, True),
-                  row(self.L("details.idle"), self.L("details.idle.after", seconds=1800)),
+                  row(self.L("details.idle"), self.L("details.idle.after", duration=DURATION_30M[self.lang])),
                   row(self.L("details.last_key_push"), self.sys["ago2"])]
         inst = [row(self.L("details.instance_id"), t["target"], True, True),
                 row(self.L("details.name_tag"), "web-server", note=self.L("details.name_tag.note")),
@@ -1158,6 +1164,7 @@ CSS = """
   --fg: #1d1d1f; --muted: #6e6e73; --line: #d2d2d7; --page: #f5f5f7;
   --label: rgba(0,0,0,.85); --sec: rgba(0,0,0,.5); --ter: rgba(0,0,0,.26);
   --green: #34c759; --blue: #007aff; --orange: #ff9500; --yellow: #ffcc00; --red: #ff3b30; --gray: #8e8e93;
+  --ctext: #1f7a34; --itext: #8a6500;
   --accent: #0a7aff;
   --menu-bg: rgba(242,242,244,.74); --menu-line: rgba(0,0,0,.12); --sep: rgba(0,0,0,.1);
   --wall: radial-gradient(120% 90% at 10% 0%, #c7d8f5 0%, transparent 55%), radial-gradient(90% 80% at 100% 100%, #f3d3e4 0%, transparent 60%), linear-gradient(135deg, #e4ebf6, #efe7f3);
@@ -1168,6 +1175,7 @@ CSS = """
     --fg: #f5f5f7; --muted: #a1a1a6; --line: #3a3a3c; --page: #161618;
     --label: rgba(255,255,255,.86); --sec: rgba(255,255,255,.55); --ter: rgba(255,255,255,.25);
     --green: #30d158; --blue: #0a84ff; --orange: #ff9f0a; --yellow: #ffd60a; --red: #ff453a; --gray: #98989d;
+    --ctext: var(--green); --itext: var(--yellow);
     --accent: #0a84ff;
     --menu-bg: rgba(44,44,48,.72); --menu-line: rgba(255,255,255,.14); --sep: rgba(255,255,255,.12);
     --wall: radial-gradient(120% 90% at 10% 0%, #23345a 0%, transparent 55%), radial-gradient(90% 80% at 100% 100%, #4a2440 0%, transparent 60%), linear-gradient(135deg, #1b2030, #24192a);
@@ -1232,7 +1240,7 @@ figcaption { font-size: 12px; color: var(--muted); margin-top: 8px; max-width: 5
 .sf.ar { width: 11px; height: 11px; margin-left: auto; color: var(--sec); }
 .k-label, .k-tmpl { color: var(--label); } .k-sec { color: var(--sec); } .k-ter { color: var(--ter); }
 .k-green { color: var(--green); } .k-blue { color: var(--blue); } .k-orange { color: var(--orange); }
-.k-yellow { color: var(--yellow); } .k-red { color: var(--red); } .k-gray { color: var(--gray); }
+.k-yellow { color: var(--yellow); } .k-ctext { color: var(--ctext); } .k-itext { color: var(--itext); } .k-red { color: var(--red); } .k-gray { color: var(--gray); }
 .k-white { color: #fff; } .k-accent { color: var(--accent); }
 .tooltip { position: absolute; white-space: nowrap; z-index: 5; padding: 5px 8px; font-size: 11px; line-height: 1.45; color: var(--label);
   background: var(--tip); border: .5px solid var(--menu-line); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.18); }

@@ -147,7 +147,7 @@
  "gone":["<隧道标识>"]}
 ```
 
-`Info` 的字段见 `internal/connectinfo`：每一项是 `{key, value, note?}`（界面用 `info.<key>` 作标签，`note` 是 `Msg`），另有可选的 `remark`（`Msg`）和 `warnings`（`[Msg]`）。
+`Info` 的字段见 `internal/connectinfo`：每一项是 `{key, value, note?}`（界面用 `info.<key>` 作标签，`note` 是 `Msg`），另有可选的 `remark`（`Msg`）和 `warnings`（`[Msg]`）。`rdpProvision: true` 表示这条 RDP 隧道开启了 `rdp.provision_account`（只有这时界面才提供删除 `ssmt-*` 账号）。这类隧道在知道用户名后会带 `rdp_user` 项：已下发的账号，或者连接前按已登录身份推导出的账号。
 
 `state` 与菜单图标的对应（4.4）：`connected` ●、`disconnected` ○、`idle` ◌ 已空闲断开、`server_idle` ◌ 服务端空闲断开（要和本地空闲断开区分显示，4.7）、`error` ⚠、`no_access` ⊗、`retrying` 显示"重试中"。隧道没在运行时，`instance` 里的问题优先显示：已不存在 > 已停止 > 未注册到 SSM（⚠）> 离线（⊘）；`oldAgent` 在任何状态下都加上 ①。
 

@@ -88,6 +88,9 @@ func TestRDP(t *testing.T) {
 	if value(info, "rdp_user") != "ssmt-alice" || info.Remark != nil {
 		t.Fatalf("RDP user name should be shown when account provisioning is on: %+v", info)
 	}
+	if Build(tunnel(t, "win-jump"), "").RDPProvision || !Build(tunnel(t, "win-prov"), "").RDPProvision {
+		t.Fatal("rdpProvision must follow rdp.provision_account (the UI offers deleting ssmt-* accounts only then)")
+	}
 }
 
 func TestPlainTCP(t *testing.T) {

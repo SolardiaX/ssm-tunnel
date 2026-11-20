@@ -147,7 +147,7 @@ Requests (core → UI, reply required):
  "gone":["<tunnel id>"]}
 ```
 
-For the fields of `Info`, see `internal/connectinfo`: each item is `{key, value, note?}` (the UI labels it as `info.<key>`; `note` is a `Msg`), plus an optional `remark` (`Msg`) and `warnings` (`[Msg]`).
+For the fields of `Info`, see `internal/connectinfo`: each item is `{key, value, note?}` (the UI labels it as `info.<key>`; `note` is a `Msg`), plus an optional `remark` (`Msg`) and `warnings` (`[Msg]`). `rdpProvision: true` marks RDP tunnels with `rdp.provision_account` (the UI offers deleting the `ssmt-*` accounts only then). For those, an `rdp_user` item is present once the user is known: the provisioned account, or one derived from the signed-in identity before connecting.
 
 How `state` maps to menu icons (4.4): `connected` ●, `disconnected` ○, `idle` ◌ Idle disconnected, `server_idle` ◌ Server idle disconnect (must be shown distinctly from a local idle disconnect, 4.7), `error` ⚠, `no_access` ⊗, `retrying` shows "Retrying". When a tunnel isn't running, problems in `instance` take precedence: no longer exists > stopped > not registered with SSM (⚠) > offline (⊘); `oldAgent` adds ① in any state.
 

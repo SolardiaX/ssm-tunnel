@@ -345,7 +345,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let sub = NSMenu()
         sub.autoenablesItems = false
         for (text, act) in rows {
-            let r = ActionItem(UI.short(text), act)
+            let r = ActionItem(UI.short(text, 60), act) // a submenu doesn't widen the main menu
             r.toolTip = text
             sub.addItem(r)
         }
@@ -526,7 +526,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         sub.addItem(infoMenuItem(t))
         sub.addItem(ActionItem(L("tunnel.details")) { [weak self] in self?.details(t) })
-        if infos[t.id]?.kind == "rdp" {
+        if infos[t.id]?.kind == "rdp", t.rdpReady == true || infos[t.id]?.rdpProvision == true {
             sub.addItem(.separator())
             if t.rdpReady == true {
                 sub.addItem(ActionItem(L("tunnel.copy_rdp_password")) { [weak self] in
@@ -536,7 +536,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     }
                 })
             }
-            sub.addItem(ActionItem(L("tunnel.delete_rdp_accounts")) { [weak self] in self?.rdpForget(t) })
+            // Only where the app manages accounts (rdp.provision_account); `ssmt rdp forget` still cleans up after it was turned off.
+            if infos[t.id]?.rdpProvision == true {
+                sub.addItem(ActionItem(L("tunnel.delete_rdp_accounts")) { [weak self] in self?.rdpForget(t) })
+            }
         }
         item.submenu = sub
         return item

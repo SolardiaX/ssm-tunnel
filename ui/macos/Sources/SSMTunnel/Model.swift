@@ -121,6 +121,8 @@ struct ConnectInfo: Decodable {
     var region: String
     var target: String
     var kind: String
+    /// The app manages a dedicated account on the instance (rdp.provision_account).
+    var rdpProvision: Bool?
     var items: [InfoItem]
     var remark: Msg?
     var warnings: [Msg]?

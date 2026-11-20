@@ -97,7 +97,7 @@ struct DetailsWindowView: View {
         row(L("details.local_address"), "127.0.0.1:\(t.localPort)", mono: true, copy: true)
         row(L("details.remote_port"), String(v.remotePort), mono: true)
         if let u = v.osUser, !u.isEmpty { row(L(v.kind == "rdp" ? "details.rdp_user" : "details.os_user"), u, mono: true, copy: true) }
-        row(L("details.idle"), v.idleTimeoutSeconds > 0 ? L("details.idle.after", ["seconds": v.idleTimeoutSeconds]) : L("details.idle.never"))
+        row(L("details.idle"), v.idleTimeoutSeconds > 0 ? L("details.idle.after", ["duration": UI.duration(v.idleTimeoutSeconds)]) : L("details.idle.never"))
         if let k = relative(t.lastKeyPush) { row(L("details.last_key_push"), k) }
         if let r = t.reason, !r.isEmpty { row(L("details.end_reason"), L("msg.reason." + r)) }
         if let e = t.lastError {

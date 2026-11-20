@@ -561,7 +561,10 @@ func (m *Manager) Info(id string) (*connectinfo.Info, error) {
 		rdpUser = t.RDP.OSUser
 		m.mu.Lock()
 		if s, ok := m.status[id]; ok && s.RDPUser != "" {
-			rdpUser = s.RDPUser
+			rdpUser = s.RDPUser // the account actually provisioned
+		} else if ident := m.identities[t.Profile]; rdpUser == "" && ident != nil {
+			// Not connected yet: derive it from the known identity like the connect flow does (no AWS call).
+			rdpUser, _ = rdp.DeriveUser(ident.SessionName)
 		}
 		m.mu.Unlock()
 	}

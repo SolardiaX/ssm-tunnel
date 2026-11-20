@@ -24,14 +24,17 @@ type Item struct {
 
 // Info is the connection info of a tunnel (4.10.1). **It never contains the RDP password.**
 type Info struct {
-	Tunnel   string  `json:"tunnel"`
-	Profile  string  `json:"profile"`
-	Region   string  `json:"region"`
-	Target   string  `json:"target"`
-	Kind     string  `json:"kind"` // "ssh", "rdp" or "tcp"
-	Items    []Item  `json:"items"`
-	Remark   *msg.M  `json:"remark,omitempty"`
-	Warnings []msg.M `json:"warnings,omitempty"`
+	Tunnel  string `json:"tunnel"`
+	Profile string `json:"profile"`
+	Region  string `json:"region"`
+	Target  string `json:"target"`
+	Kind    string `json:"kind"` // "ssh", "rdp" or "tcp"
+	// RDPProvision means the app manages a dedicated account on the instance (rdp.provision_account, 4.11), so the
+	// UI offers deleting the ssmt-* accounts it created.
+	RDPProvision bool    `json:"rdpProvision,omitempty"`
+	Items        []Item  `json:"items"`
+	Remark       *msg.M  `json:"remark,omitempty"`
+	Warnings     []msg.M `json:"warnings,omitempty"`
 }
 
 const userPlaceholder = "<username>"
@@ -47,6 +50,7 @@ func Build(t *config.Tunnel, rdpUser string) *Info {
 		buildSSH(info, t, port)
 	case t.RemotePort == 3389 || t.RDP != nil:
 		info.Kind = "rdp"
+		info.RDPProvision = t.RDP != nil && t.RDP.ProvisionAccount
 		info.Items = []Item{
 			{Key: "host", Label: "Host", Value: Host},
 			{Key: "port", Label: "Port", Value: port},

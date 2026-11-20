@@ -105,6 +105,8 @@ final class UISelfTest {
         // For a signed-in shot use a temporary HOME with auto sign-in on in state.json (silent renewal; never opens a browser).
         // Never call profile.login in tests: with expired credentials it opens the browser for SSO.
         let logged = env["SSMT_UI_SHOT_LOGGEDIN"] ?? "" // wait for this profile's silent sign-in
+        // SSMT_UI_APPEARANCE=light|dark forces the appearance (checking colors in both).
+        if let ap = env["SSMT_UI_APPEARANCE"], ["light", "dark"].contains(ap) { NSApp.appearance = NSAppearance(named: ap == "light" ? .aqua : .darkAqua) }
         // SSMT_UI_DEMO=<json>: made-up state for README screenshots ({"state":…, "selfCheck":…, "infos":{id: Info}}).
         if let path = env["SSMT_UI_DEMO"], let data = FileManager.default.contents(atPath: path) {
             struct Demo: Decodable { var state: Snapshot; var selfCheck: SelfCheck; var infos: [String: ConnectInfo] }
@@ -300,6 +302,13 @@ final class UISelfTest {
             self.check(Msg(key: "no.such.key").text == "no.such.key", "unknown message keys fall back to the key")
             let m = Msg(key: "reason.plugin_died", args: ["error": .string("boom")])
             self.check(m.full == L("msg.reason.plugin_died") + ": boom", "detail is appended when the template lacks {error}: \(m.full)")
+            self.check(UI.duration(1800) == "30 minutes" && UI.duration(5400) == "1 hour, 30 minutes", "English durations: \(UI.duration(5400))")
+            L10n.apply("zh-Hans")
+            self.check(UI.duration(1800).contains("30") && UI.duration(1800).contains("分钟"), "Chinese durations: \(UI.duration(1800))")
+            var light = NSColor.clear, dark = NSColor.clear
+            NSAppearance(named: .aqua)!.performAsCurrentDrawingAppearance { light = UI.idleText.usingColorSpace(.sRGB)! }
+            NSAppearance(named: .darkAqua)!.performAsCurrentDrawingAppearance { dark = UI.idleText.usingColorSpace(.sRGB)! }
+            self.check(light.brightnessComponent < 0.6 && dark.brightnessComponent > 0.8, "idle text is darker on light menus (\(light.brightnessComponent), \(dark.brightnessComponent))")
             L10n.apply(start)
             self.finish()
         }

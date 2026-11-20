@@ -57,8 +57,8 @@ enum UI {
             if i.registered == false { return (symbol("exclamationmark.triangle.fill", .systemOrange), L("state.not_registered"), .systemRed, false) }
             if let p = i.pingStatus, p != "Online" { return (symbol("slash.circle", .systemGray), L("state.instance_offline"), .secondaryLabelColor, true) }
         }
-        let color: NSColor = t.state == "connected" ? .systemGreen
-            : t.state == "error" ? .systemOrange : (["idle", "server_idle"].contains(t.state) ? .systemYellow : .secondaryLabelColor)
+        let color: NSColor = t.state == "connected" ? connectedText
+            : t.state == "error" ? .systemOrange : (["idle", "server_idle"].contains(t.state) ? idleText : .secondaryLabelColor)
         return (stateIcon(t.state), stateText(t), color, t.state == "no_access")
     }
 
@@ -87,6 +87,29 @@ enum UI {
         case "no_access": return L("state.no_access")
         default: return ""
         }
+    }
+
+    /// Text color for idle disconnects. The system yellow reads well on dark menus but has about 1.5:1 contrast on light
+    /// ones, so light appearances get a darker amber (about 5:1). The icon keeps the system yellow.
+    static let idleText = NSColor(name: "SSMTIdleText") { a in
+        a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .systemYellow : NSColor(srgbRed: 0x8A / 255.0, green: 0x65 / 255.0, blue: 0, alpha: 1)
+    }
+
+    /// Connected status text: the system green is as faint as the yellow on light menus (about 2:1), so the same treatment.
+    static let connectedText = NSColor(name: "SSMTConnectedText") { a in
+        a.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .systemGreen : NSColor(srgbRed: 0x1F / 255.0, green: 0x7A / 255.0, blue: 0x34 / 255.0, alpha: 1)
+    }
+
+    /// A duration for people, in the UI language ("30 minutes", "1 hour, 30 minutes").
+    static func duration(_ seconds: Int) -> String {
+        let f = DateComponentsFormatter()
+        var cal = Calendar.current
+        cal.locale = L10n.locale
+        f.calendar = cal
+        f.unitsStyle = .full
+        f.allowedUnits = [.day, .hour, .minute, .second]
+        f.maximumUnitCount = 2
+        return f.string(from: TimeInterval(seconds)) ?? "\(seconds) s"
     }
 
     /// A menu row with tab stops: the name in bold, the rest aligned in columns.

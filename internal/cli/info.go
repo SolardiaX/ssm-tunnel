@@ -1,15 +1,18 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"ssm-tunnel/internal/auth"
 	"ssm-tunnel/internal/config"
 	"ssm-tunnel/internal/connectinfo"
 	"ssm-tunnel/internal/paths"
+	"ssm-tunnel/internal/rdp"
 )
 
 // configOptions returns the external information used for config validation: whether each profile exists in ~/.aws/config and is usable.
@@ -67,8 +70,7 @@ func cmdInfo(args []string) (int, error) {
 	if t.RDP != nil {
 		rdpUser = t.RDP.OSUser
 		if rdpUser == "" {
-			// TODO: derive from sts:GetCallerIdentity once the auth package is done (4.11).
-			rdpUser = "<derived from the AWS identity when connecting>"
+			rdpUser = deriveRDPUser(t.Profile)
 		}
 	}
 	info := connectinfo.Build(t, rdpUser)
@@ -83,4 +85,38 @@ func cmdInfo(args []string) (int, error) {
 	}
 	fmt.Print(info.Text())
 	return ExitOK, nil
+}
+
+// rdpUserPlaceholder is shown when the account name can't be derived (credentials invalid or expired).
+const rdpUserPlaceholder = "<derived from the AWS identity when connecting>"
+
+// deriveRDPUser derives the provisioned account name from the profile's identity, the same way the connect flow does
+// (4.11). It costs one read-only sts:GetCallerIdentity call; without valid credentials it returns the placeholder
+// and says how to get the real name.
+func deriveRDPUser(profile string) string {
+	files, err := auth.DefaultFiles()
+	if err != nil {
+		return rdpUserPlaceholder
+	}
+	profiles, err := auth.LoadProfiles(files)
+	if err != nil {
+		return rdpUserPlaceholder
+	}
+	p, ok := auth.Find(profiles, profile)
+	if !ok {
+		return rdpUserPlaceholder
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	id, err := auth.CheckIdentity(ctx, p)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "note: credentials for %s are not valid; run ssmt login %s to see the RDP user name\n", profile, profile)
+		return rdpUserPlaceholder
+	}
+	u, err := rdp.DeriveUser(id.SessionName)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "note:", err)
+		return rdpUserPlaceholder
+	}
+	return u
 }

@@ -226,7 +226,7 @@
 "details.rdp_user" = "RDP 用户";
 "details.os_user" = "登录用户";
 "details.idle" = "空闲断开";
-"details.idle.after" = "{seconds} 秒没有连接时断开";
+"details.idle.after" = "{duration}没有连接时断开";
 "details.idle.never" = "不自动断开";
 "details.last_key_push" = "最近推送公钥";
 "details.end_reason" = "结束原因";
