@@ -1369,6 +1369,7 @@ So the real value of the policy in Section 6 is: **people using this tool don't 
 | Whether GUI tools follow `Include` | Phase 2 | Termius, Royal TSX, etc. claim to import hosts from `~/.ssh/config`; test whether they read snippets pulled in by `Include` (see 4.10, 9.4) |
 | Actual distribution of `HashKnownHosts` | Phase 1 | Confirm the defaults on common Linux distributions and macOS (macOS tested locally is `no`), and the wording of the message when the user already has hashed entries |
 | Compatible plugin version range | Phase 1 | The format of the 6 positional arguments is verified on 1.2.835.0. Confirm whether lower and higher versions match, and settle the minimum version for the self-check |
+| Redistributing the session-manager-plugin binary | **Blocking public release** | The app bundles AWS's prebuilt plugin. Its LICENSE is Apache-2.0, but its NOTICE says the binary "constitutes AWS Content as defined in the AWS Customer Agreement" and is licensed under that agreement. **Decided: keep bundling it for now, and confirm with AWS (or legal) that the agreement allows redistributing it inside the app before publishing release builds.** Fallbacks if not: build the plugin from the Apache-2.0 source (aws/session-manager-plugin) ourselves, or stop bundling it and require a local install |
 
 ## 11. Rollout Order
 
