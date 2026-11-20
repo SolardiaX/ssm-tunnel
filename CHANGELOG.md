@@ -1,3 +1,13 @@
+## v0.2.0 (2026-11-20)
+
+### Feat
+
+- **cli**: add ssmt version and --version
+
+### Fix
+
+- **auth**: find the aws CLI when the app starts from Finder
+
 ## v0.1.0 (2026-11-20)
 
 First usable release. Commits before this version predate Conventional Commits, so this entry is written by hand;
