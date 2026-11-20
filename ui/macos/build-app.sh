@@ -37,7 +37,8 @@ else
 fi
 
 echo "== UI (Swift)"
-(cd "$ROOT/ui/macos" && swift build -c release ${SWIFTARCH[@]+"${SWIFTARCH[@]}"})
+# --quiet: SwiftPM prints its summary in the system language ("Build complete!" with localized units); errors still show.
+(cd "$ROOT/ui/macos" && swift build -c release --quiet ${SWIFTARCH[@]+"${SWIFTARCH[@]}"})
 BIN=$(cd "$ROOT/ui/macos" && swift build -c release ${SWIFTARCH[@]+"${SWIFTARCH[@]}"} --show-bin-path)
 
 echo "== Assembling $APP"
