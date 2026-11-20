@@ -180,4 +180,8 @@ macOS 和 CLI 已经对真实 AWS 账号做过 SSH 端到端测试。Linux 跑�
 
 ## 许可证
 
-尚未选定。随 app 打包的 `session-manager-plugin` 由 AWS 以 Apache License 2.0 授权，它的许可文件随 app 一起分发。
+[Apache License 2.0](LICENSE)，另见 [NOTICE](NOTICE)。
+
+所有依赖都是宽松许可证（Apache-2.0、BSD-3-Clause、MIT），没有 copyleft 许可证。随 app 打包的 `session-manager-plugin`
+由 AWS 以 Apache-2.0 授权，作为独立程序分发。它们的许可文本都随 app 附带（关于 ▸ 第三方许可）；Go 模块的清单由
+`tools/gen-notices.py` 生成。

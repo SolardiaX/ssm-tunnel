@@ -70,6 +70,12 @@ else
   echo "Note: session-manager-plugin not found; the app will show a notice at the top of the menu"
 fi
 
+# Our own license, and the licenses of the Go modules linked into ssmt (BSD/MIT/Apache-2.0 all require shipping
+# them with binaries). The Swift UI has no third-party dependencies.
+mkdir -p "$APP/Contents/Resources/Licenses"
+cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$APP/Contents/Resources/Licenses/"
+python3 -I "$ROOT/tools/gen-notices.py" > "$APP/Contents/Resources/Licenses/THIRD-PARTY-NOTICES.txt"
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

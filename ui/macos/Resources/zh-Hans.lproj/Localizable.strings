@@ -210,7 +210,7 @@
 "about.homepage" = "项目主页";
 "about.licenses" = "第三方许可";
 "about.licenses_missing" = "找不到许可文件";
-"about.licenses_missing.body" = "开发构建可能没有附带；正式的 app 包里在 Contents/Resources/session-manager-plugin 下。";
+"about.licenses_missing.body" = "开发构建可能没有附带；正式的 app 包里在 Contents/Resources/Licenses 和 Contents/Resources/session-manager-plugin 下。";
 
 "details.title" = "{name} · 详情";
 "details.section.tunnel" = "隧道";

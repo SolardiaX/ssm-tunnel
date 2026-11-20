@@ -187,5 +187,8 @@ real Windows instance. Open items are tracked in [section 10 of the design docum
 
 ## License
 
-Not chosen yet. `session-manager-plugin`, bundled with the app, is licensed by AWS under the Apache License 2.0;
-its license files ship inside the app.
+[Apache License 2.0](LICENSE). See [NOTICE](NOTICE).
+
+All dependencies use permissive licenses (Apache-2.0, BSD-3-Clause, MIT); none is copyleft. The app bundles
+`session-manager-plugin`, licensed by AWS under Apache-2.0, as a separate program. Their license texts ship inside the
+app (About ▸ Third-Party Licenses); `tools/gen-notices.py` generates the list for the Go modules.

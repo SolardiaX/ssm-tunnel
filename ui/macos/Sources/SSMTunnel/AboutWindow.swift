@@ -157,10 +157,12 @@ final class AboutWindowController: NSWindowController {
         }
     }
 
-    /// session-manager-plugin is Apache-2.0: its NOTICE and LICENSE ship with the app; select them in Finder.
+    /// Selects the license files in Finder: the app's own (Apache-2.0) with the notices of the Go modules in the core,
+    /// and session-manager-plugin's (Apache-2.0) LICENSE, NOTICE and THIRD-PARTY.
     static func showLicenses() {
-        let dir = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/session-manager-plugin")
-        let files = ["NOTICE", "LICENSE", "THIRD-PARTY"].map { dir.appendingPathComponent($0) }
+        let res = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources")
+        let files = (["LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.txt"].map { res.appendingPathComponent("Licenses/" + $0) }
+            + ["NOTICE", "LICENSE", "THIRD-PARTY"].map { res.appendingPathComponent("session-manager-plugin/" + $0) })
             .filter { FileManager.default.fileExists(atPath: $0.path) }
         if files.isEmpty {
             UI.inform(L("about.licenses_missing"), L("about.licenses_missing.body"))

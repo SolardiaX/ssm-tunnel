@@ -19,6 +19,8 @@
 | `test-linux.sh` | 在 Linux 容器里跑测试（`make test-linux`）：本机交叉编译测试二进制，容器里不需要 Go；用普通用户跑、仓库只读挂载 |
 | `gen-icon.swift` | 生成 macOS app 图标 `ui/macos/Resources/AppIcon.icns`（CoreGraphics 自己画，不用 SF Symbols）：`swift tools/gen-icon.swift ui/macos/Resources/AppIcon.icns` |
 | `gen-mockup.py` | 生成界面示意稿 `docs/ssm-tunnel-mockup.html`（英文）和 `docs/ssm-tunnel-mockup.zh-CN.html`（中文）。文字取自 app 的字符串表（`ui/macos/Resources/*.lproj/Localizable.strings`），菜单由移植自 Swift 代码的逻辑生成，所以界面改动后同步改这个脚本，然后运行：`python3 tools/gen-mockup.py`（可选参数：输出目录，默认 `docs/`）。缺字符串 key 时直接报错 |
+| `gen-notices.py` | 输出链接进 `ssmt` 的所有 Go 模块的许可证和 NOTICE 文件，供二进制分发使用；`ui/macos/build-app.sh` 把它写进 `Contents/Resources/Licenses/THIRD-PARTY-NOTICES.txt`。某个模块没有许可证文件时报错 |
+| `readme-shots.sh` | 用虚构的演示数据拍 README 里的菜单截图（需要 Debug 构建；只截菜单窗口） |
 | `verify-plugin.sh` | 验证 `session-manager-plugin` 的直接启动参数、`localPortNumber=0`、`HostKeyAlias` 行为。结论已写入设计文档 4.5 / 4.6 |
 | `verify-iam-policy.sh` | 建一个只挂最小权限策略的临时 IAM 角色，跑完整流程验证策略够不够用，测完自动删除角色。结论已写入设计文档第 6 节 |
 

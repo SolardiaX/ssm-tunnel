@@ -210,7 +210,7 @@
 "about.homepage" = "Website";
 "about.licenses" = "Third-Party Licenses";
 "about.licenses_missing" = "License files not found";
-"about.licenses_missing.body" = "Development builds may not include them; in a release app they are in Contents/Resources/session-manager-plugin.";
+"about.licenses_missing.body" = "Development builds may not include them; in a release app they are in Contents/Resources/Licenses and Contents/Resources/session-manager-plugin.";
 
 "details.title" = "{name} · Details";
 "details.section.tunnel" = "Tunnel";

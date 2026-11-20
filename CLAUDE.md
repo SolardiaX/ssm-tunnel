@@ -36,6 +36,14 @@ Guidance for AI coding agents working in this repository.
 - `tools/gen-mockup.py` generates `docs/ssm-tunnel-mockup*.html`; keep the mockup in sync with the real UI and regenerate after UI changes.
 - Use inclusive language (allowlist/denylist, primary/replica).
 
+## License
+
+- The project is Apache-2.0 (`LICENSE`, `NOTICE`, copyright "The ssm-tunnel contributors").
+- New dependencies must have a license compatible with distributing under Apache-2.0: Apache-2.0, MIT, BSD, ISC
+  are fine; ask before adding anything copyleft (GPL, LGPL, AGPL, MPL, EPL) or without a license.
+- Binary distributions ship the licenses of everything linked in: `tools/gen-notices.py` (run by `build-app.sh`)
+  collects them for the Go modules; session-manager-plugin's own files are copied alongside.
+
 ## Publishing hygiene
 
 - Publishable files must not contain Amazon-internal references or real personal/account data
