@@ -56,7 +56,6 @@ Guidance for AI coding agents working in this repository.
 - Publishable files must not contain Amazon-internal references or real personal/account data
   (real usernames, AWS account IDs, instance IDs, profile names). Use obvious placeholders such as
   `123456789012`, `i-0123456789abcdef0`, `dev`, `prod`.
-- `INTERNAL-ONLY-do-not-publish.md` is git-ignored; never commit it.
 
 ## Build and test
 

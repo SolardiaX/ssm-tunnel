@@ -1,6 +1,3 @@
-# Internal references not published with the project
-INTERNAL-ONLY-do-not-publish.md
-
 # Build output
 build/
 dist/
