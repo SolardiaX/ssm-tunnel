@@ -3,10 +3,11 @@
 # container needs no Go. Runs as a regular user (uid 1000): root would skew permission tests (0600, owner
 # preservation). The repo is mounted read-only.
 # Limitation: cross-compiling has no cgo, so no -race (left to CI).
-# Usage: tools/test-linux.sh [image]   default public.ecr.aws/docker/library/python:3.12-slim (Debian, has true and sleep)
+# Usage: tools/test-linux.sh [image]   default public.ecr.aws/docker/library/debian:bookworm-slim
+# The tests only need /bin/sh, true and sleep (process tests start them), which any Debian base image has.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-IMAGE=${1:-public.ecr.aws/docker/library/python:3.12-slim}
+IMAGE=${1:-public.ecr.aws/docker/library/debian:bookworm-slim}
 ARCH=$(docker image inspect "$IMAGE" --format '{{.Architecture}}' 2>/dev/null || echo arm64)
 [[ "$ARCH" == "aarch64" ]] && ARCH=arm64
 OUT=$(mktemp -d)
