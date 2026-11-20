@@ -1,102 +1,104 @@
-# 界面 ↔ core 的 JSON-RPC 协议（协议版本 1）
+English | [简体中文](rpc-protocol.zh-CN.md)
 
-对应设计文档 5.4。界面以子进程方式运行 `ssmt serve --stdio`，双方通过 stdin/stdout 交换 [JSON-RPC 2.0](https://www.jsonrpc.org/specification) 消息，**每行一条**（UTF-8，以 `\n` 结尾，单条不超过 4 MiB）。stderr 只用于 core 自己的日志，界面可以收集但不要解析。
+# UI ↔ Core JSON-RPC Protocol (Protocol Version 1)
 
-- 不监听任何 socket 或端口。
-- **管道关闭即结束**：界面退出（stdin EOF）时，core 断开所有隧道、结束所有子进程后退出。core 意外退出时，界面显示错误并提供"重新启动"。
-- core 是并发处理请求的：界面在收到 `hello` 的回复之前不要发其他请求。
-- **消息里永远不含 token、凭证、私钥或 RDP 密码**。复制 RDP 密码用 `tunnel.copySecret`，由 core 自己写剪贴板。
-- core 不信任界面传来的任何值：参数里出现未定义的字段会被拒绝（`-32602`），隧道只能用配置里已有的标识。
+Corresponds to 5.4 of the design document. The UI runs `ssmt serve --stdio` as a child process, and the two sides exchange [JSON-RPC 2.0](https://www.jsonrpc.org/specification) messages over stdin/stdout, **one per line** (UTF-8, terminated by `\n`, at most 4 MiB each). stderr is used only for the core's own logs; the UI may collect it but must not parse it.
 
-## 握手
+- No socket or port is listened on.
+- **Closing the pipe ends everything**: when the UI quits (stdin EOF), the core closes all tunnels, ends all child processes, and exits. If the core exits unexpectedly, the UI shows an error and offers "Restart".
+- The core handles requests concurrently: the UI must not send other requests before receiving the reply to `hello`.
+- **Messages never contain tokens, credentials, private keys, or RDP passwords.** To copy an RDP password, use `tunnel.copySecret`, and the core writes the clipboard itself.
+- The core trusts no value from the UI: undefined fields in params are rejected (`-32602`), and tunnels can only be referenced by identities that already exist in the config.
+
+## Handshake
 
 ```json
 → {"jsonrpc":"2.0","id":1,"method":"hello","params":{"protocol":1,"client":"SSM Tunnel.app 1.0"}}
 ← {"jsonrpc":"2.0","id":1,"result":{"protocol":1,"version":"1.0.0"}}
 ```
 
-协议版本不一致时返回 `-32002`，界面应提示重新安装。握手之前的其他请求一律返回 `-32001`。
+If the protocol versions differ, `-32002` is returned and the UI should suggest reinstalling. Any other request before the handshake returns `-32001`.
 
-## 请求（界面 → core）
+## Requests (UI → Core)
 
-| 方法 | 参数 | 结果 | 说明 |
+| Method | Params | Result | Description |
 |---|---|---|---|
-| `hello` | `{protocol, client}` | `{protocol, version}` | 见上 |
-| `state.get` | `{}` | `{state: Snapshot, selfCheck: SelfCheck}` | 完整状态快照 |
-| `profile.login` | `{profile, force?}` | `{accountId}` | SSO 无效时会打开浏览器授权——只在用户点了"登录"时调用。`force` 为 true（"重新登录"）时 SSO profile 不先验身份，直接打开浏览器 |
-| `profile.logout` | `{profile}` | `{}` | 从自动登录列表中移除；凭证缓存在 AWS CLI / SDK 里 |
-| `discovery.scan` | `{profile, allRegions?}` | `ScanView` | 只读；结果暂存在 core 里。配置里没写 `regions` 时扫描所有已启用的 region；`allRegions` 为 true 时写了也扫全部。凭证无效时返回 `-32004`，界面提示先登录 |
-| `discovery.apply` | `{scanId, instanceIds: [...]}` | `{written}` | 只追加勾选的新实例，并把这个 profile 下有隧道的 region 记进它的 `regions`；扫描结果过期时报错 |
-| `tunnel.connect` | `{id, force?, noIdleTimeout?}` | `{}` | 立即返回，进度通过事件推送。`force` 用于"仍然尝试连接" |
-| `tunnel.disconnect` | `{id}` | `{}` | 等收尾完成才返回（最多约 40 秒） |
+| `hello` | `{protocol, client}` | `{protocol, version}` | See above |
+| `state.get` | `{}` | `{state: Snapshot, selfCheck: SelfCheck}` | Full state snapshot |
+| `profile.login` | `{profile, force?}` | `{accountId}` | Opens the browser for authorization when SSO is invalid — call it only when the user clicked "Sign In". When `force` is true ("Sign In Again"), an SSO profile skips the identity check and opens the browser directly |
+| `profile.logout` | `{profile}` | `{}` | Removes the profile from the automatic sign-in list; the credential cache stays in the AWS CLI / SDK |
+| `discovery.scan` | `{profile, allRegions?}` | `ScanView` | Read-only; results are held in the core. When the config has no `regions`, scans every enabled region; when `allRegions` is true, scans all even if `regions` is set. Returns `-32004` when credentials are invalid, and the UI prompts the user to sign in first |
+| `discovery.apply` | `{scanId, instanceIds: [...]}` | `{written}` | Appends only the selected new instances, and records the regions that have tunnels under this profile into its `regions`; errors if the scan result has expired |
+| `tunnel.connect` | `{id, force?, noIdleTimeout?}` | `{}` | Returns immediately; progress is pushed via events. `force` is for "Connect Anyway" |
+| `tunnel.disconnect` | `{id}` | `{}` | Returns only after wind-down completes (up to about 40 seconds) |
 | `tunnel.disconnectAll` | `{}` | `{}` | |
-| `tunnel.info` | `{id}` | `Info` | 连接信息，**不含 RDP 密码**；由界面复制到剪贴板 |
-| `tunnel.details` | `{id, refresh?}` | `DetailsView` | "详情"窗口的内容：隧道状态和设置、实例的更多信息（实例类型、IP、可用区、启动时间、实例配置文件、SSM 最后心跳）、账号 ID。`refresh` 为 true 时先重新查询这台实例，同一条隧道两次至少隔 10 秒；凭证无效时返回 `-32004`。实例信息不放进快照 |
-| `tunnel.copySecret` | `{id}` | `{}` | 由 core 把 RDP 密码写进剪贴板（带 `org.nspasteboard.ConcealedType`，剪贴板管理工具不记历史），60 秒后剪贴板没被改过才清除。目前只有 macOS 实现，其他平台返回错误 |
-| `sshkey.generate` | `{}` | `{path, fingerprint}` | 已有密钥时直接返回 |
+| `tunnel.info` | `{id}` | `Info` | Connection info, **without the RDP password**; the UI copies it to the clipboard |
+| `tunnel.details` | `{id, refresh?}` | `DetailsView` | Contents of the "Details" window: tunnel state and settings, more instance info (instance type, IPs, Availability Zone, launch time, instance profile, last SSM heartbeat), account ID. When `refresh` is true, the instance is queried again first, at least 10 seconds apart for the same tunnel; returns `-32004` when credentials are invalid. Instance info is not part of the snapshot |
+| `tunnel.copySecret` | `{id}` | `{}` | The core writes the RDP password to the clipboard (with `org.nspasteboard.ConcealedType`, so clipboard managers don't keep it in history), and clears it after 60 seconds only if the clipboard hasn't changed. Currently implemented only on macOS; other platforms return an error |
+| `sshkey.generate` | `{}` | `{path, fingerprint}` | Returns the existing key if there is one |
 | `sshkey.rotate` | `{}` | `{path, fingerprint}` | |
-| `hostkey.preview` | `{scope, id?}` | `HostKeyView` | 列出将要从 `~/.ssh/known_hosts` 删除的记录，不改文件。`scope` 是 `tunnel`（需要 `id`，实例重装系统后用）、`all`（配置里所有实例）或 `stale`（配置里有、但实例已不存在，要扫描各 profile，较慢） |
-| `hostkey.forget` | `{scope, id?}` | `HostKeyView` | 实际删除。`all` 和 `stale` **必须先预览、让用户确认**再调用 |
-| `rdp.list` | `{id}` | `{users: [...]}` | 列出实例上的 `ssmt-` 账号（需要凭证，会在实例上跑一段只读脚本） |
-| `rdp.forget` | `{id, users: [...]}` | `{deleted: [...]}` | 删除这些账号。破坏性操作，**每次都要确认**；不是 `ssmt-` 前缀的账号直接拒绝 |
-| `config.reload` | `{}` | `{}` | 结果通过 `notify` 推送；内容没变也会回报一次 |
-| `config.path` | `{}` | `{path}` | 由界面用系统编辑器打开 |
-| `settings.set` | `{key, value}` | `{}` | `key` 是 `autoLogin`（值 `"true"`/`"false"`）或 `ui.<名字>`（界面自己的偏好，core 不解释） |
+| `hostkey.preview` | `{scope, id?}` | `HostKeyView` | Lists the records that would be removed from `~/.ssh/known_hosts`, without changing the file. `scope` is `tunnel` (requires `id`; use after an instance's OS is reinstalled), `all` (every instance in the config), or `stale` (in the config but the instance no longer exists; scans each profile, slower) |
+| `hostkey.forget` | `{scope, id?}` | `HostKeyView` | Actually removes them. For `all` and `stale`, **preview first and have the user confirm** before calling |
+| `rdp.list` | `{id}` | `{users: [...]}` | Lists the `ssmt-` accounts on the instance (needs credentials; runs a read-only script on the instance) |
+| `rdp.forget` | `{id, users: [...]}` | `{deleted: [...]}` | Deletes these accounts. Destructive, **confirm every time**; accounts without the `ssmt-` prefix are rejected outright |
+| `config.reload` | `{}` | `{}` | The result is pushed via `notify`; it reports once even if nothing changed |
+| `config.path` | `{}` | `{path}` | The UI opens it in the system editor |
+| `settings.set` | `{key, value}` | `{}` | `key` is `autoLogin` (value `"true"`/`"false"`) or `ui.<name>` (the UI's own preferences, not interpreted by the core) |
 
-## 事件（core → 界面）
+## Events (Core → UI)
 
-通知（没有 `id`）：
+Notifications (no `id`):
 
-| 方法 | 参数 | 说明 |
+| Method | Params | Description |
 |---|---|---|
-| `state.changed` | `{tunnel: TunnelStatus}` 或 `{accounts: true}` | 一条隧道的状态变了，界面据此刷新菜单；或者账号的登录状态变了（登录、连接、扫描时验证过凭证），界面重新拉取快照 |
-| `notify` | `{level, tunnel, text, action}` | 需要发系统通知的事件。`action` 是建议的按钮：`login`（重新登录）、`force-connect`（仍然尝试连接）、空串表示没有 |
-| `log` | `{level, tunnel, text}` | 不需要通知、但可以显示在日志视图里的事件 |
-| `scan.progress` | `{profile, stage, done, total, region?}` | `discovery.scan` 进行中的进度。`stage`：`auth`（验证凭证）、`regions`（列出已启用的 region）、`scan`（逐个 region 扫描，`done`/`total` 是已完成/总数，`region` 是刚完成的那个）。界面据此在扫描窗口里显示进度 |
+| `state.changed` | `{tunnel: TunnelStatus}` or `{accounts: true}` | A tunnel's state changed, and the UI refreshes the menu accordingly; or an account's sign-in status changed (credentials were verified during sign-in, connect, or scan), and the UI fetches the snapshot again |
+| `notify` | `{level, tunnel, text, action}` | An event that warrants a system notification. `action` is the suggested button: `login` (Sign In Again), `force-connect` (Connect Anyway), or an empty string for none |
+| `log` | `{level, tunnel, text}` | An event that doesn't need a notification but can be shown in a log view |
+| `scan.progress` | `{profile, stage, done, total, region?}` | Progress of an ongoing `discovery.scan`. `stage`: `auth` (checking credentials), `regions` (listing enabled regions), `scan` (scanning region by region; `done`/`total` are completed/total, `region` is the one just finished). The UI uses it to show progress in the scan window |
 
-`level` 是 `info`、`warn` 或 `error`。
+`level` is `info`, `warn`, or `error`.
 
-请求（core → 界面，需要回复）：
+Requests (core → UI, reply required):
 
-| 方法 | 参数 | 界面回复 | 说明 |
+| Method | Params | UI reply | Description |
 |---|---|---|---|
-| `confirm.request` | `{title, body}` | `{ok: bool}` | 会修改实例的操作（RDP 凭据下发）要用户确认。界面关闭或不回复视为拒绝 |
+| `confirm.request` | `{title, body}` | `{ok: bool}` | Operations that modify the instance (RDP credential provisioning) need user confirmation. The UI closing or not replying counts as a refusal |
 
-## 数据结构
+## Data Structures
 
 ```jsonc
 // Snapshot
 {
-  "accounts": [{"profile":"global","kind":"sso","allowed":true,"loggedIn":true,"accountId":"123456789012","expiresIn":"7h 后过期","inConfig":true},
-               {"profile":"legacy","kind":"static","allowed":false,"reason":"静态密钥不受支持","loggedIn":false,"inConfig":false}],
-  // inConfig：config.yaml 里用到了这个 profile。界面的账号区只显示这些，其余收进"其他 profile"；一个都没有时全部显示
-  "tunnels":  [TunnelStatus, ...],             // 配置顺序
-  "groups":   [{"profile":"global","region":"ap-northeast-1","tunnels":["<隧道标识>", ...]}],
-  "sshKey":   {"path":"~/.ssh/ssm-tunnel/id_ed25519","fingerprint":"SHA256:...","publicKey":"ssh-ed25519 AAAA... ssmt@host"},   // 还没生成时没有这个字段
-  "config":   {"path":"/Users/x/.config/ssm-tunnel/config.yaml","error":"第 18 行：..."}, // 有错时继续用上一份正确的配置
+  "accounts": [{"profile":"global","kind":"sso","allowed":true,"loggedIn":true,"accountId":"123456789012","expiresIn":"Expires in 7h","inConfig":true},
+               {"profile":"legacy","kind":"static","allowed":false,"reason":"Static keys are not supported","loggedIn":false,"inConfig":false}],
+  // inConfig: this profile is used in config.yaml. The UI's account section shows only these, and puts the rest under "Other Profiles"; if there are none, all are shown
+  "tunnels":  [TunnelStatus, ...],             // config order
+  "groups":   [{"profile":"global","region":"ap-northeast-1","tunnels":["<tunnel id>", ...]}],
+  "sshKey":   {"path":"~/.ssh/ssm-tunnel/id_ed25519","fingerprint":"SHA256:...","publicKey":"ssh-ed25519 AAAA... ssmt@host"},   // absent until the key is generated
+  "config":   {"path":"/Users/x/.config/ssm-tunnel/config.yaml","error":"line 18: ..."}, // on error, the last valid config stays in use
   "autoLogin": true,
   "plugin":   "/Applications/SSM Tunnel.app/Contents/Helpers/session-manager-plugin"
 }
 
 // TunnelStatus
 {
-  "id": "global/ap-northeast-1/i-0a1b2c3d4e5f67890:22",   // profile/region/target:remote_port，热加载用它匹配
+  "id": "global/ap-northeast-1/i-0a1b2c3d4e5f67890:22",   // profile/region/target:remote_port; hot reload matches on it
   "name": "docker-test",
   "state": "connected",       // disconnected · connecting · connected · retrying · idle · server_idle · error · no_access
-  "active": 2,                // 当前连接数
+  "active": 2,                // current number of connections
   "localPort": 23001,
   "pluginPort": 62195,
-  "reason": "",               // 结束或重试的原因（人话）
-  "lastError": "",            // 只有算错误的原因才有
-  "rdpUser": "ssmt-alice",    // 开了凭据下发、已经下发成功时
-  "rdpReady": true,           // 菜单显示"•••••••• 已就绪"，界面看不到明文
-  "lastKeyPush": "2026-11-19T13:40:11+08:00",  // 最近一次推送公钥的时间
-  "instance": {               // 实例的状态；没查过时没有这个字段。登录、连接、扫描成功时和每 5 分钟查一次
-    "gone": false,            // EC2 里已经没有这台实例（或已终止）
-    "state": "running",       // EC2 状态
-    "registered": true,       // 是否注册到了 SSM
-    "pingStatus": "Online",   // SSM 的缓存值，只是提示，不是保证
-    "agentVersion": "3.3.4793.0", "oldAgent": false,   // oldAgent：低于 3.0.222，只支持单条连接
+  "reason": "",               // reason for ending or retrying (human-readable)
+  "lastError": "",            // set only for reasons that count as errors
+  "rdpUser": "ssmt-alice",    // when credential provisioning is on and has succeeded
+  "rdpReady": true,           // the menu shows "•••••••• ready"; the UI never sees the plaintext
+  "lastKeyPush": "2026-11-19T13:40:11+08:00",  // time of the most recent public key push
+  "instance": {               // instance status; absent if never queried. Queried on successful sign-in, connect, or scan, and every 5 minutes
+    "gone": false,            // the instance no longer exists in EC2 (or is terminated)
+    "state": "running",       // EC2 state
+    "registered": true,       // whether it is registered with SSM
+    "pingStatus": "Online",   // SSM's cached value; a hint, not a guarantee
+    "agentVersion": "3.3.4793.0", "oldAgent": false,   // oldAgent: below 3.0.222, supports only a single connection
     "platform": "Ubuntu 24.04", "checkedAt": "…"
   }
 }
@@ -108,41 +110,41 @@
 ```jsonc
 // HostKeyView
 {"path":"/Users/x/.ssh/known_hosts","entries":[{"line":12,"host":"i-0a1b2c3d4e5f67890","keyType":"ssh-ed25519"}],
- "hashed":0,                          // 无法判断归属的哈希条目数，提示用户手工处理
- "skipped":{"global":"凭证无效…"},    // stale 时没能扫描的 profile
- "backup":"/Users/x/.ssh/known_hosts.ssm-tunnel-bak"}  // 实际删除后才有
+ "hashed":0,                          // number of hashed entries whose ownership can't be determined; tell the user to handle them by hand
+ "skipped":{"global":"Invalid credentials…"},    // profiles that couldn't be scanned for stale
+ "backup":"/Users/x/.ssh/known_hosts.ssm-tunnel-bak"}  // present only after an actual removal
 ```
 
 ```jsonc
-// ScanView（扫描确认框）
+// ScanView (scan confirmation dialog)
 {"scanId":"…","profile":"global",
- "regions":["ap-northeast-1","us-west-2", …],  // 实际扫描成功的 region
- "allRegions":true,                           // 扫的是账号里所有已启用的 region；false 时界面提供"扫描全部 region"
- "skipped":["me-central-1"],                  // 无权访问（SCP 禁掉、opt-in 没开通）、静默跳过的 region
- "regionNote":"",                             // 比如没有 ec2:DescribeRegions 权限、退回了默认 region 时的说明
- "newRegions":["ap-northeast-1"],             // 写入时会新记进这个 profile 的 regions
- "failed":{"eu-west-1":"…"},                  // 真正失败的 region
+ "regions":["ap-northeast-1","us-west-2", …],  // regions actually scanned successfully
+ "allRegions":true,                           // scanned every enabled region in the account; when false, the UI offers "Scan All Regions"
+ "skipped":["me-central-1"],                  // regions without access (blocked by SCP, opt-in not enabled), skipped silently
+ "regionNote":"",                             // e.g. an explanation when ec2:DescribeRegions was denied and the default region was used
+ "newRegions":["ap-northeast-1"],             // will be newly recorded into this profile's regions on write
+ "failed":{"eu-west-1":"…"},                  // regions that actually failed
  "candidates":[{"instanceId":"i-…","region":"ap-northeast-1","label":"docker test","platform":"Ubuntu 24.04",
                 "name":"docker-test","remotePort":22,"osUser":"ubuntu","localPort":23001,"writable":true}],
- "gone":["<隧道标识>"]}
+ "gone":["<tunnel id>"]}
 ```
 
-`Info` 的字段见 `internal/connectinfo`。
+For the fields of `Info`, see `internal/connectinfo`.
 
-`state` 与菜单图标的对应（4.4）：`connected` ●、`disconnected` ○、`idle` ◌ 已空闲断开、`server_idle` ◌ 服务端空闲断开（要和本地空闲断开区分显示，4.7）、`error` ⚠、`no_access` ⊗、`retrying` 显示"重试中"。隧道没在运行时，`instance` 里的问题优先显示：已不存在 > 已停止 > 未注册到 SSM（⚠）> 离线（⊘）；`oldAgent` 在任何状态下都加上 ①。
+How `state` maps to menu icons (4.4): `connected` ●, `disconnected` ○, `idle` ◌ Idle disconnected, `server_idle` ◌ Server idle disconnect (must be shown distinctly from a local idle disconnect, 4.7), `error` ⚠, `no_access` ⊗, `retrying` shows "Retrying". When a tunnel isn't running, problems in `instance` take precedence: no longer exists > stopped > not registered with SSM (⚠) > offline (⊘); `oldAgent` adds ① in any state.
 
-## 错误码
+## Error Codes
 
-| 码 | 含义 |
+| Code | Meaning |
 |---|---|
-| `-32700` | 消息无法解析 |
-| `-32601` | 未知的方法 |
-| `-32602` | 参数不对（含未定义的字段、配置里不存在的隧道标识） |
-| `-32000` | 业务错误，`message` 是给用户看的一句话 |
-| `-32001` | 还没有 `hello` |
-| `-32002` | 协议版本不一致 |
-| `-32004` | profile 的凭证无效或过期，`data.profile` 是哪个 profile；界面提示先登录，登录后重试 |
+| `-32700` | Message could not be parsed |
+| `-32601` | Unknown method |
+| `-32602` | Invalid params (including undefined fields and tunnel identities not in the config) |
+| `-32000` | Application error; `message` is a one-line sentence for the user |
+| `-32001` | No `hello` yet |
+| `-32002` | Protocol version mismatch |
+| `-32004` | The profile's credentials are invalid or expired; `data.profile` says which profile. The UI prompts the user to sign in first and retries after sign-in |
 
-## 版本规则
+## Versioning Rules
 
-协议版本是一个整数，只在**不兼容**的改动时加一（删除或改名方法、字段，改变字段含义）。新增方法、新增可选字段、新增事件不改版本；双方都必须忽略不认识的通知和结果字段。core 和界面打包在一起，正常情况下版本总是一致的。
+The protocol version is an integer, incremented only for **incompatible** changes (removing or renaming methods or fields, changing a field's meaning). Adding methods, optional fields, or events doesn't change the version; both sides must ignore notifications and result fields they don't recognize. The core and the UI are packaged together, so normally the versions always match.

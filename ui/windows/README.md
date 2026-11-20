@@ -1,6 +1,8 @@
-# Windows 界面（阶段 3）
+English | [简体中文](README.zh-CN.md)
 
-C# · WPF + 托盘图标（`NotifyIcon` / H.NotifyIcon），Toast 通知（非打包应用需注册 AUMID）。
-以子进程运行 `ssmt serve --stdio`，通过 JSON-RPC 通信（设计文档 5.4）。
+# Windows UI (Phase 3)
 
-打包：MSIX 或 MSI，三个程序都做 Authenticode 签名。
+C# · WPF + tray icon (`NotifyIcon` / H.NotifyIcon), Toast notifications (unpackaged apps must register an AUMID).
+Runs `ssmt serve --stdio` as a child process and communicates over JSON-RPC (design document 5.4).
+
+Packaging: MSIX or MSI, with all three programs Authenticode-signed.

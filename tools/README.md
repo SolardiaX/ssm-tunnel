@@ -1,25 +1,27 @@
+English | [简体中文](README.zh-CN.md)
+
 # tools
 
-设计阶段用到的脚本。测试环境通过环境变量传入：
+Scripts used during the design phase. The test environment is passed in via environment variables:
 
-| 变量 | 说明 |
+| Variable | Description |
 |---|---|
-| `SSMT_TEST_PROFILE` | `~/.aws/config` 里的 profile 名 |
-| `SSMT_TEST_REGION` | 测试实例所在 region |
-| `SSMT_TEST_INSTANCE` | 测试实例 ID（Linux，装有 `ec2-instance-connect`） |
-| `SSMT_TEST_ACCOUNT` | 账号 ID，仅 `verify-iam-policy.sh` 需要 |
+| `SSMT_TEST_PROFILE` | Profile name in `~/.aws/config` |
+| `SSMT_TEST_REGION` | Region of the test instance |
+| `SSMT_TEST_INSTANCE` | Test instance ID (Linux, with `ec2-instance-connect` installed) |
+| `SSMT_TEST_ACCOUNT` | Account ID, needed only by `verify-iam-policy.sh` |
 
-`session-manager-plugin` 的路径仍写死为 `/usr/local/bin/session-manager-plugin`。
+The path of `session-manager-plugin` is still hard-coded as `/usr/local/bin/session-manager-plugin`.
 
-| 文件 | 用途 |
+| File | Purpose |
 |---|---|
-| `fetch-plugin.sh` | 下载并校验随 app 打包的 session-manager-plugin（锁定版本、哈希、Amazon 签名），见 `third_party/session-manager-plugin/README.md` |
-| `test-linux.sh` | 在 Linux 容器里跑测试（`make test-linux`）：本机交叉编译测试二进制，容器里不需要 Go；用普通用户跑、仓库只读挂载 |
-| `gen-icon.swift` | 生成 macOS app 图标 `ui/macos/Resources/AppIcon.icns`（CoreGraphics 自己画，不用 SF Symbols）：`swift tools/gen-icon.swift ui/macos/Resources/AppIcon.icns` |
-| `gen-mockup.py` | 生成 `ssm-tunnel-mockup.html`。改界面示意稿时改这个脚本，然后：`python3 tools/gen-mockup.py docs/ssm-tunnel-mockup.html` |
-| `verify-plugin.sh` | 验证 `session-manager-plugin` 的直接启动参数、`localPortNumber=0`、`HostKeyAlias` 行为。结论已写入设计文档 4.5 / 4.6 |
-| `verify-iam-policy.sh` | 建一个只挂最小权限策略的临时 IAM 角色，跑完整流程验证策略够不够用，测完自动删除角色。结论已写入设计文档第 6 节 |
+| `fetch-plugin.sh` | Downloads and verifies the session-manager-plugin bundled with the app (pinned version, hashes, Amazon signature); see `third_party/session-manager-plugin/README.md` |
+| `test-linux.sh` | Runs the tests in a Linux container (`make test-linux`): the test binaries are cross-compiled on the host, so the container doesn't need Go; runs as a regular user with the repository mounted read-only |
+| `gen-icon.swift` | Generates the macOS app icon `ui/macos/Resources/AppIcon.icns` (drawn with CoreGraphics, no SF Symbols): `swift tools/gen-icon.swift ui/macos/Resources/AppIcon.icns` |
+| `gen-mockup.py` | Generates `ssm-tunnel-mockup.html`. To change the UI mockup, edit this script and then run: `python3 tools/gen-mockup.py docs/ssm-tunnel-mockup.html` |
+| `verify-plugin.sh` | Verifies `session-manager-plugin`'s direct-launch arguments, `localPortNumber=0`, and `HostKeyAlias` behavior. The conclusions are in 4.5 / 4.6 of the design document |
+| `verify-iam-policy.sh` | Creates a temporary IAM role with only the least-privilege policy attached, runs the full flow to check whether the policy is sufficient, and deletes the role automatically afterwards. The conclusions are in Section 6 of the design document |
 
-两个 verify 脚本都会在 AWS 上创建真实资源（IAM 角色、SSM 会话、推送 SSH 公钥），跑之前看清楚脚本内容。
-`verify-iam-policy.sh` 目前只覆盖 Linux 实例；4.11 的 `AWS-StartNonInteractiveCommand` 需要一台 Windows 实例才能验。
-设计文档里的小节编号可能随版本变动，脚本注释里引用的章节号以 `docs/ssm-tunnel-design.md` 为准。
+Both verify scripts create real resources on AWS (IAM roles, SSM sessions, SSH public key pushes); read the scripts carefully before running them.
+`verify-iam-policy.sh` currently covers only Linux instances; the `AWS-StartNonInteractiveCommand` in 4.11 needs a Windows instance to verify.
+Section numbers in the design document may change between versions; section numbers referenced in script comments follow `docs/ssm-tunnel-design.md`.
