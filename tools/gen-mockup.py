@@ -61,25 +61,26 @@ main_items = [
     I(icon='⚠', icolor='#c4320a', cols=[(0, '2 个问题', 'warn')], arrow=True),
     ('sep',),
     I(icon='✓', icolor='#1a7f37', cols=[(0, 'global', 'b'), (110, '123456789012', 'mono s')], right='7h 后过期', arrow=True),
-    I(indent=14, icon='●', icolor='#1a7f37', cols=[(0, 'docker-test', 'b'), (100, ':23001', 'mono'), (158, 'apne1 · 2 个连接', 's')], arrow=True, hl=True, id='docker'),
-    I(indent=14, icon='○', icolor='#666', cols=[(0, 'win-jump', 'b'), (100, ':23002', 'mono'), (158, 'apne1 · RDP 凭据已就绪', 's')], arrow=True),
-    I(indent=14, icon='◌', icolor='#8a6d00', cols=[(0, 'db-1', 'b'), (158, 'apne1 · 已空闲断开', 'warn')], arrow=True),
-    I(indent=14, icon='⊘', icolor='#999', cols=[(0, 'old-box', 'b'), (158, 'apne1 · 实例离线', 'dimtext')], dim=True, arrow=True),
-    I(indent=14, icon='⚠', icolor='#c4320a', cols=[(0, 'new-box', 'b'), (158, 'usw2 · 未注册到 SSM', 'err')], arrow=True),
-    I(indent=14, icon='⊗', icolor='#8c959f', cols=[(0, 'no-access', 'b'), (158, 'usw2 · 无权连接', 'dimtext')], dim=True, arrow=True),
-    I(indent=14, icon='●', icolor='#1a7f37', cols=[(0, 'old-agent', 'b'), (100, ':23006', 'mono'), (158, 'usw2 · ①', 'warn')], arrow=True),
+    ('label', '    东京 · ap-northeast-1'),
+    I(indent=14, icon='●', icolor='#1a7f37', cols=[(0, 'docker-test', 'b'), (100, ':23001', 'mono'), (158, '2 个连接', 'ok')], arrow=True, hl=True, id='docker'),
+    I(indent=14, icon='○', icolor='#666', cols=[(0, 'win-jump', 'b'), (100, ':23002', 'mono'), (158, 'RDP 凭据已就绪', 's')], arrow=True),
+    I(indent=14, icon='◌', icolor='#8a6d00', cols=[(0, 'db-1', 'b'), (158, '已空闲断开', 'warn')], arrow=True),
+    I(indent=14, icon='⊘', icolor='#999', cols=[(0, 'old-box', 'b'), (158, '实例离线', 'dimtext')], dim=True, arrow=True),
+    ('label', '    新加坡 · ap-southeast-1'),
+    I(indent=14, icon='⚠', icolor='#c4320a', cols=[(0, 'new-box', 'b'), (158, '未注册到 SSM', 'err')], arrow=True),
+    I(indent=14, icon='⊗', icolor='#8c959f', cols=[(0, 'no-access', 'b'), (158, '无权连接', 'dimtext')], dim=True, arrow=True),
+    I(indent=14, icon='●', icolor='#1a7f37', cols=[(0, 'old-agent', 'b'), (100, ':23006', 'mono'), (158, '①', 'warn')], arrow=True),
     ('sep',),
     I(icon='…', icolor='#0a64d8', cols=[(0, 'corp-sandbox', 'b'), (110, '210987654321', 'mono s')], right='扫描中…', rcls='chk', arrow=True),
     I(indent=14, icon='○', icolor='#666', cols=[(0, 'sandbox-1', 'b'), (100, ':23101', 'mono')], arrow=True),
     ('sep',),
-    I(cols=[(20, '其他 profile', '')], arrow=True),
+    I(icon='⏻', icolor='#444', cols=[(0, '全部断开', '')]),
+    I(icon='⚇', icolor='#444', cols=[(0, '其他 profile', '')], arrow=True),
+    I(icon='▤', icolor='#444', cols=[(0, 'SSH', ''), (40, '密钥 · ssh_config · known_hosts', 'dimtext')], arrow=True),
+    I(icon='⚙', icolor='#444', cols=[(0, '设置', ''), (40, '自动登录 · 登录 Mac 时启动 · 编辑配置 · 日志', 'dimtext')], arrow=True),
     ('sep',),
-    I(cols=[(20, '全部断开', '')]),
-    I(cols=[(20, 'SSH', ''), (60, '密钥 · ssh_config · known_hosts', 'dimtext')], arrow=True),
-    I(cols=[(20, '设置', ''), (60, '自动登录 · 登录 Mac 时启动 · 编辑配置 · 日志', 'dimtext')], arrow=True),
-    ('sep',),
-    I(cols=[(20, '关于 SSM Tunnel', '')]),
-    I(cols=[(20, '退出', '')], right='⌘Q'),
+    I(icon='ⓘ', icolor='#444', cols=[(0, '关于 SSM Tunnel', '')]),
+    I(icon='⏻', icolor='#444', cols=[(0, '退出', '')], right='⌘Q'),
 ]
 MX, MY, MW = 30, 52, 420
 m_svg, anc, m_h = menu(MX, MY, MW, main_items)
@@ -92,7 +93,6 @@ sub_items = [
 s_svg, anc2, s_h = menu(ax - 4, ay - 6, 150, sub_items)
 bx, by = anc2['info']
 info_items = [
-    ('label', '点击任意一项即可复制'),
     I(cols=[(0, '主机', 'k'), (110, '127.0.0.1', 'mono')], right='⧉'),
     I(cols=[(0, '端口', 'k'), (110, '23001', 'mono')], right='⧉'),
     I(cols=[(0, '用户名', 'k'), (110, 'ubuntu', 'mono')], right='⧉'),
@@ -612,7 +612,7 @@ svg text.chk {{ fill:#0a64d8; }} svg text.chk.dimtext {{ fill:#8c959f; }}
 </section>
 
 <section id="tray"><h2>2. 托盘菜单</h2>
-<p class="lead">按账号分组：账号行显示登录状态和剩余时间，下面是它的隧道；跨 region 时标 region 缩写（apne1 = ap-northeast-1）。点了登录、刷新实例列表，账号行立刻显示"登录中…"/"扫描中…"。展开的是 docker-test → 连接信息，每一项点击即可复制。</p>
+<p class="lead">按账号分组：账号行显示登录状态和剩余时间，下面是它的隧道；跨 region 时每个 region 一个小标题（东京 · ap-northeast-1）；按住 ⌥ 时隧道行变成直接连接 / 断开。点了登录、刷新实例列表，账号行立刻显示"登录中…"/"扫描中…"。展开的是 docker-test → 连接信息，每一项点击即可复制。</p>
 {tray}
 <table class="legend"><tr><td>● 已连接</td><td>○ 未连接</td><td>◌ 已空闲断开</td><td>⊘ 实例离线 / 已停止</td><td>⚠ 未注册到 SSM 或出错</td><td>① agent &lt; 3.0.222，仅单条连接</td><td>⊗ 无权连接（StartSession 被拒）</td></tr><tr><td colspan="6">会修改实例的操作（RDP 凭据下发、删账号）才弹确认</td></tr></table>
 </section>

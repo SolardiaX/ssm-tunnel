@@ -27,8 +27,10 @@ enum UI {
         return item
     }
 
+    /// 带颜色的 SF Symbol。fill 版的符号（checkmark.circle.fill 等）要给两种颜色，否则里面的对勾和底色同色，看起来就是一个实心圆点。
     static func symbol(_ name: String, _ color: NSColor) -> NSImage? {
-        let cfg = NSImage.SymbolConfiguration(pointSize: 11, weight: .regular).applying(.init(paletteColors: [color]))
+        let colors: [NSColor] = name.hasSuffix(".fill") && name.contains(".circle") ? [.white, color] : [color]
+        let cfg = NSImage.SymbolConfiguration(pointSize: 11, weight: .regular).applying(.init(paletteColors: colors))
         return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(cfg)
     }
 
@@ -54,7 +56,8 @@ enum UI {
             if i.registered == false { return (symbol("exclamationmark.triangle.fill", .systemOrange), "未注册到 SSM", .systemRed, false) }
             if let p = i.pingStatus, p != "Online" { return (symbol("slash.circle", .systemGray), "实例离线", .secondaryLabelColor, true) }
         }
-        let color: NSColor = t.state == "error" ? .systemOrange : (["idle", "server_idle"].contains(t.state) ? .systemYellow : .secondaryLabelColor)
+        let color: NSColor = t.state == "connected" ? .systemGreen
+            : t.state == "error" ? .systemOrange : (["idle", "server_idle"].contains(t.state) ? .systemYellow : .secondaryLabelColor)
         return (stateIcon(t.state), stateText(t), color, t.state == "no_access")
     }
 
@@ -91,6 +94,22 @@ enum UI {
         }
         s.addAttribute(.paragraphStyle, value: p, range: NSRange(location: 0, length: s.length))
         return s
+    }
+
+    /// 文字在给定字体下的宽度，用来按实际内容算制表位：写死的制表位遇到长名字会被挤到下一个制表位甚至折成两行。
+    static func width(_ s: String, _ font: NSFont) -> CGFloat {
+        ceil((s as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    /// 各列的制表位：每列取这一列最宽的内容再加间距。
+    static func tabs(_ columns: [[(String, NSFont)]], gap: CGFloat = 16, min: CGFloat = 60) -> [CGFloat] {
+        var x: CGFloat = 0
+        var out: [CGFloat] = []
+        for col in columns {
+            x += max(min, col.map { width($0.0, $0.1) }.max() ?? 0) + gap
+            out.append(x)
+        }
+        return out
     }
 
     static let bold = NSFont.menuFont(ofSize: 0).withWeight(.semibold)
@@ -134,13 +153,32 @@ enum UI {
         return line.count > max ? String(line.prefix(max)) + "…" : line
     }
 
-    /// region 的缩写，和 AZ ID 的前缀一致：ap-northeast-1 → apne1、us-east-2 → use2、eu-central-1 → euc1。
-    static func regionCode(_ region: String) -> String {
-        let dirs = ["northeast": "ne", "northwest": "nw", "southeast": "se", "southwest": "sw",
-                    "north": "n", "south": "s", "east": "e", "west": "w", "central": "c"]
-        let parts = region.split(separator: "-").map(String.init)
-        guard parts.count == 3, let d = dirs[parts[1]] else { return region }
-        return parts[0] + d + parts[2]
+    /// region 的中文地名（AWS 控制台的叫法，去掉"亚太地区"之类的前缀）。不认识的返回 nil。
+    static func regionName(_ region: String) -> String? {
+        [
+            "us-east-1": "弗吉尼亚北部", "us-east-2": "俄亥俄", "us-west-1": "加利福尼亚北部", "us-west-2": "俄勒冈",
+            "ca-central-1": "加拿大中部", "ca-west-1": "卡尔加里", "mx-central-1": "墨西哥", "sa-east-1": "圣保罗",
+            "eu-central-1": "法兰克福", "eu-central-2": "苏黎世", "eu-west-1": "爱尔兰", "eu-west-2": "伦敦",
+            "eu-west-3": "巴黎", "eu-south-1": "米兰", "eu-south-2": "西班牙", "eu-north-1": "斯德哥尔摩",
+            "ap-east-1": "香港", "ap-east-2": "台北", "ap-south-1": "孟买", "ap-south-2": "海得拉巴",
+            "ap-northeast-1": "东京", "ap-northeast-2": "首尔", "ap-northeast-3": "大阪",
+            "ap-southeast-1": "新加坡", "ap-southeast-2": "悉尼", "ap-southeast-3": "雅加达", "ap-southeast-4": "墨尔本",
+            "ap-southeast-5": "马来西亚", "ap-southeast-7": "泰国", "me-south-1": "巴林", "me-central-1": "阿联酋",
+            "il-central-1": "特拉维夫", "af-south-1": "开普敦", "cn-north-1": "北京", "cn-northwest-1": "宁夏",
+            "us-gov-west-1": "GovCloud 美国西部", "us-gov-east-1": "GovCloud 美国东部",
+        ][region]
+    }
+
+    /// "东京 · ap-northeast-1"；不认识的 region 只显示代码。
+    static func regionLabel(_ region: String) -> String {
+        regionName(region).map { "\($0) · \(region)" } ?? region
+    }
+
+    /// 菜单项前面的 SF Symbol 图标（macOS 26 的系统菜单普遍带图标）。
+    static func icon(_ name: String) -> NSImage? {
+        let img = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+        img?.isTemplate = true
+        return img
     }
 
     static func inform(_ title: String, _ body: String = "", style: NSAlert.Style = .informational) {

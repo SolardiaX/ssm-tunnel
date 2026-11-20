@@ -22,6 +22,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 菜单打开期间不能重建：removeAllItems 让菜单一瞬间变空，AppKit 会直接把打开的菜单关掉。
     private var menuOpen = false
     private var stateError: String?
+    /// 刚复制了东西：托盘图标短暂显示对勾。
+    private var flashIcon = false
     private var needsRebuild = false
 
     // MARK: - 启动
@@ -188,11 +190,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         log.info("菜单打开，\(menu.items.count) 项")
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["SSMT_UI_TRACE"] != nil { print("TRACE menuWillOpen \(menu === self.menu)") }
+        #endif
         menuOpen = true
     }
 
     func menuDidClose(_ menu: NSMenu) {
         log.info("菜单关闭")
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["SSMT_UI_TRACE"] != nil { print("TRACE menuDidClose \(menu === self.menu)") }
+        #endif
         menuOpen = false
         // 打开期间到达的状态变化，关闭后一次性补上；顺便刷新，下次打开时就是最新的（剩余时间等）。
         if needsRebuild { rebuild() }
@@ -202,7 +210,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateIcon() {
         let connected = snapshot?.tunnels.contains { $0.state == "connected" } ?? false
         let working = !busy.isEmpty || (snapshot?.tunnels.contains { ["connecting", "retrying"].contains($0.state) } ?? false)
-        let name = working ? "arrow.triangle.2.circlepath" : (connected ? "point.3.filled.connected.trianglepath.dotted" : "point.3.connected.trianglepath.dotted")
+        let name = flashIcon ? "checkmark.circle" : working ? "arrow.triangle.2.circlepath"
+            : (connected ? "point.3.filled.connected.trianglepath.dotted" : "point.3.connected.trianglepath.dotted")
         let img = NSImage(systemSymbolName: name, accessibilityDescription: "SSM Tunnel")
         img?.isTemplate = true
         statusItem.button?.image = img
@@ -216,6 +225,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func rebuild() {
         updateIcon()
         if menuOpen {
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["SSMT_UI_TRACE"] != nil { print("TRACE 重建推迟（菜单打开中）") }
+            #endif
             needsRebuild = true
             return
         }
@@ -250,14 +262,26 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         addAccountSections(snap)
         menu.addItem(.separator())
-        let running = snap.tunnels.contains { ["connected", "connecting", "retrying"].contains($0.state) }
-        let all = ActionItem("全部断开", running ? { [weak self] in self?.core.call("tunnel.disconnectAll", as: Empty.self) { _ in } } : nil)
-        menu.addItem(all)
-        menu.addItem(sshMenu(snap))
-        menu.addItem(settingsMenu(snap))
+        // 没有隧道在运行时不显示"全部断开"，免得一直挂着一个灰掉的项。
+        if snap.tunnels.contains(where: { ["connected", "connecting", "retrying"].contains($0.state) }) {
+            let all = ActionItem("全部断开") { [weak self] in self?.core.call("tunnel.disconnectAll", as: Empty.self) { _ in } }
+            all.image = UI.icon("bolt.horizontal.circle")
+            menu.addItem(all)
+        }
+        if let more = otherProfilesItem(snap) { menu.addItem(more) }
+        let ssh = sshMenu(snap)
+        ssh.image = UI.icon("terminal")
+        menu.addItem(ssh)
+        let settings = settingsMenu(snap)
+        settings.image = UI.icon("gearshape")
+        menu.addItem(settings)
         menu.addItem(.separator())
-        menu.addItem(ActionItem("关于 SSM Tunnel") { [weak self] in self?.about() })
-        menu.addItem(ActionItem("退出", key: "q") { NSApp.terminate(nil) })
+        let about = ActionItem("关于 SSM Tunnel") { [weak self] in self?.about() }
+        about.image = UI.icon("info.circle")
+        menu.addItem(about)
+        let quit = ActionItem("退出", key: "q") { NSApp.terminate(nil) }
+        quit.image = UI.icon("power")
+        menu.addItem(quit)
     }
 
     private func problemsItem(_ snap: Snapshot) -> NSMenuItem? {
@@ -285,18 +309,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func addAccountSections(_ snap: Snapshot) {
         let used = snap.accounts.filter { $0.inConfig == true }
         let main = used.isEmpty ? snap.accounts : used
-        let more = used.isEmpty ? [] : snap.accounts.filter { $0.inConfig != true }
         let byID = Dictionary(uniqueKeysWithValues: snap.tunnels.map { ($0.id, $0) })
         var profiles = main.map(\.profile)
         // 配置里写了、但 ~/.aws/config 里找不到的 profile：隧道照样列出，账号行说明原因。
         for g in snap.groups where !profiles.contains(g.profile) { profiles.append(g.profile) }
         for (n, name) in profiles.enumerated() {
             if n > 0 { menu.addItem(.separator()) }
-            menu.addItem(accountItem(snap.accounts.first { $0.profile == name }, name))
+            menu.addItem(accountItem(snap.accounts.first { $0.profile == name }, name, tabs: accountTabs(profiles.map { a in (a, snap.accounts.first { $0.profile == a }) })))
             let groups = snap.groups.filter { $0.profile == name }
+            // 同一个账号的隧道跨 region 时，每个 region 一个小标题（"东京 · ap-northeast-1"）；只有一个 region 时不标。
             let multiRegion = Set(groups.map(\.region)).count > 1
+            let names = groups.flatMap(\.tunnels).compactMap { byID[$0]?.name }
+            let tunnelTabs = UI.tabs([names.map { ($0, UI.bold) }, [(":00000", UI.mono)]], gap: 16, min: 80)
             for g in groups {
-                for id in g.tunnels { if let t = byID[id] { menu.addItem(tunnelItem(t, region: multiRegion ? g.region : nil)) } }
+                if multiRegion {
+                    let h = UI.header(UI.regionLabel(g.region))
+                    h.indentationLevel = 1
+                    menu.addItem(h)
+                }
+                for id in g.tunnels { if let t = byID[id] { addTunnel(t, region: g.region, tabs: tunnelTabs) } }
             }
             if groups.isEmpty, snap.accounts.first(where: { $0.profile == name })?.allowed == true {
                 let hint = ActionItem("还没有隧道：刷新实例列表") { [weak self] in self?.scan(name) }
@@ -304,18 +335,31 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 menu.addItem(hint)
             }
         }
-        if !more.isEmpty {
-            menu.addItem(.separator())
-            let item = NSMenuItem(title: "其他 profile", action: nil, keyEquivalent: "")
-            let sub = NSMenu()
-            sub.autoenablesItems = false
-            for a in more { sub.addItem(accountItem(a, a.profile)) }
-            item.submenu = sub
-            menu.addItem(item)
-        }
     }
 
-    private func accountItem(_ a: Account?, _ profile: String) -> NSMenuItem {
+    /// "其他 profile"：~/.aws/config 里有、但 config.yaml 没用到的 profile。和 SSH、设置放在同一组。
+    private func otherProfilesItem(_ snap: Snapshot) -> NSMenuItem? {
+        let used = snap.accounts.filter { $0.inConfig == true }
+        let more = used.isEmpty ? [] : snap.accounts.filter { $0.inConfig != true }
+        guard !more.isEmpty else { return nil }
+        let item = NSMenuItem(title: "其他 profile", action: nil, keyEquivalent: "")
+        item.image = UI.icon("person.2")
+        let sub = NSMenu()
+        sub.autoenablesItems = false
+        let tabs = accountTabs(more.map { ($0.profile, $0) })
+        for a in more { sub.addItem(accountItem(a, a.profile, tabs: tabs)) }
+        item.submenu = sub
+        return item
+    }
+
+    private func accountTabs(_ rows: [(String, Account?)]) -> [CGFloat] {
+        // 一个账号 ID 都没有时（都没登录过）省掉这一列，免得中间空出一大块。
+        let ids = rows.map { ($0.1?.accountId ?? "", UI.mono) }
+        let names = rows.map { ($0.0, UI.bold) }
+        return ids.allSatisfy { $0.0.isEmpty } ? UI.tabs([names], gap: 20) : UI.tabs([names, ids], gap: 20)
+    }
+
+    private func accountItem(_ a: Account?, _ profile: String, tabs: [CGFloat]) -> NSMenuItem {
         let right: String
         let mark: (String, NSColor)
         let allowed = a?.allowed ?? false
@@ -332,8 +376,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if a!.loggedIn {
             mark = ("checkmark.circle.fill", .systemGreen)
             right = a!.expiresIn ?? "已登录"
+        } else if a!.expiresIn == "已过期" {
+            mark = ("exclamationmark.circle.fill", .systemOrange)
+            right = "已过期"
         } else {
-            mark = ("xmark.circle", .systemRed)
+            // 未登录是常态（比如还没用到这个账号），不用红色；红色、橙色只留给真正需要处理的问题。
+            mark = ("circle.dashed", .secondaryLabelColor)
             right = "未登录"
         }
         let item = ActionItem("", nil)
@@ -355,15 +403,36 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if let r = a?.reason, !allowed { item.toolTip = r }
         item.image = UI.symbol(mark.0, mark.1)
-        item.attributedTitle = UI.row([
-            (profile, UI.bold, allowed ? .labelColor : .tertiaryLabelColor),
-            (a?.accountId ?? "", UI.mono, .secondaryLabelColor),
-            (right, UI.small, busy[profile] != nil ? .systemBlue : (allowed ? .secondaryLabelColor : .tertiaryLabelColor)),
-        ], tabs: [124, 230])
+        var cols: [(String, NSFont, NSColor)] = [(profile, UI.bold, allowed ? .labelColor : .tertiaryLabelColor)]
+        if tabs.count > 1 { cols.append((a?.accountId ?? "", UI.mono, .secondaryLabelColor)) }
+        cols.append((right, UI.small, busy[profile] != nil ? .systemBlue : (allowed ? .secondaryLabelColor : .tertiaryLabelColor)))
+        item.attributedTitle = UI.row(cols, tabs: tabs)
         return item
     }
 
-    private func tunnelItem(_ t: TunnelStatus, region: String?) -> NSMenuItem {
+    /// 隧道行，以及按住 ⌥ 时替换它的"连接 / 断开"快捷项（备用菜单项，紧跟在主菜单项后面）。
+    private func addTunnel(_ t: TunnelStatus, region: String, tabs: [CGFloat]) {
+        menu.addItem(tunnelItem(t, region: region, tabs: tabs))
+        let running = ["connected", "connecting", "retrying"].contains(t.state)
+        guard running || t.instance?.gone != true else { return }
+        let alt = ActionItem(running ? "断开 \(t.name)" : "连接 \(t.name)") { [weak self] in
+            if running {
+                self?.core.call("tunnel.disconnect", ["id": t.id], as: Empty.self) { _ in }
+            } else if let why = UI.offlineReason(t) {
+                guard UI.confirm("\(why)，仍然尝试连接？", "这是 SSM 的缓存状态，实例也可能其实能连。", ok: "仍然连接") else { return }
+                self?.connect(t, force: true)
+            } else {
+                self?.connect(t, force: t.state == "no_access")
+            }
+        }
+        alt.image = UI.symbol(running ? "stop.circle" : "play.circle", running ? .systemRed : .systemGreen)
+        alt.indentationLevel = 1
+        alt.isAlternate = true
+        alt.keyEquivalentModifierMask = .option
+        menu.addItem(alt)
+    }
+
+    private func tunnelItem(_ t: TunnelStatus, region: String, tabs: [CGFloat]) -> NSMenuItem {
         let item = NSMenuItem()
         let shown = UI.display(t)
         item.image = shown.icon
@@ -371,15 +440,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var status = shown.text
         if t.rdpReady == true { status = "RDP 凭据已就绪" + (status.isEmpty ? "" : " · " + status) }
         if t.instance?.oldAgent == true { status += (status.isEmpty ? "" : " · ") + "①" }
-        // 同一个账号的隧道跨 region 时才标 region，用 AZ ID 那样的缩写（apne1、apse1）。
-        if let region { status = UI.regionCode(region) + (status.isEmpty ? "" : " · " + status) }
         let healthy = ["connected", "disconnected"].contains(t.state) && !shown.dim && shown.text == UI.stateText(t)
         item.attributedTitle = UI.row([
             (t.name, UI.bold, shown.dim ? .tertiaryLabelColor : .labelColor),
             (healthy ? ":\(t.localPort)" : "", UI.mono, .labelColor),
             (status, UI.small, shown.color),
-        ], tabs: [110, 168])
-        var tip = [infos[t.id]?.target, region].compactMap { $0 }.joined(separator: " · ")
+        ], tabs: tabs)
+        var tip = [infos[t.id]?.target, UI.regionLabel(region)].compactMap { $0 }.joined(separator: " · ")
+        tip += "\n按住 ⌥ 可以直接\(["connected", "connecting", "retrying"].contains(t.state) ? "断开" : "连接")"
         if t.instance?.oldAgent == true { tip += "\n① SSM Agent 低于 3.0.222，同时只支持一条连接" }
         if let err = t.lastError, !err.isEmpty { tip += "\n" + err }
         item.toolTip = tip.isEmpty ? nil : tip
@@ -426,6 +494,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// 连接信息：每一项点击即可复制（4.10.1）。全部来自 core 校验过的配置，只复制、不执行。
+    /// 命令行太长，只放"复制 SSH 命令"这样的操作，完整命令在 tooltip 里，不把菜单撑宽。
     private func infoMenuItem(_ t: TunnelStatus) -> NSMenuItem {
         let item = NSMenuItem(title: "连接信息", action: nil, keyEquivalent: "")
         let sub = NSMenu()
@@ -435,19 +504,41 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.submenu = sub
             return item
         }
-        sub.addItem(UI.header("点击任意一项即可复制"))
-        for it in info.items {
-            let row = ActionItem("") { UI.copy(it.value) }
+        let commands = ["ssh_command": "复制 SSH 命令", "scp_command": "复制 scp 命令"]
+        let labelTab = UI.tabs([info.items.filter { commands[$0.key] == nil }.map { ($0.label, NSFont.menuFont(ofSize: 0)) }], gap: 16, min: 40)
+        for it in info.items where commands[it.key] == nil {
+            let row = ActionItem("") { [weak self] in self?.copied(it.value) }
+            row.image = UI.icon("doc.on.doc")
             row.attributedTitle = UI.row([(it.label, NSFont.menuFont(ofSize: 0), .secondaryLabelColor),
-                                          (it.value, UI.mono, .labelColor)], tabs: [100])
-            if let n = it.note { row.toolTip = n }
+                                          (it.value, UI.mono, .labelColor)], tabs: labelTab)
+            row.toolTip = (it.note.map { $0 + "\n" } ?? "") + "点击复制"
             sub.addItem(row)
         }
-        if let remark = info.remark { sub.addItem(UI.header(remark)) }
+        if let remark = info.remark { sub.addItem(UI.header(UI.short(remark, 36))) }
         sub.addItem(.separator())
-        sub.addItem(ActionItem("复制全部") { UI.copy(Self.infoText(info)) })
+        for it in info.items {
+            guard let title = commands[it.key] else { continue }
+            let row = ActionItem(title) { [weak self] in self?.copied(it.value) }
+            row.image = UI.icon("terminal")
+            row.toolTip = it.value
+            sub.addItem(row)
+        }
+        let all = ActionItem("复制全部") { [weak self] in self?.copied(Self.infoText(info)) }
+        all.image = UI.icon("doc.on.clipboard")
+        sub.addItem(all)
         item.submenu = sub
         return item
+    }
+
+    /// 复制并给一点反馈：菜单点完就关了，托盘图标短暂变成对勾。
+    private func copied(_ s: String) {
+        UI.copy(s)
+        flashIcon = true
+        updateIcon()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            self?.flashIcon = false
+            self?.updateIcon()
+        }
     }
 
     static func infoText(_ info: ConnectInfo) -> String {

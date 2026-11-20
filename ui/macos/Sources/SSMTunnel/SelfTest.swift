@@ -80,8 +80,9 @@ final class UISelfTest {
             self.check(self.app.menu.items.contains { self.title($0) == "退出" }, "菜单有退出")
             if let info = self.tunnelItem()?.submenu?.items.first(where: { self.title($0) == "连接信息" })?.submenu {
                 self.check(info.items.contains { self.title($0).contains("127.0.0.1") }, "连接信息里有 127.0.0.1")
-                self.check(info.items.contains { self.title($0).hasPrefix("SSH 命令") && self.title($0).contains("HashKnownHosts=no") },
-                           "SSH 命令带 HashKnownHosts=no")
+                let cmd = info.items.first { self.title($0) == "复制 SSH 命令" }
+                self.check(cmd?.toolTip?.contains("HashKnownHosts=no") ?? false, "\"复制 SSH 命令\"的完整命令（tooltip）带 HashKnownHosts=no")
+                self.check(!info.items.contains { self.title($0).contains("ssh -p") }, "连接信息里不直接显示长命令，不把菜单撑宽")
             } else {
                 self.check(false, "隧道子菜单里有连接信息")
             }
@@ -94,36 +95,37 @@ final class UISelfTest {
     func runShot() {
         let env = ProcessInfo.processInfo.environment
         let out = env["SSMT_UI_SHOT"] ?? "/tmp/ssmt-shot.png"
-        // SSMT_UI_SHOT_LOGIN=<profile>：先登录（只验身份，凭证有效时不开浏览器），截登录后的样子。
-        if let p = env["SSMT_UI_SHOT_LOGIN"], !p.isEmpty, app.snapshot?.accounts.first(where: { $0.profile == p })?.loggedIn != true {
-            wait(30, "快照", { self.app.snapshot != nil }) { _ in
-                self.app.core.call("profile.login", ["profile": p], as: [String: String].self) { _ in }
-                self.wait(30, "登录", { self.app.snapshot?.accounts.first { $0.profile == p }?.loggedIn == true }) { ok in
-                    if !ok { self.log("登录没有成功") ; exit(1) }
-                    self.runShot()
-                }
-            }
-            return
-        }
-        wait(30, "快照", { self.app.snapshot != nil && self.app.infos.count == (self.app.snapshot?.tunnels.count ?? -1) }) { _ in
+        // 要截登录后的样子：用临时 HOME，在 state.json 里打开自动登录（静默续期，绝不会打开浏览器）。
+        // 不在测试里调 profile.login：凭证过期时它会打开浏览器走 SSO 授权。
+        let logged = env["SSMT_UI_SHOT_LOGGEDIN"] ?? "" // 等这个 profile 静默登录完成再截
+        wait(40, "快照", { self.app.snapshot != nil && self.app.infos.count == (self.app.snapshot?.tunnels.count ?? -1)
+            && (logged.isEmpty || self.app.snapshot?.accounts.first { $0.profile == logged }?.loggedIn == true) }) { _ in
             self.dump(self.app.menu)
             var menu = self.app.menu
-            if let sub = env["SSMT_UI_SHOT_SUB"], !sub.isEmpty, let m = menu.items.first(where: { self.title($0).hasPrefix(sub) })?.submenu { menu = m }
-            let t = Timer(timeInterval: 1.5, repeats: false) { _ in
-                let p = Process()
-                p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-                // 截菜单自己的窗口：屏幕可能不止一块，全屏截图不一定截得到。
-                let wins = NSApp.windows.filter { $0.isVisible && $0.className.contains("Menu") }
-                for w in NSApp.windows { self.log("窗口 \(w.className) \(w.frame) visible=\(w.isVisible)") }
-                p.arguments = wins.isEmpty ? ["-x", out] : ["-x", "-o", "-l", String(wins.last!.windowNumber), out]
-                try? p.run(); p.waitUntilExit()
-                self.log("截图 \(out)")
-                exit(0)
+            // SSMT_UI_SHOT_SUB 可以是"docker-test/连接信息"这样的多级路径
+            for part in (env["SSMT_UI_SHOT_SUB"] ?? "").split(separator: "/").map(String.init) where !part.isEmpty {
+                if let m = menu.items.first(where: { self.title($0).hasPrefix(part) })?.submenu { menu = m }
             }
-            RunLoop.main.add(t, forMode: .eventTracking)
-            let screen = NSScreen.main!.visibleFrame
-            menu.popUp(positioning: nil, at: NSPoint(x: screen.minX + 20, y: screen.maxY - 4), in: nil)
+            self.shoot(menu, out) { exit(0) }
         }
+    }
+
+    /// 在屏幕左上角弹出菜单，只截菜单自己的窗口（不截整个屏幕），然后关掉菜单继续。
+    func shoot(_ menu: NSMenu, _ out: String, then: @escaping () -> Void) {
+        let t = Timer(timeInterval: 1.5, repeats: false) { _ in
+            let wins = NSApp.windows.filter { $0.isVisible && $0.className.contains("Menu") }
+            guard let w = wins.last else { self.log("没找到菜单窗口，不截图"); menu.cancelTracking(); return }
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            p.arguments = ["-x", "-o", "-l", String(w.windowNumber), out]
+            try? p.run(); p.waitUntilExit()
+            self.log("截图 \(out)（screencapture 退出码 \(p.terminationStatus)）")
+            menu.cancelTracking()
+        }
+        RunLoop.main.add(t, forMode: .eventTracking)
+        let screen = NSScreen.main!.visibleFrame
+        menu.popUp(positioning: nil, at: NSPoint(x: screen.minX + 20, y: screen.maxY - 4), in: nil)
+        DispatchQueue.main.async(execute: then)
     }
 
     func shootWindow(_ w: NSWindow, _ out: String) {
@@ -241,6 +243,13 @@ final class UISelfTest {
             self.check(ok, "状态变成 connected（\(self.status()?.state ?? "?") \(self.status()?.lastError ?? "")）")
             guard ok else { return self.finish() }
             self.check(self.tunnelItem().map { self.title($0).contains("已连接") } ?? false, "菜单行显示\"已连接\"")
+            // 按住 ⌥ 时替换隧道行的快捷项：紧跟在隧道行后面，标为备用项。
+            if let i = self.app.menu.items.firstIndex(where: { self.title($0).hasPrefix(self.tunnel + " |") }), i + 1 < self.app.menu.items.count {
+                let alt = self.app.menu.items[i + 1]
+                self.check(alt.isAlternate && alt.keyEquivalentModifierMask == .option && self.title(alt) == "断开 \(self.tunnel)",
+                           "按住 ⌥ 的快捷项：\(self.title(alt))")
+            }
+            if let out = ProcessInfo.processInfo.environment["SSMT_UI_SHOT_CONNECTED"], !out.isEmpty { self.shoot(self.app.menu, out, then: self.sshThrough); return }
             self.check(self.tunnelItem()?.submenu?.items.first.map { self.title($0) == "断开" } ?? false, "子菜单第一项变成\"断开\"")
             let acct = self.app.menu.items.first { self.title($0).hasPrefix("global |") }.map(self.title) ?? ""
             self.check(acct.contains("过期") || acct.contains("已登录"), "连接成功后账号行显示已登录：\(acct)")
