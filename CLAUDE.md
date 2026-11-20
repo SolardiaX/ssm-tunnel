@@ -1,0 +1,55 @@
+# CLAUDE.md
+
+Guidance for AI coding agents working in this repository.
+
+## Project
+
+- Go core `ssmt` (`cmd/ssmt`, `internal/`) plus a native Swift macOS tray app (`ui/macos`).
+- The UI spawns `ssmt serve --stdio` and talks JSON-RPC 2.0 (`docs/rpc-protocol.md`). The core is the only writer of the config file.
+- Design: `docs/ssm-tunnel-design.md`. Code comments cite its section numbers (e.g. "4.4"); keep numbering stable.
+- Module path is `ssm-tunnel` (do not change). The planned public repo has not been created yet.
+
+## Git
+
+- Commit locally; **never push** unless explicitly asked.
+- Commit messages are **English only**: imperative subject ≤ 72 chars, optional body wrapped at 72.
+- Author: `SolardiaX <solardiax@icloud.com>`.
+
+## Language and i18n
+
+- All code, comments, identifiers, log lines, CLI output and error strings are **English**.
+- The core never sends user-facing prose to the UI. It sends a stable message key plus arguments,
+  e.g. `{"key":"tunnel.idle_closed","args":{"min":30}}` (catalog: `internal/msg`).
+  - Add a key to `internal/msg` (English template) **and** to both UI catalogs.
+  - Keys are part of the RPC protocol: never rename or repurpose one; add a new key instead. List them in `docs/rpc-protocol.md`.
+  - Free-form detail (AWS SDK errors etc.) goes into an arg such as `error` and is shown untranslated.
+- The macOS UI ships English (development language, fallback) and Simplified Chinese
+  (`ui/macos/Resources/{en,zh-Hans}.lproj`). Language defaults to the system and can be overridden in Settings.
+  Every user-visible string goes through `L()`; never hard-code UI text.
+- Docs are bilingual: `name.md` (English, primary) and `name.zh-CN.md` (Simplified Chinese) with a language switch
+  line at the top. Change both in the same commit; keep headings and section numbers 1:1.
+- `tools/gen-mockup.py` generates `docs/ssm-tunnel-mockup*.html`; keep the mockup in sync with the real UI and regenerate after UI changes.
+- Use inclusive language (allowlist/denylist, primary/replica).
+
+## Publishing hygiene
+
+- Publishable files must not contain Amazon-internal references or real personal/account data
+  (real usernames, AWS account IDs, instance IDs, profile names). Use obvious placeholders such as
+  `123456789012`, `i-0123456789abcdef0`, `dev`, `prod`.
+- `INTERNAL-ONLY-do-not-publish.md` is git-ignored; never commit it.
+
+## Build and test
+
+```sh
+make build lint test        # gofmt + go vet, go test -race ./...
+make macos-app              # build/SSM Tunnel.app (needs Xcode)
+```
+
+- Smoke tests of `ssmt` subcommands run with a temporary `HOME` so they never touch the real `~/.ssh` or config.
+- GUI self-tests (`SSMT_UI_SELFTEST`, DEBUG builds) must not trigger interactive sign-in (no browser SSO) and
+  screenshots capture only the app's own windows, never the full screen.
+- Never print secrets (plugin `TokenValue`, RDP passwords); use `pgrep -l`, not `pgrep -fl`.
+
+## AWS safety
+
+- Prefer read-only calls. Never modify or delete AWS resources unless the user explicitly asks; treat unknown accounts as production.
