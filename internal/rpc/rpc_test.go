@@ -161,3 +161,29 @@ func TestServeReturnsOnEOF(t *testing.T) {
 		t.Fatal("Call 挂住了")
 	}
 }
+
+// 管道关闭时，进行中的请求要被取消（比如等浏览器授权的 SSO 登录），Serve 不能一直等它们自己超时。
+func TestServeCancelsInFlightOnEOF(t *testing.T) {
+	r, w := io.Pipe()
+	srv := NewConn(r, io.Discard, nil)
+	started := make(chan struct{})
+	srv.Handle("slow", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		close(started)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Minute):
+			return nil, errors.New("没有被取消")
+		}
+	})
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(context.Background()) }()
+	w.Write([]byte(`{"jsonrpc":"2.0","id":"1","method":"slow"}` + "\n"))
+	<-started
+	w.Close()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("管道关闭后 Serve 还在等进行中的请求")
+	}
+}

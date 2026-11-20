@@ -153,6 +153,10 @@ func (c *Conn) Serve(ctx context.Context) error {
 	}()
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	// 界面关掉管道后，进行中的请求（比如等浏览器授权的 SSO 登录）立即取消，而不是让 core 一直等到它们自己超时。
+	// defer 后进先出：先取消，再等 handler 收尾。
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	for {
 		line, err := c.readLine()
 		if errors.Is(err, io.EOF) {
