@@ -191,7 +191,7 @@ pre.copy { margin: 0; padding: 12px 14px; border-radius: 10px; background: var(-
 <header>
 <p class="switch"><a href="ssm-tunnel-mockup.html">English</a> | 简体中文</p>
 <h1>SSM Tunnel · macOS 菜单栏界面示意稿</h1>
-<p class="intro">macOS 菜单栏 app 的示意稿，由 <code>tools/gen-mockup.py</code> 根据 app 自己的字符串表和构建菜单的代码生成，所以文字、顺序、图标和颜色都与实现一致。所有 profile、账号 ID、实例 ID 和名字都是虚构的。鼠标悬停在菜单行上可以看到 tooltip。设计见 <a href="ssm-tunnel-design.zh-CN.md">ssm-tunnel-design.zh-CN.md</a> 4.4。</p>
+<p class="intro">macOS 菜单栏 app 的示意稿，由 <code>go run ./tools/genmockup</code> 根据 app 自己的字符串表和构建菜单的代码生成，所以文字、顺序、图标和颜色都与实现一致。所有 profile、账号 ID、实例 ID 和名字都是虚构的。鼠标悬停在菜单行上可以看到 tooltip。设计见 <a href="ssm-tunnel-design.zh-CN.md">ssm-tunnel-design.zh-CN.md</a> 4.4。</p>
 <nav><a href="#menu">菜单</a><a href="#alt">⌥ 替换项</a><a href="#states">隧道状态</a><a href="#accounts">账号行</a><a href="#submenus">子菜单</a><a href="#states2">其他菜单状态</a><a href="#scan">实例发现</a><a href="#details">详情</a><a href="#about">关于</a><a href="#notify">通知</a><a href="#copy">复制全部</a></nav>
 </header>
 <main>
@@ -248,6 +248,6 @@ scp 命令      scp -P 23001 -i ~/.ssh/ssm-tunnel/id_ed25519 -o HostKeyAlias=i-0
 RDP 用户名  ssmt-dev
 </pre></div></div></section>
 </main>
-<footer>生成的文件；改 tools/gen-mockup.py 后运行 <code>python3 tools/gen-mockup.py</code>。</footer>
+<footer>生成的文件；修改 tools/genmockup 后运行 <code>go run ./tools/genmockup</code>。</footer>
 </body>
 </html>

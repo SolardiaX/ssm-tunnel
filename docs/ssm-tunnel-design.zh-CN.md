@@ -267,7 +267,7 @@ SSH ▸（密钥：指纹 · 复制公钥 · 轮换… · 打开密钥目录 │
 退出 ⌘Q
 ```
 
-这个菜单、各个子菜单、窗口和通知的效果图见 [`ssm-tunnel-mockup.zh-CN.html`](ssm-tunnel-mockup.zh-CN.html)（由 `tools/gen-mockup.py` 根据 app 的字符串表生成）。
+这个菜单、各个子菜单、窗口和通知的效果图见 [`ssm-tunnel-mockup.zh-CN.html`](ssm-tunnel-mockup.zh-CN.html)（由 `go run ./tools/genmockup` 根据 app 的字符串表生成）。
 
 菜单按账号分组：账号行显示登录状态、账号 ID 和剩余时间，下面直接列出它的隧道。同一个账号的隧道跨 region 时，每个 region 一个小标题（"东京 · ap-northeast-1"，地名取 AWS 控制台的叫法，不认识的 region 只显示代码），只有一个 region 时不标。只显示 `config.yaml` 里用到的 profile，其余收进"其他 profile"，子菜单相同（见 4.2）；配置里一个 profile 都没有时（新用户）全部显示。配置里有、但还没有隧道的 profile 下面有一行"还没有隧道：刷新实例列表"，点它开始实例发现。还没有任何账号有账号 ID 时，去掉账号 ID 这一列。菜单行只放最常用的信息：名字、本地端口（`:23001`，只有正常的已连接 / 未连接隧道才显示；完整地址在"连接信息"里）、状态；实例 ID 和完整的错误信息在 tooltip 和"详情…"里。长文字（自检警告、不可用的原因）在菜单里截成一行，完整内容放 tooltip 或弹窗，不把菜单撑宽。
 

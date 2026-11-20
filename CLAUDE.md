@@ -33,7 +33,7 @@ Guidance for AI coding agents working in this repository.
   line at the top. Change both in the same commit; keep headings and section numbers 1:1.
 - `README.md` / `README.zh-CN.md` screenshots come from `tools/readme-shots.sh` (made-up demo data, menu window only);
   rerun it after visible menu changes.
-- `tools/gen-mockup.py` generates `docs/ssm-tunnel-mockup*.html`; keep the mockup in sync with the real UI and regenerate after UI changes.
+- `go run ./tools/genmockup` generates `docs/ssm-tunnel-mockup*.html`; keep the mockup in sync with the real UI and regenerate after UI changes.
 - Use inclusive language (allowlist/denylist, primary/replica).
 
 ## License
@@ -43,8 +43,13 @@ Guidance for AI coding agents working in this repository.
   are fine; ask before adding anything copyleft (GPL, LGPL, AGPL, MPL, EPL) or without a license.
 - **Don't publish release builds that bundle session-manager-plugin** until redistribution under the AWS Customer
   Agreement is confirmed (its NOTICE calls the binary "AWS Content"; design doc section 10). Local and CI builds are fine.
-- Binary distributions ship the licenses of everything linked in: `tools/gen-notices.py` (run by `build-app.sh`)
+- Binary distributions ship the licenses of everything linked in: `tools/gennotices` (run by `build-app.sh`)
   collects them for the Go modules; session-manager-plugin's own files are copied alongside.
+
+## Tools
+
+- Tools under `tools/` are Go programs (`go run ./tools/<name>`) using the standard library only, or shell scripts.
+  No Python. They live in the main module but are never linked into `ssmt`, so they don't affect its dependencies.
 
 ## Publishing hygiene
 

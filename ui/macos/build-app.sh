@@ -62,7 +62,7 @@ if [[ ! -x "$PLUGIN" ]]; then
   [[ -n "$PLUGIN" ]] && echo "Note: no pinned plugin in third_party; this dev build uses the locally installed $PLUGIN"
 fi
 if [[ -n "$PLUGIN" ]]; then
-  cp "$(python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$PLUGIN")" "$APP/Contents/Helpers/session-manager-plugin"
+  cp "$(realpath "$PLUGIN")" "$APP/Contents/Helpers/session-manager-plugin"
   # License files go in Resources: Helpers may only hold executable code, and plain files there break the code signature seal.
   for f in NOTICE LICENSE THIRD-PARTY; do
     [[ -f "$(dirname "$PLUGIN")/$f" ]] && cp "$(dirname "$PLUGIN")/$f" "$APP/Contents/Resources/session-manager-plugin/$f" || true
@@ -75,8 +75,8 @@ fi
 # them with binaries). The Swift UI has no third-party dependencies.
 mkdir -p "$APP/Contents/Resources/Licenses"
 cp "$ROOT/LICENSE" "$ROOT/NOTICE" "$APP/Contents/Resources/Licenses/"
-python3 -I "$ROOT/tools/gen-notices.py" > "$APP/Contents/Resources/Licenses/THIRD-PARTY-NOTICES.txt"
-python3 -I "$ROOT/tools/gen-notices.py" --json > "$APP/Contents/Resources/Licenses/components.json"  # About > Licenses
+(cd "$ROOT" && go run ./tools/gennotices) > "$APP/Contents/Resources/Licenses/THIRD-PARTY-NOTICES.txt"
+(cd "$ROOT" && go run ./tools/gennotices --json) > "$APP/Contents/Resources/Licenses/components.json"  # About > Licenses
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
