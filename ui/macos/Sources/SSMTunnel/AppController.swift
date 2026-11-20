@@ -20,7 +20,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var scanWindow: ScanWindowController?
     private var quitting = false
     /// 菜单打开期间不能重建：removeAllItems 让菜单一瞬间变空，AppKit 会直接把打开的菜单关掉。
-    private var menuOpen = false
+    /// 不靠 menuWillOpen / menuDidClose 配对记标志：实测会收到没有配对的 menuWillOpen，标志卡在"打开"，
+    /// 之后的重建全被推迟，菜单一直停在旧状态。改为直接看主线程是否在菜单跟踪模式里。
+    private var menuOpen: Bool { simulatedMenuOpen || RunLoop.current.currentMode == .eventTracking }
+    /// 测试驱动用：模拟菜单打开（真实打开时由跟踪模式判断）。
+    var simulatedMenuOpen = false
+    private var flushScheduled = false
     private var stateError: String?
     /// 刚复制了东西：托盘图标短暂显示对勾。
     private var flashIcon = false
@@ -121,6 +126,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 snap.tunnels[i] = t
                 snapshot = snap
                 rebuild()
+                refreshDetailWindows()
             }
         case "scan.progress":
             if let p = try? JSONDecoder().decode(ScanProgress.self, from: data), let wc = scanWindow, wc.model.profile == p.profile {
@@ -175,6 +181,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.snapshot = s.state
             self.selfCheck = s.selfCheck
             self.rebuild()
+            self.refreshDetailWindows()
             // 连接信息取回后要重建菜单，否则"连接信息"子菜单会一直显示"加载中…"。
             let group = DispatchGroup()
             for t in s.state.tunnels {
@@ -193,7 +200,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #if DEBUG
         if ProcessInfo.processInfo.environment["SSMT_UI_TRACE"] != nil { print("TRACE menuWillOpen \(menu === self.menu)") }
         #endif
-        menuOpen = true
     }
 
     func menuDidClose(_ menu: NSMenu) {
@@ -201,7 +207,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #if DEBUG
         if ProcessInfo.processInfo.environment["SSMT_UI_TRACE"] != nil { print("TRACE menuDidClose \(menu === self.menu)") }
         #endif
-        menuOpen = false
         // 打开期间到达的状态变化，关闭后一次性补上；顺便刷新，下次打开时就是最新的（剩余时间等）。
         if needsRebuild { rebuild() }
         refresh()
@@ -222,6 +227,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - 菜单
 
+    /// 推迟的重建在主线程回到默认模式（菜单关掉）后补上，不依赖 menuDidClose 一定会被调用。
+    private func scheduleFlush() {
+        guard !flushScheduled else { return }
+        flushScheduled = true
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            guard let self else { return }
+            self.flushScheduled = false
+            if self.needsRebuild && !self.menuOpen { self.rebuild() }
+        }
+    }
+
     private func rebuild() {
         updateIcon()
         if menuOpen {
@@ -229,6 +245,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if ProcessInfo.processInfo.environment["SSMT_UI_TRACE"] != nil { print("TRACE 重建推迟（菜单打开中）") }
             #endif
             needsRebuild = true
+            scheduleFlush()
             return
         }
         needsRebuild = false
@@ -613,7 +630,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sub.addItem(.separator())
         sub.addItem(ActionItem("编辑配置", key: "e") { [weak self] in self?.editConfig() })
         sub.addItem(ActionItem("重新加载配置", key: "r") { [weak self] in self?.core.call("config.reload", as: Empty.self) { _ in } })
-        sub.addItem(ActionItem("打开日志目录") { NSWorkspace.shared.open(CoreClient.logDir) })
+        // "打开日志目录"在"关于"里，和"复制诊断信息"放在一起；core 出错时菜单顶部也会直接给出。
         item.submenu = sub
         return item
     }
@@ -687,27 +704,77 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func details(_ t: TunnelStatus) {
-        let info = infos[t.id]
-        var lines = ["实例 ID  \(info?.target ?? "")", "Region   \(info?.region ?? "")", "Profile  \(info?.profile ?? "")",
-                     "状态     \(UI.stateText(t).isEmpty ? t.state : UI.stateText(t))"]
-        if let i = t.instance {
-            if let p = i.platform, !p.trimmingCharacters(in: .whitespaces).isEmpty { lines.append("平台     \(p)") }
-            if let a = i.agentVersion, !a.isEmpty { lines.append("Agent    \(a)\(i.oldAgent == true ? "（低于 3.0.222，只支持单条连接）" : "")") }
-            lines.append("SSM      \(i.gone == true ? "实例已不存在" : (i.registered == true ? (i.pingStatus ?? "") : "未注册"))\(i.state.map { " · EC2 \($0)" } ?? "")")
+    /// 打开着的详情窗口，按隧道标识。状态变化时刷新内容。
+    private var detailWindows: [String: DetailsWindowController] = [:]
+
+    func details(_ t: TunnelStatus) {
+        if let wc = detailWindows[t.id] {
+            NSApp.activate(ignoringOtherApps: true)
+            wc.showWindow(nil)
+            return
         }
-        if let k = t.lastKeyPush, let d = ISO8601DateFormatter().date(from: k) {
-            lines.append("最近一次推送公钥  \(DateFormatter.localizedString(from: d, dateStyle: .short, timeStyle: .medium))")
+        // 先用缓存打开（不调 AWS），再在后台刷新一次实例信息（core 那边有频率限制）。
+        core.call("tunnel.details", ["id": t.id, "refresh": false], as: DetailsView.self) { [weak self] r in
+            guard let self else { return }
+            guard case .success(let v) = r else {
+                if case .failure(let e) = r { UI.inform("读取详情失败", e.localizedDescription, style: .warning) }
+                return
+            }
+            let model = DetailsModel(v)
+            model.onRefresh = { [weak self, weak model] in
+                guard let model else { return }
+                self?.loadDetails(model, refresh: true)
+            }
+            model.onToggle = { [weak self, weak model] in
+                guard let self, let model else { return }
+                let cur = model.view.tunnel
+                if ["connected", "connecting", "retrying"].contains(cur.state) {
+                    self.core.call("tunnel.disconnect", ["id": cur.id], as: Empty.self) { _ in }
+                } else if let why = UI.offlineReason(cur) {
+                    // 和菜单里一样：PingStatus 是缓存值，提醒一下但允许仍然尝试（4.5）。
+                    guard UI.confirm("\(why)，仍然尝试连接？", "这是 SSM 的缓存状态，实例也可能其实能连。", ok: "仍然连接") else { return }
+                    self.connect(cur, force: true)
+                } else {
+                    self.connect(cur, force: cur.state == "no_access")
+                }
+            }
+            model.onCopyInfo = { [weak self, weak model] in
+                guard let self, let model, let info = self.infos[model.id] else { return }
+                self.copied(Self.infoText(info))
+            }
+            model.onForgetHostKey = { [weak self, weak model] in
+                guard let model else { return }
+                self?.forgetHostKey(model.view.tunnel)
+            }
+            let wc = DetailsWindowController(model: model)
+            wc.onClose = { [weak self] in self?.detailWindows[t.id] = nil }
+            self.detailWindows[t.id] = wc
+            NSApp.activate(ignoringOtherApps: true)
+            wc.showWindow(nil)
+            self.loadDetails(model, refresh: true)
         }
-        if let r = t.reason, !r.isEmpty { lines.append("原因     \(r)") }
-        if let e = t.lastError, !e.isEmpty { lines.append("最近一次错误\n\(e)") }
-        for w in info?.warnings ?? [] { lines.append("注意：\(w)") }
-        if info?.kind == "ssh" {
-            // 清除主机密钥记录用得少，放在详情里（实例重装系统后主机密钥会变，4.6）。
-            if UI.confirm(t.name, lines.joined(separator: "\n"), ok: "好", other: "清除主机密钥记录") == false { forgetHostKey(t) }
-        } else {
-            UI.inform(t.name, lines.joined(separator: "\n"))
+    }
+
+    private func loadDetails(_ model: DetailsModel, refresh: Bool) {
+        if refresh { model.refreshing = true }
+        core.call("tunnel.details", ["id": model.id, "refresh": refresh], as: DetailsView.self) { [weak model] r in
+            guard let model else { return }
+            if refresh { model.refreshing = false }
+            switch r {
+            case .success(let v):
+                model.view = v
+                model.error = nil
+            case .failure(let e as RPCError) where e.code == CoreClient.needsLogin:
+                model.error = "凭证无效或已过期，登录后才能刷新实例信息"
+            case .failure(let e):
+                model.error = "刷新失败：\(UI.short(e.localizedDescription, 60))"
+            }
         }
+    }
+
+    /// 状态变化后更新打开着的详情窗口（只读缓存，不调 AWS）。
+    private func refreshDetailWindows() {
+        for wc in detailWindows.values { loadDetails(wc.model, refresh: false) }
     }
 
     private func forgetHostKey(_ t: TunnelStatus) {

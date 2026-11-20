@@ -65,6 +65,7 @@ final class UISelfTest {
         if tunnel == "@shot" { return runShot() }
         if tunnel == "@scan" { return runScan() }
         if tunnel == "@about" { return runAbout() }
+        if tunnel == "@details" { return runDetails() }
         log("== 等菜单加载")
         wait(30, "菜单加载", { self.tunnelItem() != nil && self.app.infos.count == (self.app.snapshot?.tunnels.count ?? -1) }) { ok in
             self.check(ok, "菜单里出现了隧道 \(self.tunnel)，连接信息已加载")
@@ -164,6 +165,34 @@ final class UISelfTest {
         }
     }
 
+    /// 详情窗口：能打开，显示实例 ID、本地地址；刷新失败时给出原因而不是卡住；截窗口自己的图。
+    func runDetails() {
+        let name = ProcessInfo.processInfo.environment["SSMT_UI_DETAILS"] ?? "docker-test"
+        wait(40, "快照", { self.app.snapshot != nil && self.app.infos.count == (self.app.snapshot?.tunnels.count ?? -1) }) { _ in
+            guard let t = self.app.snapshot?.tunnels.first(where: { $0.name == name }) else {
+                self.check(false, "配置里有隧道 \(name)")
+                return self.finish()
+            }
+            self.check(self.app.menu.items.first { self.title($0) == "设置" }?.submenu?.items.contains { self.title($0) == "打开日志目录" } == false,
+                       "设置菜单里不再有\"打开日志目录\"")
+            self.app.details(t)
+            self.wait(20, "详情窗口", { NSApp.windows.contains { $0.title == "\(name) · 详情" && $0.isVisible } }) { ok in
+                self.check(ok, "打开了详情窗口")
+                // 等后台刷新结束（成功或失败都行）
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                    if let w = NSApp.windows.first(where: { $0.title == "\(name) · 详情" }) {
+                        if let out = ProcessInfo.processInfo.environment["SSMT_UI_SHOT"], !out.isEmpty { self.shootWindow(w, out) }
+                        w.close()
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        self.check(!NSApp.windows.contains { $0.title == "\(name) · 详情" && $0.isVisible }, "详情窗口能关闭")
+                        self.finish()
+                    }
+                }
+            }
+        }
+    }
+
     /// "关于"窗口：能打开；诊断信息不含用户目录、账号 ID、实例 ID；截窗口自己的图。
     func runAbout() {
         wait(30, "快照", { self.app.snapshot != nil }) { _ in
@@ -249,10 +278,12 @@ final class UISelfTest {
     func menuOpenRefresh() {
         log("== 菜单打开期间刷新状态")
         let before = app.menu.items.count
+        app.simulatedMenuOpen = true
         app.menuWillOpen(app.menu)
         app.refreshForTest()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             self.check(self.app.menu.items.count == before && before > 0, "菜单打开期间菜单项没被清空（\(self.app.menu.items.count)/\(before)）")
+            self.app.simulatedMenuOpen = false
             self.app.menuDidClose(self.app.menu)
             self.check(self.app.menu.items.count > 0, "菜单关闭后补上重建")
             self.connect()

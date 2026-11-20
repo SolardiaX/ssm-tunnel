@@ -31,6 +31,7 @@
 | `tunnel.disconnect` | `{id}` | `{}` | 等收尾完成才返回（最多约 40 秒） |
 | `tunnel.disconnectAll` | `{}` | `{}` | |
 | `tunnel.info` | `{id}` | `Info` | 连接信息，**不含 RDP 密码**；由界面复制到剪贴板 |
+| `tunnel.details` | `{id, refresh?}` | `DetailsView` | "详情"窗口的内容：隧道状态和设置、实例的更多信息（实例类型、IP、可用区、启动时间、实例配置文件、SSM 最后心跳）、账号 ID。`refresh` 为 true 时先重新查询这台实例，同一条隧道两次至少隔 10 秒；凭证无效时返回 `-32004`。实例信息不放进快照 |
 | `tunnel.copySecret` | `{id}` | `{}` | 由 core 把 RDP 密码写进剪贴板（带 `org.nspasteboard.ConcealedType`，剪贴板管理工具不记历史），60 秒后剪贴板没被改过才清除。目前只有 macOS 实现，其他平台返回错误 |
 | `sshkey.generate` | `{}` | `{path, fingerprint}` | 已有密钥时直接返回 |
 | `sshkey.rotate` | `{}` | `{path, fingerprint}` | |

@@ -237,6 +237,16 @@ func registerMethods(conn *rpc.Conn, m *core.Manager) {
 		}
 		return m.Info(in.ID)
 	})
+	handle("tunnel.details", func(ctx context.Context, p json.RawMessage) (any, error) {
+		var in struct {
+			ID      string `json:"id"`
+			Refresh bool   `json:"refresh"`
+		}
+		if err := rpc.Decode(p, &in); err != nil {
+			return nil, err
+		}
+		return m.Details(ctx, in.ID, in.Refresh)
+	})
 	handle("tunnel.copySecret", func(_ context.Context, p json.RawMessage) (any, error) {
 		var in byID
 		if err := rpc.Decode(p, &in); err != nil {

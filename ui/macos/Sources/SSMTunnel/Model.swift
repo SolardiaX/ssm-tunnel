@@ -184,3 +184,32 @@ struct NotifyEvent: Decodable {
 }
 
 struct Empty: Codable {}
+
+/// tunnel.details 的结果（"详情"窗口）。不含任何凭证或密码。
+struct DetailsView: Decodable {
+    var tunnel: TunnelStatus
+    var kind: String
+    var profile: String
+    var region: String
+    var accountId: String?
+    var target: String
+    var remotePort: Int
+    var osUser: String?
+    var idleTimeoutSeconds: Int
+    var instance: InstanceInfo?
+    var detail: InstanceDetail?
+    var checkedAt: String?
+}
+
+struct InstanceDetail: Decodable {
+    var name: String?
+    var instanceType: String?
+    var architecture: String?
+    var platformDetails: String?
+    var privateIp: String?
+    var publicIp: String?
+    var availabilityZone: String?
+    var launchTime: String?
+    var iamInstanceProfile: String?
+    var lastPing: String?
+}
