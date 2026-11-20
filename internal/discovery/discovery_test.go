@@ -38,10 +38,11 @@ func found() []Instance {
 		reg("i-0a1b2c3d4e5f67890", "docker test", "Linux", "Ubuntu", "3.3.0.0", "Online"),
 		reg("i-05c3e9a7b1d2f4e68", "win-jump", "Windows", "Microsoft Windows Server 2022 Datacenter", "3.3.0.0", "Online"),
 		reg("i-0123a45b67c89d0e1", "web-1", "Linux", "Amazon Linux", "3.0.161.0", "ConnectionLost"),
+		// Non-ASCII Name tag: sanitizes to "" and falls back to a sequence name.
 		reg("i-0456b78c90d12e3f4", "日本 (东京)", "Linux", "Rocky Linux", "3.3.0.0", "Online"),
 		reg("i-0c0c0c0c0c0c0c0c0", "", "Linux", "Debian GNU/Linux", "3.3.0.0", "Online"),
-		reg("i-0b7f6e5d4c3b2a190", "web-1", "Linux", "Ubuntu", "3.3.0.0", "Online"),  // 已在配置里
-		reg("i-0aaaa1111bbbb2222", "shared", "Linux", "Ubuntu", "3.3.0.0", "Online"), // 在另一个 profile 里
+		reg("i-0b7f6e5d4c3b2a190", "web-1", "Linux", "Ubuntu", "3.3.0.0", "Online"),  // already in config
+		reg("i-0aaaa1111bbbb2222", "shared", "Linux", "Ubuntu", "3.3.0.0", "Online"), // in another profile
 		{ID: "i-0789c01d23e45f678", Region: "ap-northeast-1", Name: "new-box", State: "running"},
 	}
 }
@@ -69,8 +70,8 @@ func TestBuild(t *testing.T) {
 	}{
 		{"i-0a1b2c3d4e5f67890", "docker-test", 22, 23001, true, "ubuntu", ""},
 		{"i-05c3e9a7b1d2f4e68", "win-jump", 3389, 23002, false, "", "Windows"},
-		{"i-0123a45b67c89d0e1", "web-1-2", 22, 23004, true, "ec2-user", "只支持单条连接"},
-		{"i-0456b78c90d12e3f4", "ssm-1", 22, 23005, true, "", "推断不出登录用户名"},
+		{"i-0123a45b67c89d0e1", "web-1-2", 22, 23004, true, "ec2-user", "only a single connection is supported"},
+		{"i-0456b78c90d12e3f4", "ssm-1", 22, 23005, true, "", "could not infer the login user name"},
 		{"i-0c0c0c0c0c0c0c0c0", "ssm-2", 22, 23006, true, "admin", ""},
 	}
 	for _, w := range want {
@@ -78,31 +79,31 @@ func TestBuild(t *testing.T) {
 		tn := c.Tunnel
 		if !c.Writable || c.Existing != nil || tn.Name != w.name || tn.RemotePort != w.remote || tn.LocalPort != w.port ||
 			tn.SSH != w.ssh || tn.OSUser != w.user || !strings.Contains(c.Note, w.note) {
-			t.Errorf("%s：%+v note=%q，期望 %+v", w.id, tn, c.Note, w)
+			t.Errorf("%s: %+v note=%q, want %+v", w.id, tn, c.Note, w)
 		}
 	}
 	if c := got["i-0b7f6e5d4c3b2a190"]; c.Existing == nil || c.Existing.Name != "web-1" {
-		t.Errorf("已在配置里的实例不应再追加：%+v", c)
+		t.Errorf("an instance already in the config must not be appended again: %+v", c)
 	}
 	if c := got["i-0aaaa1111bbbb2222"]; c.Existing == nil || !strings.Contains(c.Note, "global-admin / shared") {
-		t.Errorf("在另一个 profile 里的实例也不应追加（按实例 ID 全局去重）：%+v", c)
+		t.Errorf("an instance in another profile must not be appended either (global dedup by instance ID): %+v", c)
 	}
-	if c := got["i-0789c01d23e45f678"]; c.Writable || c.Note != "未注册到 SSM" {
-		t.Errorf("未注册到 SSM 的实例只列出、不写入：%+v", c)
+	if c := got["i-0789c01d23e45f678"]; c.Writable || c.Note != "not registered with SSM" {
+		t.Errorf("an instance not registered with SSM is listed but not written: %+v", c)
 	}
 	if len(p.New()) != 5 {
-		t.Errorf("应写入 5 台，实际 %d", len(p.New()))
+		t.Errorf("want 5 written, got %d", len(p.New()))
 	}
 	if len(p.Gone) != 1 || p.Gone[0].Name != "gone-box" {
-		t.Errorf("只有被扫描 region 里消失的实例才算已不存在：%+v", p.Gone)
+		t.Errorf("only instances missing from scanned regions count as gone: %+v", p.Gone)
 	}
 	if p.NameSeq != 2 {
-		t.Errorf("顺序号水位 %d", p.NameSeq)
+		t.Errorf("sequence high-water mark %d", p.NameSeq)
 	}
 
-	// 生成的隧道能直接追加进配置并通过校验。
+	// Generated tunnels can be appended to the config directly and pass validation.
 	if _, err := config.AppendTunnels([]byte(cfgYAML), "global", p.New()); err != nil {
-		t.Fatalf("生成的隧道追加后应能通过校验：%v", err)
+		t.Fatalf("generated tunnels should pass validation after append: %v", err)
 	}
 }
 
@@ -111,11 +112,11 @@ func TestNameSeqNeverReused(t *testing.T) {
 	inst := []Instance{{ID: "i-0123456789abcdef1", Region: "us-east-1", Registered: true, PlatformType: "Linux"}}
 	p, _ := Build(cfg, "p", nil, inst, 3, nil)
 	if p.Candidates[0].Tunnel.Name != "ssm-8" {
-		t.Fatalf("应从配置推断水位并递增：%s", p.Candidates[0].Tunnel.Name)
+		t.Fatalf("should infer the high-water mark from the config and increment: %s", p.Candidates[0].Tunnel.Name)
 	}
 	p, _ = Build(cfg, "p", nil, inst, 20, nil)
 	if p.Candidates[0].Tunnel.Name != "ssm-21" {
-		t.Fatalf("状态文件里的水位更高时用它（不复用已删掉的号码）：%s", p.Candidates[0].Tunnel.Name)
+		t.Fatalf("use the state file mark when higher (never reuse deleted numbers): %s", p.Candidates[0].Tunnel.Name)
 	}
 }
 
@@ -123,7 +124,7 @@ func TestSanitizeName(t *testing.T) {
 	cases := map[string]string{
 		"docker test":                 "docker-test",
 		"  web  server  ":             "web-server",
-		"日本 (东京)":                     "",
+		"日本 (东京)":                     "", // non-ASCII characters are dropped
 		"a/b:c":                       "abc",
 		"--x--":                       "x",
 		strings.Repeat("abcdefgh", 5): "abcdefghabcdefghabcdefghabcdefgh",
@@ -131,15 +132,15 @@ func TestSanitizeName(t *testing.T) {
 	}
 	for in, want := range cases {
 		if got := sanitizeName(in); got != want {
-			t.Errorf("sanitizeName(%q) = %q，期望 %q", in, got, want)
+			t.Errorf("sanitizeName(%q) = %q, want %q", in, got, want)
 		}
 	}
 	taken := map[string]bool{strings.Repeat("x", 32): true}
 	if name, _ := pickName(strings.Repeat("x", 40), taken, 0); name != strings.Repeat("x", 30)+"-2" {
-		t.Errorf("加后缀后也不能超过 32 个字符：%s", name)
+		t.Errorf("must not exceed 32 characters even with a suffix: %s", name)
 	}
 	if name, _ := pickName("i-0abc", nil, 0); name != "ssm-1" {
-		t.Errorf("以 i- 开头的改用顺序号：%s", name)
+		t.Errorf("names starting with i- use a sequence number instead: %s", name)
 	}
 }
 
@@ -149,7 +150,7 @@ func TestVersionLess(t *testing.T) {
 		less bool
 	}{{"3.0.161.0", "3.0.222", true}, {"3.0.222.0", "3.0.222", false}, {"3.1.0.0", "3.0.222", false}, {"2.3.1", "3.0.222", true}} {
 		if versionLess(c.a, c.b) != c.less {
-			t.Errorf("versionLess(%s, %s) 应为 %v", c.a, c.b, c.less)
+			t.Errorf("versionLess(%s, %s) should be %v", c.a, c.b, c.less)
 		}
 	}
 }
@@ -160,7 +161,7 @@ type fakeEC2 struct {
 
 func (f *fakeEC2) DescribeInstances(_ context.Context, in *ec2.DescribeInstancesInput, _ ...func(*ec2.Options)) (*ec2.DescribeInstancesOutput, error) {
 	if len(in.Filters) != 1 || aws.ToString(in.Filters[0].Name) != "instance-state-name" {
-		panic("应按状态过滤")
+		panic("should filter by state")
 	}
 	i := 0
 	if in.NextToken != nil {
@@ -197,14 +198,14 @@ func TestScanRegion(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 2 {
-		t.Fatalf("只应有 EC2 里存在的两台：%+v", got)
+		t.Fatalf("want only the two instances that exist in EC2: %+v", got)
 	}
 	a, b := got[0], got[1]
 	if a.ID != "i-0a" || a.Name != "docker test" || !a.Registered || a.PlatformName != "Ubuntu" || a.Region != "ap-northeast-1" {
-		t.Errorf("i-0a：%+v", a)
+		t.Errorf("i-0a: %+v", a)
 	}
 	if b.ID != "i-0b" || b.Registered || b.State != "stopped" {
-		t.Errorf("i-0b 应标为未注册到 SSM：%+v", b)
+		t.Errorf("i-0b should be marked not registered with SSM: %+v", b)
 	}
 }
 
@@ -225,7 +226,7 @@ func (f fakeRegions) DescribeRegions(context.Context, *ec2.DescribeRegionsInput,
 func TestListRegions(t *testing.T) {
 	got, err := ListRegions(context.Background(), fakeRegions{})
 	if err != nil || strings.Join(got, ",") != "ap-east-1,ap-northeast-1,us-west-2" {
-		t.Fatalf("只要已启用的 region：%v %v", got, err)
+		t.Fatalf("want only enabled regions: %v %v", got, err)
 	}
 }
 
@@ -244,15 +245,15 @@ func TestScanRegionsClassifiesFailures(t *testing.T) {
 		return ok, nil
 	}, func(r string) { progressed = append(progressed, r) })
 	if len(progressed) != 4 {
-		t.Fatalf("每个 region 都要报一次进度，成败都算：%v", progressed)
+		t.Fatalf("every region must report progress once, success or failure: %v", progressed)
 	}
 	if strings.Join(res.Scanned, ",") != "ap-northeast-1,us-west-2" || len(res.Found) != 2 || res.Found[0].Region != "ap-northeast-1" {
 		t.Fatalf("scanned=%v found=%+v", res.Scanned, res.Found)
 	}
 	if strings.Join(res.Skipped, ",") != "eu-west-3" {
-		t.Fatalf("被 SCP 禁掉的 region 静默跳过：%v", res.Skipped)
+		t.Fatalf("regions blocked by SCP are skipped silently: %v", res.Skipped)
 	}
 	if _, bad := res.Failed["me-south-1"]; !bad || len(res.Failed) != 1 {
-		t.Fatalf("其他错误才算失败：%v", res.Failed)
+		t.Fatalf("only other errors count as failures: %v", res.Failed)
 	}
 }

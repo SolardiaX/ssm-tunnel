@@ -13,26 +13,30 @@ import (
 	"ssm-tunnel/internal/state"
 )
 
-// TerminateFunc 为某个 profile 和 region 调用 TerminateSession。
+// TerminateFunc calls TerminateSession for a given profile and region.
 type TerminateFunc func(ctx context.Context, profile, region, sessionID string) error
 
-// CleanupResult 是一次启动清理的结果。
+// CleanupResult is the result of one startup cleanup.
 type CleanupResult struct {
-	KilledPlugins []int    // 结束掉的孤儿 plugin 进程
-	Terminated    []string // 调用 TerminateSession 成功的会话
-	Kept          []string // 暂时清理不了、留到下次的记录（比如凭证过期），附原因
-	Skipped       int      // 主人还活着的记录，不属于孤儿
+	KilledPlugins []int    // orphan plugin processes that were killed
+	Terminated    []string // sessions for which TerminateSession succeeded
+	Kept          []string // records that cannot be cleaned up yet and are kept for next time (e.g. expired credentials), with the reason
+	Skipped       int      // records whose owner is still alive, so not orphans
 }
 
-// Cleanup 清理残留的 plugin 进程和 AWS 侧的孤儿会话（4.5）。
+// Cleanup cleans up leftover plugin processes and orphan sessions on the AWS side (4.5).
 //
-// 只依赖本地的 pids/ 记录，不调用 ssm:DescribeSessions（第 6 节的最小权限策略不授权它）：
-//   - 主人（拉起 plugin 的 ssmt 进程）还活着：不是孤儿，绝不动——多个 ssmt up 可以并存；
-//   - 主人已死：plugin 若还活着且身份确认是 session-manager-plugin，就结束它；
-//     然后用记录的会话 ID 调 TerminateSession，成功就删掉记录。
+// It relies only on the local pids/ records and never calls ssm:DescribeSessions (the least-privilege
+// policy in section 6 does not grant it):
+//   - Owner (the ssmt process that started the plugin) still alive: not an orphan, never touched;
+//     several ssmt up processes can coexist.
+//   - Owner dead: if the plugin is still alive and its identity is confirmed as
+//     session-manager-plugin, kill it; then call TerminateSession with the recorded session ID and
+//     delete the record on success.
 //
-// 只终止本地有记录的会话，别的机器、别的工具开的会话永远不会碰到——
-// "同一个人在另一台机器上开的会话"和"我泄漏的会话"在 AWS 侧长得一样，只有本地记录能区分。
+// Only sessions recorded locally are terminated; sessions opened by other machines or tools are never
+// touched. "A session the same user opened on another machine" and "a session I leaked" look identical
+// on the AWS side; only the local record tells them apart.
 func Cleanup(ctx context.Context, stateDir, selfName string, terminate TerminateFunc) (*CleanupResult, error) {
 	recs, bad, err := state.ReadPIDs(stateDir)
 	if err != nil {
@@ -59,7 +63,7 @@ func Cleanup(ctx context.Context, stateDir, selfName string, terminate Terminate
 		err := terminate(tctx, rec.Profile, rec.Region, rec.SessionID)
 		cancel()
 		if err != nil && !alreadyGone(err) {
-			res.Kept = append(res.Kept, fmt.Sprintf("%s（会话 %s）：%v", rec.TunnelID, rec.SessionID, err))
+			res.Kept = append(res.Kept, fmt.Sprintf("%s (session %s): %v", rec.TunnelID, rec.SessionID, err))
 			continue
 		}
 		if err == nil {
@@ -70,7 +74,8 @@ func Cleanup(ctx context.Context, stateDir, selfName string, terminate Terminate
 	return res, nil
 }
 
-// alreadyGone 判断会话是否已经不存在了（这时记录可以直接删）。
+// alreadyGone reports whether the session no longer exists (in which case the record can simply be
+// deleted).
 func alreadyGone(err error) bool {
 	var api smithy.APIError
 	if errors.As(err, &api) {

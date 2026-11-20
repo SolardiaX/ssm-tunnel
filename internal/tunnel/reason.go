@@ -7,8 +7,9 @@ import (
 	"github.com/aws/smithy-go"
 )
 
-// Reason 是会话结束的原因。必须是枚举而不是布尔：正常收尾就是主动杀进程（空闲断开），
-// 不区分"我主动杀的"和"它自己死的"，所有终止都会显示成错误，真实故障被埋掉（4.5）。
+// Reason is why a session ended. It must be an enum, not a boolean: a normal shutdown means we kill
+// the process ourselves (idle disconnect), and without telling "we killed it" apart from "it died"
+// every termination would show up as an error, burying real failures (4.5).
 type Reason int
 
 const (
@@ -27,21 +28,21 @@ const (
 
 var reasonText = map[Reason]string{
 	ReasonNone:               "",
-	ReasonIdle:               "已空闲断开",
-	ReasonUserStop:           "已断开",
-	ReasonShutdown:           "已退出",
-	ReasonServerIdle:         "服务端空闲超时，已断开（可以在账号的 Session Manager 首选项里调大服务端空闲超时）",
-	ReasonCredentials:        "凭证过期或无效，请重新登录",
-	ReasonTargetNotConnected: "实例的 SSM Agent 不在线；如果实例可能已被销毁重建，请刷新实例列表",
-	ReasonThrottled:          "请求被限流",
-	ReasonAccessDenied:       "无权连接这台实例",
-	ReasonPortInUse:          "本地端口被占用",
-	ReasonPluginDied:         "session-manager-plugin 异常退出",
+	ReasonIdle:               "disconnected after being idle",
+	ReasonUserStop:           "disconnected",
+	ReasonShutdown:           "exited",
+	ReasonServerIdle:         "disconnected by the server-side idle timeout (you can raise it in the account's Session Manager preferences)",
+	ReasonCredentials:        "credentials expired or invalid; please sign in again",
+	ReasonTargetNotConnected: "the instance's SSM Agent is offline; if the instance may have been replaced, refresh the instance list",
+	ReasonThrottled:          "request throttled",
+	ReasonAccessDenied:       "not authorized to connect to this instance",
+	ReasonPortInUse:          "local port is in use",
+	ReasonPluginDied:         "session-manager-plugin exited unexpectedly",
 }
 
 func (r Reason) String() string { return reasonText[r] }
 
-// IsError 判断这个结束原因是否算错误。只有算错误的才写入 lastError（4.5）。
+// IsError reports whether this reason counts as an error. Only errors are written to lastError (4.5).
 func (r Reason) IsError() bool {
 	switch r {
 	case ReasonNone, ReasonIdle, ReasonUserStop, ReasonShutdown, ReasonServerIdle:
@@ -50,8 +51,9 @@ func (r Reason) IsError() bool {
 	return true
 }
 
-// Classify 按 SDK 错误类型判断失败类别。分类之后才补救：尤其"凭证过期"必须是判定出来的，
-// 不能当成所有失败的默认解释，否则网络抖动时用户会收到一堆假的"请重新登录"（4.5）。
+// Classify determines the failure category from the SDK error type. Classify first, then remedy:
+// "credentials expired" in particular must be detected, not used as the default explanation for
+// every failure, or a flaky network would flood the user with bogus "sign in again" prompts (4.5).
 func Classify(err error) Reason {
 	if err == nil {
 		return ReasonNone
@@ -78,7 +80,7 @@ func Classify(err error) Reason {
 	return ReasonPluginDied
 }
 
-// classifyPluginOutput 按 plugin 的输出判断它为什么退出。
+// classifyPluginOutput determines why the plugin exited from its output.
 func classifyPluginOutput(tail []string) Reason {
 	for _, l := range tail {
 		if strings.Contains(l, "ExpiredToken") || strings.Contains(l, "UnrecognizedClient") {

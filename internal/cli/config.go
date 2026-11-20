@@ -10,7 +10,7 @@ import (
 
 func cmdConfig(args []string) (int, error) {
 	if len(args) != 1 {
-		return ExitUsage, errors.New("用法：ssmt config path|check|reload")
+		return ExitUsage, errors.New("usage: ssmt config path|check|reload")
 	}
 	path, err := paths.ConfigFile()
 	if err != nil {
@@ -23,20 +23,20 @@ func cmdConfig(args []string) (int, error) {
 	case "check":
 		cfg, err := loadConfig()
 		if errors.Is(err, fs.ErrNotExist) {
-			return ExitUsage, fmt.Errorf("配置文件不存在：%s", path)
+			return ExitUsage, fmt.Errorf("config file does not exist: %s", path)
 		}
 		if err != nil {
 			return ExitUsage, err
 		}
-		fmt.Printf("%s：配置合法，%d 个 profile，%d 条隧道\n", path, len(cfg.Profiles), len(cfg.Tunnels()))
+		fmt.Printf("%s: config is valid, %d profiles, %d tunnels\n", path, len(cfg.Profiles), len(cfg.Tunnels()))
 		return ExitOK, nil
 	case "reload":
-		// 没有常驻的 core 可以通知（第 2 节）：界面版会自动热加载，ssmt up 每次启动都会重新读配置。
+		// There is no resident core to notify (section 2): the UI hot-reloads automatically, and ssmt up rereads the config on every start.
 		if _, err := loadConfig(); err != nil {
 			return ExitUsage, err
 		}
-		fmt.Println("配置合法。界面版会自动重新加载；已经在运行的 ssmt up 不会热加载，重新运行即可。")
+		fmt.Println("Config is valid. The UI reloads it automatically; a running ssmt up does not hot-reload, so just run it again.")
 		return ExitOK, nil
 	}
-	return ExitUsage, fmt.Errorf("未知的子命令 %q", args[0])
+	return ExitUsage, fmt.Errorf("unknown subcommand %q", args[0])
 }

@@ -7,12 +7,13 @@ import (
 	"time"
 )
 
-// Terminate 结束 pid 所在的进程组（plugin 是用 Setpgid 启动的组长）：SIGTERM，grace 内没退出就 SIGKILL。
-// 调用前必须先用 Is 确认进程身份。
+// Terminate ends the process group of pid (the plugin is started with Setpgid as group leader):
+// SIGTERM, then SIGKILL if it has not exited within grace.
+// Callers must confirm its identity with Is first.
 func Terminate(pid int, grace time.Duration) {
 	target := -pid
 	if syscall.Kill(target, syscall.SIGTERM) != nil {
-		target = pid // 不是进程组组长，只结束它自己
+		target = pid // not a group leader, end only the process itself
 		syscall.Kill(target, syscall.SIGTERM)
 	}
 	deadline := time.Now().Add(grace)

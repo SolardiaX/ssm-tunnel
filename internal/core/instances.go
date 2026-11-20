@@ -15,44 +15,44 @@ import (
 	"ssm-tunnel/internal/discovery"
 )
 
-// InstanceInfo 是配置里一台实例的当前状态，菜单据此显示 ⊘ ⚠ ① 等图标（4.4）。
-// PingStatus 是 SSM 的缓存值，只用来提前给出提示，不是保证（4.5）。
+// InstanceInfo is the current state of an instance in the config; the menu shows icons such as ⊘ ⚠ ① based on it (4.4).
+// PingStatus is SSM's cached value, used only to give an early hint, not a guarantee (4.5).
 type InstanceInfo struct {
-	Gone         bool      `json:"gone,omitempty"`         // EC2 里已经没有这台实例（或已终止）：配置里保留，只标注
-	State        string    `json:"state,omitempty"`        // running、stopped …
-	Registered   bool      `json:"registered"`             // 是否注册到了 SSM
-	PingStatus   string    `json:"pingStatus,omitempty"`   // Online、ConnectionLost …
+	Gone         bool      `json:"gone,omitempty"`         // the instance no longer exists in EC2 (or is terminated): kept in the config, only flagged
+	State        string    `json:"state,omitempty"`        // running, stopped, ...
+	Registered   bool      `json:"registered"`             // whether it is registered with SSM
+	PingStatus   string    `json:"pingStatus,omitempty"`   // Online, ConnectionLost, ...
 	AgentVersion string    `json:"agentVersion,omitempty"` //
-	OldAgent     bool      `json:"oldAgent,omitempty"`     // 低于 3.0.222，只支持单条连接
+	OldAgent     bool      `json:"oldAgent,omitempty"`     // below 3.0.222, supports only one connection
 	Platform     string    `json:"platform,omitempty"`
 	CheckedAt    time.Time `json:"checkedAt"`
-	// Detail 是"详情"窗口用的更多信息。不进快照（快照每次状态变化都推送），由 tunnel.details 单独取。
+	// Detail is extra information for the Details window. It is not in the snapshot (which is pushed on every state change); fetch it via tunnel.details.
 	Detail *InstanceDetail `json:"-"`
 }
 
-// InstanceDetail 来自同样两次调用（DescribeInstances、DescribeInstanceInformation）里的更多字段，
-// 不需要新的 IAM 权限。Name 标签只用于显示（4.3）。
+// InstanceDetail holds more fields from the same two calls (DescribeInstances, DescribeInstanceInformation),
+// so no new IAM permissions are needed. The Name tag is for display only (4.3).
 type InstanceDetail struct {
 	Name            string    `json:"name,omitempty"`
 	InstanceType    string    `json:"instanceType,omitempty"`
 	Architecture    string    `json:"architecture,omitempty"`
-	PlatformDetails string    `json:"platformDetails,omitempty"` // Linux/UNIX、Windows …
+	PlatformDetails string    `json:"platformDetails,omitempty"` // Linux/UNIX, Windows, ...
 	PrivateIP       string    `json:"privateIp,omitempty"`
 	PublicIP        string    `json:"publicIp,omitempty"`
 	AZ              string    `json:"availabilityZone,omitempty"`
 	LaunchTime      time.Time `json:"launchTime,omitzero"`
-	IAMRole         string    `json:"iamInstanceProfile,omitempty"` // 实例配置文件名（ARN 的最后一段）
-	LastPing        time.Time `json:"lastPing,omitzero"`            // SSM Agent 最后一次心跳
+	IAMRole         string    `json:"iamInstanceProfile,omitempty"` // instance profile name (last segment of the ARN)
+	LastPing        time.Time `json:"lastPing,omitzero"`            // last SSM Agent heartbeat
 }
 
-// InstanceAPIs 是查询实例状态用到的两个接口。
+// InstanceAPIs are the two APIs used to query instance state.
 type InstanceAPIs struct {
 	EC2 ec2.DescribeInstancesAPIClient
 	SSM ssm.DescribeInstanceInformationAPIClient
 }
 
-// FetchInstances 查询一个 region 里指定实例的状态。比完整扫描便宜得多：按 instance-id 过滤，
-// 查不到的实例不会让整个调用报错（DescribeInstances 直接给 InstanceIds 时会因 NotFound 整体失败）。
+// FetchInstances queries the state of the given instances in one region. Much cheaper than a full scan: it filters by instance-id,
+// so a missing instance does not fail the whole call (passing InstanceIds to DescribeInstances fails entirely with NotFound).
 func FetchInstances(ctx context.Context, api InstanceAPIs, targets []string) (map[string]InstanceInfo, error) {
 	now := time.Now()
 	out := map[string]InstanceInfo{}

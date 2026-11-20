@@ -10,7 +10,7 @@ import (
 	"ssm-tunnel/internal/state"
 )
 
-// rememberLogin 把 profile 记进状态文件，供自动登录使用（4.2）。
+// rememberLogin records the profile in the state file for automatic sign-in (4.2).
 func rememberLogin(profile string, remember bool) {
 	stateDir, err := paths.StateDir()
 	if err != nil {
@@ -31,7 +31,7 @@ func rememberLogin(profile string, remember bool) {
 
 func cmdLogout(args []string) (int, error) {
 	if len(args) != 1 {
-		return ExitUsage, errors.New("用法：ssmt logout <profile>")
+		return ExitUsage, errors.New("usage: ssmt logout <profile>")
 	}
 	files, err := auth.DefaultFiles()
 	if err != nil {
@@ -43,16 +43,16 @@ func cmdLogout(args []string) (int, error) {
 	}
 	p, ok := auth.Find(profiles, args[0])
 	if !ok {
-		return ExitUsage, fmt.Errorf("%s 里没有 profile %q", files.Config, args[0])
+		return ExitUsage, fmt.Errorf("no profile %q in %s", args[0], files.Config)
 	}
 	rememberLogin(p.Name, false)
-	fmt.Printf("%s 已从自动登录列表中移除\n", p.Name)
-	// app 不保存任何凭证（第 2 节），凭证在 AWS CLI / SDK 自己的缓存里，这里如实说明。
+	fmt.Printf("%s removed from the automatic sign-in list\n", p.Name)
+	// The app stores no credentials (section 2); they live in the AWS CLI / SDK's own cache, so say so plainly.
 	switch p.Kind {
 	case auth.KindSSO:
-		fmt.Println("SSO 令牌仍在 AWS CLI 的缓存（~/.aws/sso/cache）里；要彻底注销，运行 aws sso logout（会注销所有 SSO 会话）")
+		fmt.Println("The SSO token is still in the AWS CLI cache (~/.aws/sso/cache); to sign out completely, run aws sso logout (this signs out of all SSO sessions)")
 	case auth.KindProcess:
-		fmt.Println("凭证由 credential_process 的工具自己管理，按该工具的方式注销即可")
+		fmt.Println("Credentials are managed by the credential_process tool itself; sign out the way that tool requires")
 	}
 	return ExitOK, nil
 }

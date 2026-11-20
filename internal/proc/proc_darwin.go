@@ -9,11 +9,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// sZomb 是 sys/proc.h 里的 SZOMB（x/sys 没有导出）。
+// sZomb is SZOMB from sys/proc.h (not exported by x/sys).
 const sZomb = 5
 
-// Alive 判断进程是否存活。僵尸进程（已经退出、只是还没被父进程回收）不算：
-// 否则主人已经退出、但没被回收的 ssmt 会被当成还活着，它的进程记录永远不会被清理。
+// Alive reports whether the process is alive. Zombies (exited but not yet reaped by the parent) do not
+// count: otherwise an ssmt owner that has exited but not been reaped would look alive and its process
+// records would never be cleaned up.
 func Alive(pid int) bool {
 	err := syscall.Kill(pid, 0)
 	if err != nil && !errors.Is(err, syscall.EPERM) {
@@ -25,15 +26,15 @@ func Alive(pid int) bool {
 	return true
 }
 
-// ExeName 从 kern.procargs2 取完整的可执行文件路径（p_comm 只有 16 个字符，
-// session-manager-plugin 会被截断）。
+// ExeName gets the full executable path from kern.procargs2 (p_comm holds only 16 characters, so
+// session-manager-plugin would be truncated).
 func ExeName(pid int) (string, error) {
 	buf, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil {
 		return "", err
 	}
 	if len(buf) < 5 {
-		return "", errors.New("procargs2 太短")
+		return "", errors.New("procargs2 too short")
 	}
 	_ = binary.LittleEndian.Uint32(buf[:4]) // argc
 	path := buf[4:]

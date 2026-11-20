@@ -17,7 +17,7 @@ import (
 	"ssm-tunnel/internal/tunnel"
 )
 
-// terminalHooks 把 core 的事件打印到终端，确认在终端里问，RDP 密码直接显示（CLI 阶段，4.11）。
+// terminalHooks prints core events to the terminal, asks confirmations on the terminal and shows the RDP password directly (CLI phase, 4.11).
 func terminalHooks(t *config.Tunnel) core.Hooks {
 	var once sync.Once
 	return core.Hooks{
@@ -26,9 +26,9 @@ func terminalHooks(t *config.Tunnel) core.Hooks {
 				if e.Status.State == "connected" && t != nil {
 					once.Do(func() {
 						if t.SSH != nil {
-							fmt.Printf("可以连接：ssh %s（需要 Include），或 ssh -p %d %s@127.0.0.1\n", t.Name, t.LocalPort, t.SSH.OSUser)
+							fmt.Printf("Ready: ssh %s (requires the Include), or ssh -p %d %s@127.0.0.1\n", t.Name, t.LocalPort, t.SSH.OSUser)
 						}
-						fmt.Println("等待连接…（Ctrl-C 断开）")
+						fmt.Println("Waiting for connections... (Ctrl-C to disconnect)")
 					})
 				}
 				return
@@ -36,7 +36,7 @@ func terminalHooks(t *config.Tunnel) core.Hooks {
 			ts := time.Now().Format("15:04:05")
 			switch e.Level {
 			case core.Warn:
-				fmt.Fprintf(os.Stderr, "%s  注意：%s\n", ts, e.Text)
+				fmt.Fprintf(os.Stderr, "%s  warning: %s\n", ts, e.Text)
 			case core.Error:
 				fmt.Fprintf(os.Stderr, "%s  %s\n", ts, e.Text)
 			default:
@@ -45,15 +45,15 @@ func terminalHooks(t *config.Tunnel) core.Hooks {
 		},
 		Confirm: func(_ context.Context, c core.Confirmation) bool {
 			fmt.Printf("\n%s\n%s\n", c.Title, c.Body)
-			ok, err := confirm("确认？[y/N] ")
+			ok, err := confirm("Confirm? [y/N] ")
 			if err != nil {
-				fmt.Fprintln(os.Stderr, "注意：", err)
+				fmt.Fprintln(os.Stderr, "warning:", err)
 			}
 			return ok
 		},
 		ShowSecret: func(_, user, pw string) {
-			// CLI 阶段不用剪贴板：密码只在 ssmt up 的前台输出里出现一次（4.11、5.5）。
-			fmt.Printf("  RDP 用户名  %s\n  RDP 密码    %s\n  断开时密码会自动失效；不要让 RDP 客户端记住它\n", user, pw)
+			// The CLI phase uses no clipboard: the password appears exactly once, in the foreground output of ssmt up (4.11, 5.5).
+			fmt.Printf("  RDP user      %s\n  RDP password  %s\n  The password is invalidated automatically on disconnect; do not let the RDP client save it\n", user, pw)
 		},
 	}
 }
@@ -70,11 +70,11 @@ func cmdUp(args []string) (int, error) {
 		case name == "" && !strings.HasPrefix(a, "-"):
 			name = a
 		default:
-			return ExitUsage, fmt.Errorf("无法识别的参数 %q", a)
+			return ExitUsage, fmt.Errorf("unrecognized argument %q", a)
 		}
 	}
 	if name == "" {
-		return ExitUsage, errors.New("用法：ssmt up <name> [--no-idle-timeout] [--force]")
+		return ExitUsage, errors.New("usage: ssmt up <name> [--no-idle-timeout] [--force]")
 	}
 	cfg, err := loadConfig()
 	if err != nil {
@@ -82,7 +82,7 @@ func cmdUp(args []string) (int, error) {
 	}
 	t, ok := cfg.TunnelByName(name)
 	if !ok {
-		return ExitUsage, fmt.Errorf("配置里没有名为 %q 的隧道", name)
+		return ExitUsage, fmt.Errorf("no tunnel named %q in the config", name)
 	}
 	stateDir, err := paths.StateDir()
 	if err != nil {
@@ -95,12 +95,12 @@ func cmdUp(args []string) (int, error) {
 	log, closeLog := core.OpenLog("up-" + t.Name)
 	defer closeLog()
 	env.Log = log
-	log.Info("ssmt up 启动", "tunnel", t.Name, "target", t.Target, "region", t.Region, "profile", t.Profile, "pid", os.Getpid())
+	log.Info("ssmt up started", "tunnel", t.Name, "target", t.Target, "region", t.Region, "profile", t.Profile, "pid", os.Getpid())
 	h := core.WithLog(terminalHooks(t), log)
-	// 每次 ssmt up 启动时检查一次 ssh_config：纯 CLI 用户不跑 serve 也能拿到最新的片段（4.10.2）。
+	// Check ssh_config on every ssmt up start, so CLI-only users get the latest snippet without running serve (4.10.2).
 	core.RegenSSHConfig(cfg, h)
 
-	// 第一次 Ctrl-C 优雅退出，第二次强制退出。
+	// The first Ctrl-C exits gracefully, the second one forces exit.
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	finished := make(chan struct{})
@@ -108,9 +108,9 @@ func cmdUp(args []string) (int, error) {
 	go func() {
 		select {
 		case <-ctx.Done():
-			stopSignals() // 再按一次 Ctrl-C 走默认行为：立即退出
-			fmt.Println("\n正在断开…（再按一次 Ctrl-C 强制退出）")
-		case <-finished: // 隧道自己结束了（比如空闲断开），不是用户按了 Ctrl-C
+			stopSignals() // another Ctrl-C takes the default action: exit immediately
+			fmt.Println("\nDisconnecting... (press Ctrl-C again to force quit)")
+		case <-finished: // the tunnel ended on its own (e.g. idle disconnect), not via Ctrl-C
 		}
 	}()
 
@@ -122,16 +122,16 @@ func cmdUp(args []string) (int, error) {
 	case errors.As(err, &ue):
 		return ExitUsage, err
 	case errors.As(err, &nf):
-		return ExitUnreachable, fmt.Errorf("%s；确定要尝试连接请加 --force", nf.Msg)
+		return ExitUnreachable, fmt.Errorf("%s; to try connecting anyway, pass --force", nf.Msg)
 	case r == tunnel.ReasonUserStop:
 		return ExitOK, nil
 	case r.IsError():
-		return exitFor(r), errors.New("") // 原因已经打印过了
+		return exitFor(r), errors.New("") // the reason has already been printed
 	}
 	return exitFor(r), nil
 }
 
-// exitFor 把结束原因映射到退出码（5.5）。空闲断开或服务端断开也以非 0 退出。
+// exitFor maps an end reason to an exit code (5.5). Idle or server-side disconnects also exit non-zero.
 func exitFor(r tunnel.Reason) int {
 	switch r {
 	case tunnel.ReasonNone, tunnel.ReasonUserStop, tunnel.ReasonShutdown:

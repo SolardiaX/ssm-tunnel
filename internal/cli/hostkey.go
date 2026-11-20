@@ -14,7 +14,7 @@ import (
 	"ssm-tunnel/internal/paths"
 )
 
-const hostkeyUsage = "用法：ssmt hostkey forget <name> | --all | --stale [--yes]"
+const hostkeyUsage = "usage: ssmt hostkey forget <name> | --all | --stale [--yes]"
 
 func cmdHostkey(args []string) (int, error) {
 	if len(args) == 0 || args[0] != "forget" {
@@ -34,7 +34,7 @@ func cmdHostkey(args []string) (int, error) {
 		case name == "" && scope == "" && !strings.HasPrefix(a, "-"):
 			name, scope = a, core.ScopeTunnel
 		default:
-			return ExitUsage, fmt.Errorf("无法识别的参数 %q\n%s", a, hostkeyUsage)
+			return ExitUsage, fmt.Errorf("unrecognized argument %q\n%s", a, hostkeyUsage)
 		}
 	}
 	if scope == "" {
@@ -48,7 +48,7 @@ func cmdHostkey(args []string) (int, error) {
 	if scope == core.ScopeTunnel {
 		var ok bool
 		if t, ok = cfg.TunnelByName(name); !ok {
-			return ExitUsage, fmt.Errorf("配置里没有名为 %q 的隧道", name)
+			return ExitUsage, fmt.Errorf("no tunnel named %q in the config", name)
 		}
 	}
 	stateDir, err := paths.StateDir()
@@ -66,38 +66,38 @@ func cmdHostkey(args []string) (int, error) {
 		return ExitUsage, err
 	}
 	for p, why := range skipped {
-		fmt.Fprintf(os.Stderr, "注意：%s 没能扫描，那里的实例不判定：%s\n", p, why)
+		fmt.Fprintf(os.Stderr, "note: could not scan %s, so its instances are left undecided: %s\n", p, why)
 	}
 	if len(ids) == 0 {
 		if len(skipped) > 0 {
-			fmt.Printf("没有找到已不存在的实例，但有 %d 处没能扫描（见上面的提示）\n", len(skipped))
+			fmt.Printf("No instances that no longer exist were found, but %d scopes could not be scanned (see the notes above)\n", len(skipped))
 			return ExitCredentials, nil
 		}
-		fmt.Println("配置里的实例都还在，无需清理")
+		fmt.Println("All instances in the config still exist; nothing to clean up")
 		return ExitOK, nil
 	}
 
-	// --all 和 --stale 先列出条目再确认；单台实例（重装系统后）直接删。
+	// --all and --stale list the entries and ask for confirmation first; a single instance (e.g. after an OS reinstall) is removed directly.
 	if scope != core.ScopeTunnel {
 		preview, path, err := core.HostKeyPreview(ids)
 		if err != nil {
 			return ExitUsage, err
 		}
 		if len(preview.Remove) == 0 {
-			fmt.Printf("%s 里没有这些实例的记录，无需清理\n", path)
+			fmt.Printf("%s has no entries for these instances; nothing to clean up\n", path)
 			return ExitOK, nil
 		}
-		fmt.Printf("将从 %s 删除以下 %d 条记录：\n", path, len(preview.Remove))
+		fmt.Printf("The following %d entries will be removed from %s:\n", len(preview.Remove), path)
 		for _, e := range preview.Remove {
-			fmt.Printf("  第 %d 行  %s  %s\n", e.Line, e.Host, e.KeyType)
+			fmt.Printf("  line %d  %s  %s\n", e.Line, e.Host, e.KeyType)
 		}
 		if !yes {
-			ok, err := confirm("确认删除？[y/N] ")
+			ok, err := confirm("Delete? [y/N] ")
 			if err != nil {
 				return ExitUsage, err
 			}
 			if !ok {
-				fmt.Println("已取消")
+				fmt.Println("Cancelled")
 				return ExitOK, nil
 			}
 		}
@@ -107,25 +107,25 @@ func cmdHostkey(args []string) (int, error) {
 		return ExitUsage, err
 	}
 	if len(plan.Remove) == 0 {
-		fmt.Println("没有需要删除的记录")
+		fmt.Println("No entries to remove")
 	} else {
-		fmt.Printf("已删除 %d 条记录，原文件备份在 %s\n", len(plan.Remove), path+knownhosts.BackupSuffix)
+		fmt.Printf("Removed %d entries; the original file is backed up at %s\n", len(plan.Remove), path+knownhosts.BackupSuffix)
 	}
 	if plan.Hashed > 0 {
-		fmt.Printf("另有 %d 条哈希形式的记录（HashKnownHosts），无法判断是否属于这些实例，需要时请用 ssh-keygen -R 手工处理\n", plan.Hashed)
+		fmt.Printf("%d more hashed entries (HashKnownHosts) cannot be matched to these instances; remove them manually with ssh-keygen -R if needed\n", plan.Hashed)
 	}
 	return ExitOK, nil
 }
 
-// confirm 在终端上询问是/否。标准输入不是终端时拒绝，要求显式传 --yes。
+// confirm asks a yes/no question on the terminal. It refuses when stdin is not a terminal and requires an explicit --yes.
 func confirm(prompt string) (bool, error) {
 	if fi, err := os.Stdin.Stat(); err != nil || fi.Mode()&os.ModeCharDevice == 0 {
-		return false, errors.New("标准输入不是终端，无法确认；确定要执行请加 --yes")
+		return false, errors.New("stdin is not a terminal, cannot confirm; pass --yes to proceed")
 	}
 	fmt.Print(prompt)
 	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil {
-		fmt.Println() // 没读到回答（EOF），按取消处理
+		fmt.Println() // no answer read (EOF); treat as cancel
 		return false, nil
 	}
 	switch strings.ToLower(strings.TrimSpace(line)) {

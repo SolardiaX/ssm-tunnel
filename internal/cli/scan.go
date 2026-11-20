@@ -25,11 +25,11 @@ func cmdScan(args []string) (int, error) {
 		case name == "" && !strings.HasPrefix(a, "-"):
 			name = a
 		default:
-			return ExitUsage, fmt.Errorf("无法识别的参数 %q", a)
+			return ExitUsage, fmt.Errorf("unrecognized argument %q", a)
 		}
 	}
 	if name == "" {
-		return ExitUsage, errors.New("用法：ssmt scan <profile> [--all-regions] [--apply]")
+		return ExitUsage, errors.New("usage: ssmt scan <profile> [--all-regions] [--apply]")
 	}
 	cfgPath, err := paths.ConfigFile()
 	if err != nil {
@@ -50,7 +50,7 @@ func cmdScan(args []string) (int, error) {
 	if err != nil {
 		return ExitUsage, err
 	}
-	fmt.Println("扫描中…（配置里没写 regions、或者加了 --all-regions 时，会扫描账号里所有已启用的 region）")
+	fmt.Println("Scanning... (when the config lists no regions, or with --all-regions, every enabled region in the account is scanned)")
 	res, err := core.Scan(context.Background(), env, cfg, name, core.ScanOptions{AllRegions: all})
 	var ue *core.UsageError
 	if errors.As(err, &ue) {
@@ -60,21 +60,21 @@ func cmdScan(args []string) (int, error) {
 		return ExitCredentials, err
 	}
 	for r, e := range res.Failed {
-		fmt.Fprintf(os.Stderr, "  %s 扫描失败：%s\n", r, e)
+		fmt.Fprintf(os.Stderr, "  %s scan failed: %s\n", r, e)
 	}
 	if res.RegionNote != "" {
-		fmt.Fprintln(os.Stderr, "注意："+res.RegionNote)
+		fmt.Fprintln(os.Stderr, "note: "+res.RegionNote)
 	}
 	printPlan(res.Plan, res.Regions)
 	if n := len(res.Skipped); n > 0 {
-		fmt.Printf("跳过了 %d 个无权访问的 region（%s）\n", n, strings.Join(res.Skipped, "、"))
+		fmt.Printf("Skipped %d regions without access (%s)\n", n, strings.Join(res.Skipped, ", "))
 	}
 	if !res.AllRegions && res.RegionNote == "" {
-		fmt.Println("只扫描了配置里写的 regions；新实例开在别的 region 时，加 --all-regions")
+		fmt.Println("Only the regions listed in the config were scanned; if new instances run in other regions, add --all-regions")
 	}
 	if len(res.Plan.New()) == 0 || !apply {
 		if len(res.Plan.New()) > 0 {
-			fmt.Println("加 --apply 才会写入 config.yaml（同时把有实例的 region 记进这个 profile 的 regions）")
+			fmt.Println("Add --apply to write config.yaml (this also records the regions that have instances in this profile's regions)")
 		}
 		return ExitOK, nil
 	}
@@ -82,7 +82,7 @@ func cmdScan(args []string) (int, error) {
 	if err != nil {
 		return ExitUsage, err
 	}
-	fmt.Printf("已写入 %d 台实例，有实例的 region 已记进 %s 的 regions\n", n, name)
+	fmt.Printf("Wrote %d instances; regions with instances are recorded in the regions of %s\n", n, name)
 	if newCfg != nil {
 		core.RegenSSHConfig(newCfg, terminalHooks(nil))
 	}
@@ -90,7 +90,7 @@ func cmdScan(args []string) (int, error) {
 }
 
 func printPlan(p *discovery.Plan, scanned []string) {
-	fmt.Printf("扫描了 %s，发现 %d 台实例，其中 %d 台是新的\n", strings.Join(scanned, "、"), len(p.Candidates), len(p.New()))
+	fmt.Printf("Scanned %s: found %d instances, %d of them new\n", strings.Join(scanned, ", "), len(p.Candidates), len(p.New()))
 	for _, c := range p.Candidates {
 		inst := c.Instance
 		label := inst.Name
@@ -119,7 +119,7 @@ func printPlan(p *discovery.Plan, scanned []string) {
 		}
 	}
 	for _, t := range p.Gone {
-		fmt.Printf("  - %-14s %s  实例已不存在（配置里保留，需要的话手工删除）\n", t.Name, t.Target)
+		fmt.Printf("  - %-14s %s  instance no longer exists (kept in the config; delete it manually if needed)\n", t.Name, t.Target)
 	}
 }
 

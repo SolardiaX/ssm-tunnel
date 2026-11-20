@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// scripted 按剧本返回每次建立隧道的结果。
+// scripted returns a scripted result for each tunnel attempt.
 func scripted(t *testing.T, script []func(h *harness)) (func() *Tunnel, *int) {
 	n := 0
 	var mu sync.Mutex
@@ -69,15 +69,15 @@ func TestRetryPluginDiedUpToFive(t *testing.T) {
 		t.Fatalf("%v %v", r, err)
 	}
 	if *n != 1+MaxRetries {
-		t.Fatalf("应建立 %d 次（首次 + %d 次重试），实际 %d", 1+MaxRetries, MaxRetries, *n)
+		t.Fatalf("want %d attempts (first + %d retries), got %d", 1+MaxRetries, MaxRetries, *n)
 	}
 	want := []time.Duration{1 * time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second}
 	if len(delays) != len(want) {
-		t.Fatalf("间隔 %v", delays)
+		t.Fatalf("delays %v", delays)
 	}
 	for i := range want {
 		if delays[i] != want[i] {
-			t.Fatalf("间隔应递增：%v", delays)
+			t.Fatalf("delays should increase: %v", delays)
 		}
 	}
 }
@@ -87,7 +87,7 @@ func TestRetryRecovers(t *testing.T) {
 	var delays []time.Duration
 	r, _ := fastRetry(&delays).Run(context.Background(), newT, nil, nil)
 	if r != ReasonIdle || *n != 2 {
-		t.Fatalf("第二次成功后按空闲断开结束，不再重连：%v n=%d", r, *n)
+		t.Fatalf("after the second attempt succeeds it ends idle and does not reconnect: %v n=%d", r, *n)
 	}
 }
 
@@ -97,7 +97,7 @@ func TestRetryNotForPermanentFailures(t *testing.T) {
 		var delays []time.Duration
 		fastRetry(&delays).Run(context.Background(), newT, nil, nil)
 		if *n != 1 {
-			t.Errorf("%s 重试永远不会成功，不应重试：%d 次", code, *n)
+			t.Errorf("%s can never succeed on retry and should not be retried: %d attempts", code, *n)
 		}
 	}
 }
@@ -107,7 +107,7 @@ func TestRetryThrottledUsesLargerBase(t *testing.T) {
 	var delays []time.Duration
 	fastRetry(&delays).Run(context.Background(), newT, nil, nil)
 	if len(delays) == 0 || delays[0] != 5*time.Second {
-		t.Fatalf("限流时直接进指数退避，起点更大：%v", delays)
+		t.Fatalf("throttling goes straight to exponential backoff with a larger start: %v", delays)
 	}
 }
 
@@ -116,7 +116,7 @@ func TestRetryJitterRange(t *testing.T) {
 		d := time.Second
 		j := Retry{}.withDefaults().Jitter(d)
 		if j < d || j >= d*3/2 {
-			t.Fatalf("抖动应在 [d, 1.5d) 内：%v", j)
+			t.Fatalf("jitter should be within [d, 1.5d): %v", j)
 		}
 	}
 }
@@ -127,6 +127,6 @@ func TestRetryCancel(t *testing.T) {
 	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
 	r, err := DefaultRetry().Run(ctx, newT, nil, nil)
 	if r != ReasonUserStop || err != nil {
-		t.Fatalf("ctx 取消算用户断开：%v %v", r, err)
+		t.Fatalf("ctx cancellation counts as a user stop: %v %v", r, err)
 	}
 }

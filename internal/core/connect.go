@@ -25,17 +25,17 @@ import (
 	"ssm-tunnel/internal/tunnel"
 )
 
-// Env 是进程级的环境。
+// Env is the process-wide environment.
 type Env struct {
 	StateDir   string
 	PluginPath string
 	Profiles   []auth.Profile
 	Secrets    *Secrets
-	// Log 是 core 的日志（转发层、清理等内部事件）。为 nil 时丢弃。
+	// Log is the core log (forwarding layer, cleanup and other internal events). Discarded when nil.
 	Log *slog.Logger
 }
 
-// NewEnv 查找 plugin、读取 profile。
+// NewEnv locates the plugin and reads the profiles.
 func NewEnv(stateDir string) (*Env, error) {
 	pluginPath, err := plugin.Find()
 	if err != nil {
@@ -52,27 +52,28 @@ func NewEnv(stateDir string) (*Env, error) {
 	return &Env{StateDir: stateDir, PluginPath: pluginPath, Profiles: profiles, Secrets: &Secrets{}}, nil
 }
 
-// ConnectOptions 是一次连接的选项。
+// ConnectOptions are the options for one connection.
 type ConnectOptions struct {
 	NoIdleTimeout bool
-	// Force：PingStatus 不是 Online、或者之前记住了 RDP 的 AccessDenied 时仍然尝试（4.5、4.11）。
+	// Force tries anyway when PingStatus is not Online or an RDP AccessDenied was remembered earlier (4.5, 4.11).
 	Force bool
 }
 
-// UsageError 表示配置或参数错误（不是连接失败）。
+// UsageError reports a configuration or argument error (not a connection failure).
 type UsageError struct{ Err error }
 
 func (e *UsageError) Error() string { return e.Err.Error() }
 func (e *UsageError) Unwrap() error { return e.Err }
 
-// NeedsForce 表示预检没通过，用户确认后可以加 Force 重试。
+// NeedsForce reports that the preflight check failed; the caller can retry with Force after the user confirms.
 type NeedsForce struct{ Msg string }
 
 func (e *NeedsForce) Error() string { return e.Msg }
 
-// Connect 建立一条隧道并一直运行到它结束（4.5 的完整流程）：凭证 → PingStatus 预检 → 启动清理 →
-// 双栈监听 → StartSession → plugin → 接受连接；可重试的失败自动重建；睡眠唤醒、网络变化时探测存活。
-// 阻塞直到隧道以不可重试的原因结束，或 ctx 取消（ReasonUserStop）。
+// Connect establishes a tunnel and runs it until it ends (the full flow of 4.5): credentials -> PingStatus preflight ->
+// startup cleanup -> dual-stack listen -> StartSession -> plugin -> accept connections. Retryable failures are rebuilt
+// automatically; on wake from sleep or network change it probes liveness. It blocks until the tunnel ends for a
+// non-retryable reason, or ctx is cancelled (ReasonUserStop).
 func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel, opts ConnectOptions, h Hooks) (tunnel.Reason, error) {
 	tid := t.ID().String()
 	status := TunnelStatus{ID: tid, Name: t.Name, LocalPort: t.LocalPort, State: "connecting"}
@@ -92,10 +93,10 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 			s.State, s.Reason, s.LastError = stateFor(r), r.String(), err.Error()
 		})
 		var nf *NeedsForce
-		if !errors.As(err, &nf) { // NeedsForce 由调用方决定怎么提示（CLI 提示 --force，界面提供"仍然尝试连接"）
+		if !errors.As(err, &nf) { // the caller decides how to present NeedsForce (CLI suggests --force, the UI offers "Connect anyway")
 			e := Event{Tunnel: t.Name, Level: Error, Notify: true, Text: err.Error()}
 			if r == tunnel.ReasonCredentials {
-				e.Action = "login" // 通知里带上"重新登录"按钮（5.4）
+				e.Action = "login" // attach a "Sign in again" button to the notification (5.4)
 			}
 			h.emit(e)
 		}
@@ -104,17 +105,17 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 	publish(func(*TunnelStatus) {})
 
 	if t.SSH != nil && t.SSH.OSUser == "" {
-		return fail(tunnel.ReasonNone, &UsageError{fmt.Errorf("隧道 %s 没有配置 ssh.os_user，推送公钥需要它；请在 config.yaml 里填写", t.Name)})
+		return fail(tunnel.ReasonNone, &UsageError{fmt.Errorf("tunnel %s has no ssh.os_user, which is required to push the public key; set it in config.yaml", t.Name)})
 	}
 	prof, ok := auth.Find(env.Profiles, t.Profile)
 	if !ok {
-		return fail(tunnel.ReasonNone, &UsageError{fmt.Errorf("~/.aws/config 里没有 profile %q", t.Profile)})
+		return fail(tunnel.ReasonNone, &UsageError{fmt.Errorf("profile %q not found in ~/.aws/config", t.Profile)})
 	}
 
-	// 第 1 步：检查凭证。
+	// Step 1: check credentials.
 	id, err := auth.CheckIdentity(ctx, prof)
 	if err != nil {
-		return fail(tunnel.ReasonCredentials, fmt.Errorf("%s 的凭证无效，请重新登录：%w", t.Profile, err))
+		return fail(tunnel.ReasonCredentials, fmt.Errorf("credentials for %s are invalid, sign in again: %w", t.Profile, err))
 	}
 	if h.OnIdentity != nil {
 		h.OnIdentity(t.Profile, id)
@@ -125,26 +126,26 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 	}
 	ssmc := ssm.NewFromConfig(awsCfg)
 
-	// 第 2 步：PingStatus 预检。它在 region 错误或实例未注册时只会返回含义模糊的 TargetNotConnected。
+	// Step 2: PingStatus preflight. With a wrong region or an unregistered instance StartSession only returns an ambiguous TargetNotConnected.
 	ping, err := session.CheckPing(ctx, ssmc, t.Target)
 	if err != nil {
 		if r := tunnel.Classify(err); r == tunnel.ReasonAccessDenied || r == tunnel.ReasonCredentials {
-			return fail(r, fmt.Errorf("查询实例状态失败：%w", err))
+			return fail(r, fmt.Errorf("query instance status: %w", err))
 		}
-		say(Warn, false, "查询实例状态失败，继续尝试连接：%v", err)
+		say(Warn, false, "Failed to query instance status, trying to connect anyway: %v", err)
 	} else if msg := ping.Explain(t.Region); msg != "" {
-		// 只是提前给出更清楚的提示，不是保证：提供"仍然尝试连接"，不能把用户堵死。
+		// This only gives a clearer hint up front, not a guarantee: offer "Connect anyway" instead of blocking the user.
 		if !opts.Force {
 			return fail(tunnel.ReasonTargetNotConnected, &NeedsForce{msg})
 		}
-		say(Warn, false, "%s——仍然尝试连接", msg)
+		say(Warn, false, "%s; trying to connect anyway", msg)
 	}
 	oldAgent := ping != nil && (discovery.Instance{AgentVersion: ping.AgentVersion}).OldAgent()
 
 	StartupCleanup(ctx, env.StateDir, h)
 	st, _ := state.Load(env.StateDir)
 	if oldAgent && st.MarkShown("old-agent/"+t.Target, time.Now()) {
-		say(Warn, true, "这台实例的 SSM Agent 版本较旧，同一时间只支持一条连接，多开终端或 RDP 重连可能失败")
+		say(Warn, true, "This instance runs an old SSM Agent that supports only one connection at a time; multiple terminals or RDP reconnects may fail")
 		st.Save(env.StateDir)
 	}
 	plan := prepareRDP(ctx, t, id, st, env.StateDir,
@@ -183,9 +184,9 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 			if p := currentProc(); p != nil {
 				rec.PID, rec.PluginPort = p.PID(), p.Port()
 			}
-			// 会话 ID 要落到状态文件：进程被 SIGKILL 时跑不到 TerminateSession，下次启动靠它清理（4.5）。
+			// The session ID must be written to the state file: on SIGKILL TerminateSession never runs, and the next start cleans up using it (4.5).
 			if err := state.WritePID(env.StateDir, rec); err != nil {
-				say(Warn, false, "写进程记录失败：%v", err)
+				say(Warn, false, "Failed to write process record: %v", err)
 			}
 		},
 		OnEvent: func(e tunnel.Event) { tunnelEvent(e, say, publish) },
@@ -201,7 +202,7 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 
 	say(Info, false, "%s  %s · %s (%s)", t.Target, t.Region, t.Profile, id.Account)
 
-	// 睡眠唤醒、网络变化时探测当前隧道（4.12、4.13）：判定已死就结束它，交给重试重新建立。
+	// Probe the current tunnel on wake from sleep or network change (4.12, 4.13): if it is dead, end it and let the retry rebuild it.
 	var curMu sync.Mutex
 	var cur *tunnel.Tunnel
 	prober := &probe.Prober{PluginPort: func() int {
@@ -228,7 +229,7 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 			return
 		}
 		r := prober.Check(wctx)
-		say(Info, false, "%s，检查隧道：%s", k, r.Reason)
+		say(Info, false, "%s, checking tunnel: %s", k, r.Reason)
 		if r.Dead {
 			tn.Stop(tunnel.ReasonPluginDied)
 		}
@@ -243,28 +244,28 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 		connects++
 		port := tn.PluginPort()
 		if connects > 1 {
-			say(Info, false, "已重新连接 · plugin 端口 %d", port)
+			say(Info, false, "Reconnected · plugin port %d", port)
 		} else {
-			say(Info, false, "监听 127.0.0.1:%d 和 [::1]:%d · plugin 端口 %d", t.LocalPort, t.LocalPort, port)
+			say(Info, false, "Listening on 127.0.0.1:%d and [::1]:%d · plugin port %d", t.LocalPort, t.LocalPort, port)
 		}
 		publish(func(s *TunnelStatus) { s.State, s.PluginPort, s.Reason, s.LastError = "connected", port, "", "" })
 		if connects > 1 {
 			return
 		}
 		if plan != nil {
-			// 第 6 步：隧道已经可用，在后台下发凭据，失败只降级提示（4.5、4.11）。
+			// Step 6: the tunnel is usable; provision credentials in the background. Failure only degrades to a warning (4.5, 4.11).
 			go plan.provision(ctx, env, tid, h, publish)
 		}
 	}
 	onRetry := func(e tunnel.RetryEvent) {
 		publish(func(s *TunnelStatus) { s.State, s.Reason = "retrying", e.Reason.String() })
-		say(Warn, false, "%s，%d 秒后重试（第 %d/%d 次）", e.Reason, int(e.Delay.Round(time.Second).Seconds()), e.Attempt, tunnel.MaxRetries)
+		say(Warn, false, "%s, retrying in %d s (attempt %d/%d)", e.Reason, int(e.Delay.Round(time.Second).Seconds()), e.Attempt, tunnel.MaxRetries)
 	}
 	r, err := tunnel.DefaultRetry().Run(ctx, func() *tunnel.Tunnel { return tunnel.New(topts, deps) }, onConnected, onRetry)
 	stopWatch()
 	env.Secrets.clear(tid)
 	if plan != nil && connects > 0 {
-		// 优雅退出会等这一步完成（带超时）；强制退出不保证（4.11）。空闲断开也照样执行。
+		// A graceful exit waits for this step (with a timeout); a forced exit does not guarantee it (4.11). Idle disconnects run it too.
 		plan.finish(h)
 	}
 	publish(func(s *TunnelStatus) {
@@ -277,8 +278,8 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 	if r.IsError() {
 		say(Error, true, "%s", errText(r, err))
 	} else if r != tunnel.ReasonUserStop && r != tunnel.ReasonShutdown {
-		// 本地空闲断开是用户预期内的，默认不发通知（notify_on_idle）；服务端空闲断开往往出乎意料
-		// （比如 idle_timeout 设为 0 也挡不住），总是通知并提示可以调大服务端超时（4.7）。
+		// A local idle disconnect is expected by the user, so no notification by default (notify_on_idle). A server-side idle
+		// disconnect is often surprising (even idle_timeout 0 cannot prevent it): always notify and hint at raising the server timeout (4.7).
 		notify := r == tunnel.ReasonServerIdle || (r == tunnel.ReasonIdle && cfg.Defaults.NotifyOnIdle)
 		say(Info, notify, "%s", r)
 	}
@@ -288,12 +289,12 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 func errText(r tunnel.Reason, err error) string {
 	msg := r.String()
 	if err != nil && !strings.Contains(err.Error(), msg) {
-		msg += "：" + err.Error()
+		msg += ": " + err.Error()
 	}
 	return msg
 }
 
-// stateFor 把结束原因映射成菜单里的状态（4.4）。本地空闲断开和服务端空闲断开要区分显示（4.7）。
+// stateFor maps the end reason to the menu state (4.4). Local and server-side idle disconnects are shown differently (4.7).
 func stateFor(r tunnel.Reason) string {
 	switch r {
 	case tunnel.ReasonNone, tunnel.ReasonUserStop, tunnel.ReasonShutdown:
@@ -311,32 +312,32 @@ func stateFor(r tunnel.Reason) string {
 func tunnelEvent(e tunnel.Event, say func(Level, bool, string, ...any), publish func(func(*TunnelStatus))) {
 	switch e.Kind {
 	case tunnel.EventConnected:
-		// 会话 ID 不是秘密：记下来，可以和 CloudTrail 里的 StartSession / TerminateSession 对应。
-		say(Info, false, "SSM 会话 %s 已建立", e.SessionID)
+		// The session ID is not a secret: log it so it can be matched with StartSession / TerminateSession in CloudTrail.
+		say(Info, false, "SSM session %s established", e.SessionID)
 	case tunnel.EventKeyPushed:
-		say(Info, false, "新连接 · 公钥已就绪 %s（45 秒内的连接复用同一次推送）", e.Fingerprint)
+		say(Info, false, "New connection · public key ready %s (connections within 45 s reuse the same push)", e.Fingerprint)
 		now := time.Now().Format(time.RFC3339)
 		publish(func(s *TunnelStatus) { s.LastKeyPush = now })
 	case tunnel.EventKeyPushFailed:
-		// 公钥推送失败要单独提示具体原因，不要让用户只看到 Permission denied (publickey)（4.6）。
-		say(Error, true, "公钥推送失败，已关闭这个连接：%v", e.Err)
+		// Report the specific cause of a key push failure, rather than leaving the user with just Permission denied (publickey) (4.6).
+		say(Error, true, "Public key push failed, closed this connection: %v", e.Err)
 	case tunnel.EventConnOpened:
 		publish(func(s *TunnelStatus) { s.Active = e.Active })
 	case tunnel.EventConnClosed:
 		publish(func(s *TunnelStatus) { s.Active = e.Active })
-		say(Info, false, "连接关闭 · 当前 %d 个连接", e.Active)
+		say(Info, false, "Connection closed · %d active", e.Active)
 	case tunnel.EventDialFailed:
-		say(Warn, false, "连不上 plugin 的端口：%v", e.Err)
+		say(Warn, false, "Cannot reach the plugin port: %v", e.Err)
 	case tunnel.EventSessionChanged:
-		say(Info, false, "plugin 重建了会话 %s", e.SessionID)
+		say(Info, false, "Plugin rebuilt session %s", e.SessionID)
 	}
 }
 
-// StartupCleanup 清理上次崩溃或被强杀后留下的 plugin 进程和 AWS 侧会话（4.5）。失败不影响启动。
+// StartupCleanup cleans up plugin processes and AWS sessions left behind by a previous crash or forced kill (4.5). Failure does not block startup.
 func StartupCleanup(ctx context.Context, stateDir string, h Hooks) {
 	term := func(ctx context.Context, profile, region, id string) error {
 		if profile == "" || region == "" {
-			return errors.New("记录里没有 profile 或 region")
+			return errors.New("record has no profile or region")
 		}
 		c, err := auth.LoadConfig(ctx, profile, region)
 		if err != nil {
@@ -346,21 +347,21 @@ func StartupCleanup(ctx context.Context, stateDir string, h Hooks) {
 	}
 	res, err := session.Cleanup(ctx, stateDir, SelfName(), term)
 	if err != nil {
-		h.emit(Event{Level: Warn, Text: "启动清理失败：" + err.Error()})
+		h.emit(Event{Level: Warn, Text: "Startup cleanup failed: " + err.Error()})
 		return
 	}
 	if n := len(res.KilledPlugins); n > 0 {
-		h.emit(Event{Text: fmt.Sprintf("已结束 %d 个上次残留的 session-manager-plugin 进程", n)})
+		h.emit(Event{Text: fmt.Sprintf("Terminated %d leftover session-manager-plugin processes", n)})
 	}
 	if n := len(res.Terminated); n > 0 {
-		h.emit(Event{Text: fmt.Sprintf("已结束 %d 个上次残留的 AWS 会话", n)})
+		h.emit(Event{Text: fmt.Sprintf("Terminated %d leftover AWS sessions", n)})
 	}
 	for _, k := range res.Kept {
-		h.emit(Event{Level: Warn, Text: "残留会话暂时清理不了，留到下次：" + k})
+		h.emit(Event{Level: Warn, Text: "Cannot clean up leftover session yet, will retry next time: " + k})
 	}
 }
 
-// SelfName 是当前 ssmt 可执行文件的名字，用来确认进程记录的主人确实是 ssmt（防 pid 复用）。
+// SelfName is the name of the current ssmt executable, used to confirm a process record really belongs to ssmt (guards against pid reuse).
 func SelfName() string {
 	exe, err := os.Executable()
 	if err != nil {

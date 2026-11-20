@@ -20,29 +20,29 @@ import (
 	"ssm-tunnel/internal/tunnel"
 )
 
-// ScanResult 是一次实例发现的结果。
+// ScanResult is the result of one instance discovery.
 type ScanResult struct {
 	Profile    string
-	Regions    []string          // 实际扫描成功的 region
-	Skipped    []string          // 无权访问（SCP 禁掉、opt-in 没开通）、静默跳过的 region
-	Failed     map[string]string // 真正失败的 region 及原因
-	AllRegions bool              // 这次扫的是账号里所有已启用的 region
-	RegionNote string            // 给用户看的说明，比如没有 ec2:DescribeRegions 权限时退回了默认 region
+	Regions    []string          // regions actually scanned successfully
+	Skipped    []string          // regions silently skipped for lack of access (blocked by SCP, opt-in not enabled)
+	Failed     map[string]string // regions that really failed, with reasons
+	AllRegions bool              // this scan covered all enabled regions of the account
+	RegionNote string            // a note for the user, e.g. fell back to the default region without ec2:DescribeRegions permission
 	Found      []discovery.Instance
 	Plan       *discovery.Plan
 }
 
-// ScanOptions 是扫描的选项。
+// ScanOptions are the scan options.
 type ScanOptions struct {
-	// AllRegions：配置里写了 regions 也扫描所有已启用的 region（新实例开在别的 region 时用）。
+	// AllRegions scans all enabled regions even if the config lists regions (for new instances launched in other regions).
 	AllRegions bool
-	// Progress 不为 nil 时报告进度，供界面显示"正在扫描 3/18 个 region"（4.3）。
+	// Progress, when non-nil, reports progress so the UI can show "Scanning 3/18 regions" (4.3).
 	Progress func(ScanProgress)
-	// Verified：调用方刚验证过这个 profile 的凭证（Manager 里有未过期的身份），跳过扫描前的身份检查，省 1～2 秒。
+	// Verified means the caller just verified this profile's credentials (the Manager has an unexpired identity), so the identity check before scanning is skipped, saving 1-2 s.
 	Verified bool
 }
 
-// ScanProgress 是扫描进度。Stage：auth（验证凭证）、regions（列出 region）、scan（逐个 region 扫描）。
+// ScanProgress is the scan progress. Stage: auth (verify credentials), regions (list regions), scan (scan region by region).
 type ScanProgress struct {
 	Stage  string `json:"stage"`
 	Done   int    `json:"done"`
@@ -56,14 +56,14 @@ func (o ScanOptions) report(p ScanProgress) {
 	}
 }
 
-// CredentialsError 表示 profile 的凭证无效或过期。界面据此提示"需要先登录"并提供登录按钮。
+// CredentialsError reports that a profile's credentials are invalid or expired. The UI uses it to prompt "Sign in first" and offer a sign-in button.
 type CredentialsError struct {
 	Profile string
 	Err     error
 }
 
 func (e *CredentialsError) Error() string {
-	return fmt.Sprintf("%s 的凭证无效，请先登录：%v", e.Profile, e.Err)
+	return fmt.Sprintf("credentials for %s are invalid, sign in first: %v", e.Profile, e.Err)
 }
 
 func (e *CredentialsError) Unwrap() error { return e.Err }
@@ -77,8 +77,8 @@ func configuredRegions(cfg *config.Config, profile string) []string {
 	return nil
 }
 
-// regionsToScan 决定要扫的 region（4.3）：配置里写了 regions 就用它们；没写或者要求扫全部时，
-// 用 ec2:DescribeRegions 列出账号里所有已启用的 region；没有这个权限时退回 profile 的默认 region。
+// regionsToScan decides which regions to scan (4.3): the regions in the config if listed; otherwise, or when asked to scan all,
+// all enabled regions of the account via ec2:DescribeRegions; without that permission it falls back to the profile's default region.
 func regionsToScan(ctx context.Context, cfg *config.Config, p auth.Profile, opts ScanOptions) (regions []string, all bool, note string, err error) {
 	configured := configuredRegions(cfg, p.Name)
 	if len(configured) > 0 && !opts.AllRegions {
@@ -89,7 +89,7 @@ func regionsToScan(ctx context.Context, cfg *config.Config, p auth.Profile, opts
 		home = configured[0]
 	}
 	if home == "" {
-		home = "us-east-1" // 只用来调 DescribeRegions，任何已启用的 region 都可以
+		home = "us-east-1" // only used to call DescribeRegions; any enabled region works
 	}
 	awsCfg, err := auth.LoadConfig(ctx, p.Name, home)
 	if err != nil {
@@ -104,20 +104,20 @@ func regionsToScan(ctx context.Context, cfg *config.Config, p auth.Profile, opts
 		fallback = []string{p.Region}
 	}
 	if len(fallback) == 0 {
-		return nil, false, "", &UsageError{fmt.Errorf("列不出账号里的 region（%v），profile %q 也没有默认 region；请在 config.yaml 里为它写 regions", lerr, p.Name)}
+		return nil, false, "", &UsageError{fmt.Errorf("cannot list the account's regions (%v) and profile %q has no default region; set regions for it in config.yaml", lerr, p.Name)}
 	}
-	return fallback, false, fmt.Sprintf("没有 ec2:DescribeRegions 权限，只扫描了 %s；可以授权这个 action，或者在配置的 regions 里写上实例所在的 region",
-		strings.Join(fallback, "、")), nil
+	return fallback, false, fmt.Sprintf("No ec2:DescribeRegions permission, scanned only %s; grant that action or list the instance's region under regions in the config",
+		strings.Join(fallback, ", ")), nil
 }
 
-// Scan 扫描 profile 的实例并生成写入计划（只读，不写任何文件）。
+// Scan scans the profile's instances and builds a write plan (read-only, writes no files).
 func Scan(ctx context.Context, env *Env, cfg *config.Config, profile string, opts ScanOptions) (*ScanResult, error) {
 	prof, ok := auth.Find(env.Profiles, profile)
 	if !ok {
-		return nil, &UsageError{fmt.Errorf("~/.aws/config 里没有 profile %q", profile)}
+		return nil, &UsageError{fmt.Errorf("profile %q not found in ~/.aws/config", profile)}
 	}
 	if !prof.Allowed {
-		return nil, &UsageError{fmt.Errorf("profile %q 不可用：%s", profile, prof.Reason)}
+		return nil, &UsageError{fmt.Errorf("profile %q is unavailable: %s", profile, prof.Reason)}
 	}
 	if !opts.Verified {
 		opts.report(ScanProgress{Stage: "auth"})
@@ -139,11 +139,11 @@ func Scan(ctx context.Context, env *Env, cfg *config.Config, profile string, opt
 		}
 		return discovery.Clients{EC2: ec2.NewFromConfig(awsCfg), SSM: ssm.NewFromConfig(awsCfg)}, nil
 	}, func(r string) {
-		done++ // ScanRegions 持锁调用，不需要再加锁
+		done++ // ScanRegions is called with the lock held; no extra locking needed
 		opts.report(ScanProgress{Stage: "scan", Done: done, Total: len(regions), Region: r})
 	})
 	if opts.Verified && len(rr.Scanned) == 0 && len(rr.Failed) > 0 {
-		// 跳过了身份检查而全部失败：多半是凭证刚失效，补查一次，好让界面提示登录而不是报一堆 region 错误。
+		// Identity check was skipped and everything failed: the credentials most likely just expired. Check once more so the UI prompts sign-in instead of a pile of region errors.
 		if _, err := auth.CheckIdentity(ctx, prof); err != nil {
 			return nil, &CredentialsError{Profile: profile, Err: err}
 		}
@@ -159,9 +159,9 @@ func Scan(ctx context.Context, env *Env, cfg *config.Config, profile string, opt
 	return res, nil
 }
 
-// Apply 把扫描结果写入配置。selected 为 nil 时写入全部新实例，否则只写入选中的实例 ID。
-// 同时把这个 profile 下有隧道的 region 记进它的 regions，以后刷新只扫这些（4.3）。
-// 在共享状态锁内重新读配置、重新生成计划：扫描期间配置可能被改过（4.9）。返回写入的内容和新配置。
+// Apply writes the scan result to the config. With selected nil it writes all new instances, otherwise only the selected instance IDs.
+// It also records the regions of this profile that have tunnels in its regions, so later refreshes scan only those (4.3).
+// It re-reads the config and rebuilds the plan under the shared state lock, since the config may have changed during the scan (4.9). Returns what was written and the new config.
 func Apply(env *Env, cfgPath string, res *ScanResult, selected map[string]bool, opts config.Options) ([]byte, *config.Config, int, error) {
 	var out []byte
 	var newCfg *config.Config
@@ -189,7 +189,7 @@ func Apply(env *Env, cfgPath string, res *ScanResult, selected map[string]bool, 
 		if len(add) == 0 {
 			return nil
 		}
-		// 新隧道和 regions 在内存里一起拼好，一次原子写入。
+		// New tunnels and regions are assembled in memory together and written atomically in one go.
 		next, err := config.AppendTunnels(data, res.Profile, add)
 		if err != nil {
 			return err

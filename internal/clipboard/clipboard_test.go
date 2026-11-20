@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// 每个测试用一个临时命名的私有剪贴板，绝不碰用户的系统剪贴板。
+// Each test uses a temporarily named private pasteboard and never touches the user's system clipboard.
 func privateBoard(t *testing.T) *Board {
 	b := &Board{Name: fmt.Sprintf("org.ssm-tunnel.test.%d.%s", os.Getpid(), t.Name())}
 	t.Cleanup(func() { releaseForTest(b.Name) })
@@ -22,20 +22,20 @@ func TestWriteAndClearIfUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, ok := readForTest(b.Name); !ok || got != "s3cret-Aa1!" {
-		t.Fatalf("写入的内容 %q", got)
+		t.Fatalf("written content %q", got)
 	}
 	b.mu.Lock()
 	gen := b.gen
 	b.mu.Unlock()
 	if !b.ClearIfUnchanged(gen) {
-		t.Fatal("没人改过时应清除")
+		t.Fatal("should clear when nobody changed it")
 	}
 	if got, ok := readForTest(b.Name); ok && got != "" {
-		t.Fatalf("应已清除：%q", got)
+		t.Fatalf("should be cleared: %q", got)
 	}
 }
 
-// 用户在这 60 秒里复制了别的东西：不能清掉。
+// The user copied something else within the 60 seconds: must not clear it.
 func TestDoesNotClearUserContent(t *testing.T) {
 	b := privateBoard(t)
 	if err := b.WriteSecret("s3cret"); errors.Is(err, ErrUnsupported) {
@@ -44,19 +44,19 @@ func TestDoesNotClearUserContent(t *testing.T) {
 	b.mu.Lock()
 	gen := b.gen
 	b.mu.Unlock()
-	writeConcealed(b.Name, "用户自己复制的内容") // 模拟别的程序写入（changeCount 变了）
+	writeConcealed(b.Name, "content the user copied") // simulate another program writing (changeCount changes)
 	b.mu.Lock()
-	b.gen = gen // 恢复成我们那次写入的记录
+	b.gen = gen // restore the record of our own write
 	b.mu.Unlock()
 	if b.ClearIfUnchanged(gen) {
-		t.Fatal("剪贴板被别人改过，不应清除")
+		t.Fatal("clipboard was changed by someone else; should not clear")
 	}
-	if got, _ := readForTest(b.Name); got != "用户自己复制的内容" {
-		t.Fatalf("用户的内容被清掉了：%q", got)
+	if got, _ := readForTest(b.Name); got != "content the user copied" {
+		t.Fatalf("user content was cleared: %q", got)
 	}
 }
 
-// 又写了一次密码：旧的计时不能清掉新的。
+// A password was written again: the old timer must not clear the new one.
 func TestNewerWriteWins(t *testing.T) {
 	b := privateBoard(t)
 	if err := b.WriteSecret("old"); errors.Is(err, ErrUnsupported) {
@@ -67,7 +67,7 @@ func TestNewerWriteWins(t *testing.T) {
 	b.mu.Unlock()
 	b.WriteSecret("new")
 	if b.ClearIfUnchanged(old) {
-		t.Fatal("旧的计时不应清掉新写入的密码")
+		t.Fatal("old timer should not clear the newly written password")
 	}
 	if got, _ := readForTest(b.Name); got != "new" {
 		t.Fatalf("%q", got)

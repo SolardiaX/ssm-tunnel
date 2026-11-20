@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// tcpPair 返回一对真实的回环 TCP 连接。
+// tcpPair returns a pair of real loopback TCP connections.
 func tcpPair(t *testing.T) (client, server net.Conn) {
 	t.Helper()
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -33,8 +33,9 @@ func tcpPair(t *testing.T) (client, server net.Conn) {
 	return client, <-ch
 }
 
-// 模拟 `ssh host 'cat > f' < bigfile`：客户端发完数据就半关闭写端，
-// 服务端读到 EOF 之后才开始回写输出。只等一个方向的实现会截断这段输出。
+// Simulates `ssh host 'cat > f' < bigfile`: the client half-closes its write side after sending,
+// and the server only starts writing output after reading EOF. An implementation that waits for
+// just one direction would truncate that output.
 func TestPipe_HalfClosePreserved(t *testing.T) {
 	client, relayIn := tcpPair(t)
 	relayOut, server := tcpPair(t)
@@ -45,9 +46,9 @@ func TestPipe_HalfClosePreserved(t *testing.T) {
 	go func() {
 		got, _ := io.ReadAll(server)
 		if !bytes.Equal(got, payload) {
-			t.Errorf("服务端收到 %d 字节，期望 %d", len(got), len(payload))
+			t.Errorf("server received %d bytes, want %d", len(got), len(payload))
 		}
-		time.Sleep(50 * time.Millisecond) // 让 relay 的一个方向先结束
+		time.Sleep(50 * time.Millisecond) // let one direction of the relay finish first
 		server.Write(reply)
 		server.Close()
 	}()
@@ -68,15 +69,15 @@ func TestPipe_HalfClosePreserved(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(got, reply) {
-		t.Fatalf("半关闭之后的输出被截断：收到 %d 字节，期望 %d", len(got), len(reply))
+		t.Fatalf("output after half-close was truncated: got %d bytes, want %d", len(got), len(reply))
 	}
 	<-pipeDone
 	if up != int64(len(payload)) || down != int64(len(reply)) {
-		t.Fatalf("字节计数不对：up=%d down=%d", up, down)
+		t.Fatalf("wrong byte counts: up=%d down=%d", up, down)
 	}
 }
 
-// 一方永不 EOF 时，Pipe 要在 linger 之后返回，而不是永远挂住。
+// When one side never sends EOF, Pipe must return after linger instead of hanging forever.
 func TestPipe_LingerBound(t *testing.T) {
 	client, relayIn := tcpPair(t)
 	relayOut, server := tcpPair(t)
@@ -87,15 +88,15 @@ func TestPipe_LingerBound(t *testing.T) {
 		Pipe(relayIn, relayOut, 100*time.Millisecond)
 		close(done)
 	}()
-	client.Close() // client→server 方向结束；server 从不关闭
+	client.Close() // client->server direction ends; server never closes
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):
-		t.Fatal("linger 到期后 Pipe 应返回")
+		t.Fatal("Pipe should return once linger expires")
 	}
 }
 
-// 不支持 CloseWrite 的连接（net.Pipe）也要能正常结束。
+// Connections without CloseWrite (net.Pipe) must also finish cleanly.
 func TestPipe_NoCloseWrite(t *testing.T) {
 	a1, a2 := net.Pipe()
 	b1, b2 := net.Pipe()
@@ -110,7 +111,7 @@ func TestPipe_NoCloseWrite(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):
-		t.Fatal("Pipe 没有结束")
+		t.Fatal("Pipe did not finish")
 	}
 }
 
@@ -126,9 +127,9 @@ func TestPipe_NoGoroutineLeak(t *testing.T) {
 		}()
 		client.Close()
 		if i%2 == 0 {
-			server.Close() // 两个方向都自然结束
+			server.Close() // both directions finish naturally
 		}
-		<-done // 奇数轮走 linger 到期的路径
+		<-done // odd rounds take the linger-expiry path
 		server.Close()
 	}
 	deadline := time.Now().Add(2 * time.Second)
@@ -136,14 +137,14 @@ func TestPipe_NoGoroutineLeak(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if n := runtime.NumGoroutine(); n > before+2 {
-		t.Fatalf("goroutine 泄漏：之前 %d，之后 %d", before, n)
+		t.Fatalf("goroutine leak: before %d, after %d", before, n)
 	}
 }
 
-// fakeListener 按剧本返回 Accept 的结果。
+// fakeListener returns scripted Accept results.
 type fakeListener struct {
 	mu     sync.Mutex
-	script []error // nil 表示返回一个连接
+	script []error // nil means return a connection
 	closed chan struct{}
 	once   sync.Once
 }
@@ -172,7 +173,7 @@ func (f *fakeListener) Accept() (net.Conn, error) {
 func (f *fakeListener) Close() error   { f.once.Do(func() { close(f.closed) }); return nil }
 func (f *fakeListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1} }
 
-// 瞬时错误（EMFILE 等）不能让 accept 循环退出。
+// Transient errors (EMFILE etc.) must not make the accept loop exit.
 func TestServe_SurvivesTransientErrors(t *testing.T) {
 	emfile := &net.OpError{Op: "accept", Err: syscall.EMFILE}
 	l := newFakeListener(emfile, emfile, nil, emfile, nil)
@@ -194,13 +195,13 @@ func TestServe_SurvivesTransientErrors(t *testing.T) {
 	select {
 	case <-got2:
 	case err := <-ret:
-		t.Fatalf("Serve 在瞬时错误上退出了：%v", err)
+		t.Fatalf("Serve exited on a transient error: %v", err)
 	case <-time.After(3 * time.Second):
-		t.Fatal("超时")
+		t.Fatal("timed out")
 	}
 	l.Close()
 	if err := <-ret; err != nil {
-		t.Fatalf("监听关闭时应返回 nil：%v", err)
+		t.Fatalf("should return nil when the listener is closed: %v", err)
 	}
 }
 
@@ -216,12 +217,12 @@ func TestServe_ContextCancel(t *testing.T) {
 	select {
 	case err := <-ret:
 		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("应返回 context.Canceled：%v", err)
+			t.Fatalf("should return context.Canceled: %v", err)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("ctx 取消后 Serve 应返回")
+		t.Fatal("Serve should return after ctx is canceled")
 	}
 	if _, err := net.Dial("tcp4", l.Addr().String()); err == nil {
-		t.Fatal("ctx 取消后监听应已关闭")
+		t.Fatal("listener should be closed after ctx is canceled")
 	}
 }

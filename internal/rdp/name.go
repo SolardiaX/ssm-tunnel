@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// Windows 本地用户名上限 20 字符，ssmt- 占 5 个。
+// Windows local user names are limited to 20 characters; ssmt- takes 5.
 const (
 	Prefix      = "ssmt-"
 	maxIdent    = 15
@@ -21,20 +21,20 @@ var (
 	reGroup  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9 _-]{0,63}$`)
 )
 
-// ValidUser 判断账号名是否满足 4.1 的校验：ssmt- 前缀是强制的，所以绝不可能指到
-// Administrator、域账号或任何已存在的账号上。
+// ValidUser reports whether an account name passes the 4.1 validation. The ssmt- prefix is mandatory, so it
+// can never point at Administrator, a domain account or any other existing account.
 func ValidUser(u string) bool {
 	return reOSUser.MatchString(u) && !strings.HasSuffix(u, ".")
 }
 
-// DeriveUser 按 AWS 调用者身份派生账号名（4.11）：取角色会话名（ARN 最后一段），
-// 转小写、去掉 [a-z0-9._-] 以外的字符，拼成 ssmt-<标识>。
-// 一旦需要截断，就改用 ssmt-<前 10 个字符去掉尾部的 . 和 ->-<原始标识的 4 位十六进制哈希>，
-// 避免两个长名字派生出同一个账号、互相把对方的密码改掉。
+// DeriveUser derives the account name from the AWS caller identity (4.11): take the role session name (the
+// last ARN segment), lowercase it, drop characters outside [a-z0-9._-] and form ssmt-<ident>.
+// If truncation is needed it uses ssmt-<first 10 chars minus trailing . and ->-<4-hex hash of the original
+// ident> instead, so two long names never derive the same account and reset each other's password.
 func DeriveUser(sessionName string) (string, error) {
 	id := reDrop.ReplaceAllString(strings.ToLower(sessionName), "")
 	if id == "" {
-		return "", errors.New("角色会话名里没有可用的字符，无法派生账号名；请在配置里写 rdp.os_user")
+		return "", errors.New("role session name has no usable characters to derive an account name; set rdp.os_user in the config")
 	}
 	if len(id) <= maxIdent {
 		u := Prefix + strings.TrimRight(id, ".")
@@ -49,7 +49,7 @@ func DeriveUser(sessionName string) (string, error) {
 		u = Prefix + head + "-" + hex.EncodeToString(sum[:2])
 	}
 	if !ValidUser(u) {
-		return "", errors.New("派生出的账号名不合法：" + u)
+		return "", errors.New("derived account name is invalid: " + u)
 	}
 	return u, nil
 }

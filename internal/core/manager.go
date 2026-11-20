@@ -30,42 +30,42 @@ import (
 	"ssm-tunnel/internal/tunnel"
 )
 
-// DisconnectTimeout 是断开时等收尾（TerminateSession、RDP 密码失效）的上限。
+// DisconnectTimeout caps how long a disconnect waits for wrap-up (TerminateSession, RDP password invalidation).
 const DisconnectTimeout = 40 * time.Second
 
-// Manager 管理多条隧道，是 ssmt serve 背后的那一层（5.4）。它的生命周期跟随界面：
-// 界面退出时 Shutdown 断开所有隧道（第 2 节）。
+// Manager manages multiple tunnels; it is the layer behind ssmt serve (5.4). Its lifetime follows the UI:
+// when the UI exits, Shutdown disconnects all tunnels (section 2).
 type Manager struct {
 	env     *Env
 	cfgPath string
 	hooks   Hooks
-	// SSOOutput 接收 aws sso login 的输出。serve 模式下必须是 stderr。
+	// SSOOutput receives the output of aws sso login. In serve mode it must be stderr.
 	SSOOutput io.Writer
 
 	mu         sync.Mutex
 	cfg        *config.Config
 	cfgErr     error
 	watcher    *config.Watcher
-	runs       map[string]*run // 键是隧道标识
+	runs       map[string]*run // keyed by tunnel ID
 	status     map[string]TunnelStatus
 	identities map[string]*auth.Identity
 	scans      map[string]*ScanResult
 	clipboard  *clipboard.Board
-	instances  map[string]InstanceInfo // 键是隧道标识
-	instCheck  map[string]time.Time    // 每个 profile 最近一次查询实例状态的时间
+	instances  map[string]InstanceInfo // keyed by tunnel ID
+	instCheck  map[string]time.Time    // last time instance state was queried, per profile
 
-	// now 和 checkIdentity 可以在测试里替换。
+	// now and checkIdentity can be replaced in tests.
 	now           func() time.Time
 	checkIdentity func(ctx context.Context, p auth.Profile) (*auth.Identity, error)
 }
 
-// 运行期间的静默续期（4.2）。
+// Silent renewal while running (4.2).
 const (
 	RenewCheckEvery = time.Minute
-	RenewBefore     = 5 * time.Minute // 剩不到这么久就续期
+	RenewBefore     = 5 * time.Minute // renew when less than this remains
 )
 
-// InstanceRefreshEvery 是定时查询实例状态的间隔（只针对已登录的 profile）。
+// InstanceRefreshEvery is the interval for periodic instance state queries (signed-in profiles only).
 const InstanceRefreshEvery = 5 * time.Minute
 
 type run struct {
@@ -73,7 +73,7 @@ type run struct {
 	done   chan struct{}
 }
 
-// NewManager 创建 Manager 并加载配置。配置有错时继续运行，错误放在快照里。
+// NewManager creates a Manager and loads the config. It keeps running if the config has errors; the error goes into the snapshot.
 func NewManager(env *Env, cfgPath string, h Hooks) *Manager {
 	m := &Manager{env: env, cfgPath: cfgPath, SSOOutput: os.Stderr,
 		runs: map[string]*run{}, status: map[string]TunnelStatus{},
@@ -97,7 +97,7 @@ func NewManager(env *Env, cfgPath string, h Hooks) *Manager {
 	return m
 }
 
-// setIdentity 记下验证过的身份（登录、连接、扫描时都会验证），并通知界面刷新账号区。
+// setIdentity records a verified identity (verified on sign-in, connect and scan) and tells the UI to refresh the accounts section.
 func (m *Manager) setIdentity(profile string, id *auth.Identity) {
 	m.mu.Lock()
 	m.identities[profile] = id
@@ -109,7 +109,7 @@ func (m *Manager) setIdentity(profile string, id *auth.Identity) {
 	}
 }
 
-// refreshInstances 查询配置里这个 profile 下所有实例的状态，按 region 分组，每个 region 两个只读 API。
+// refreshInstances queries the state of all instances under this profile in the config, grouped by region, two read-only APIs per region.
 func (m *Manager) refreshInstances(ctx context.Context, profile string) {
 	m.mu.Lock()
 	m.instCheck[profile] = time.Now()
@@ -135,7 +135,7 @@ func (m *Manager) refreshInstances(ctx context.Context, profile string) {
 		cancel()
 		if err != nil {
 			if m.env.Log != nil {
-				m.env.Log.Warn("查询实例状态失败", "profile", profile, "region", region, "err", err)
+				m.env.Log.Warn("query instance status failed", "profile", profile, "region", region, "err", err)
 			}
 			continue
 		}
@@ -153,7 +153,7 @@ func (m *Manager) refreshInstances(ctx context.Context, profile string) {
 	}
 }
 
-// renewLoop 定时检查已登录 profile 的凭证。
+// renewLoop periodically checks the credentials of signed-in profiles.
 func (m *Manager) renewLoop(ctx context.Context) {
 	t := time.NewTicker(RenewCheckEvery)
 	defer t.Stop()
@@ -167,10 +167,10 @@ func (m *Manager) renewLoop(ctx context.Context) {
 	}
 }
 
-// renewOnce 是运行期间的静默续期（4.2）：开了自动登录时，凭证剩不到 RenewBefore 就静默续期
-// （SSO 用缓存的刷新令牌、credential_process 重新运行，**绝不打开浏览器**）；失败、或者没开自动登录而已经过期，
-// 就把账号标成未登录。都不发通知：只在凭证过期导致某个操作真的失败时才通知，避免定时提醒式的噪音。
-// 判断用墙钟差值，睡眠醒来后也正确（4.12）。
+// renewOnce is the silent renewal while running (4.2): with auto sign-in on, credentials with less than RenewBefore left are renewed silently
+// (SSO via the cached refresh token, credential_process by rerunning it, **never opening a browser**). On failure, or when auto sign-in is
+// off and they have expired, the account is marked signed out. No notifications: notify only when expired credentials make an operation
+// actually fail, to avoid timer-style noise. Wall-clock differences are used, so it stays correct after wake from sleep (4.12).
 func (m *Manager) renewOnce(ctx context.Context) {
 	st, _ := state.Load(m.env.StateDir)
 	now := m.now()
@@ -192,14 +192,14 @@ func (m *Manager) renewOnce(ctx context.Context) {
 				if err == nil {
 					m.setIdentity(name, fresh)
 					if m.env.Log != nil {
-						m.env.Log.Info("凭证已静默续期", "profile", name, "expires", fresh.Expires)
+						m.env.Log.Info("credentials renewed silently", "profile", name, "expires", fresh.Expires)
 					}
 					continue
 				}
 				if m.env.Log != nil {
-					m.env.Log.Warn("静默续期失败", "profile", name, "err", err)
+					m.env.Log.Warn("silent renewal failed", "profile", name, "err", err)
 				}
-				expired = true // 续不上：不等到点，直接标成未登录，免得菜单显示"已登录"误导人
+				expired = true // cannot renew: mark signed out right away instead of waiting, so the menu does not misleadingly show "Signed in"
 			}
 		}
 		if expired {
@@ -211,7 +211,7 @@ func (m *Manager) renewOnce(ctx context.Context) {
 	}
 }
 
-// refreshLoggedIn 在后台刷新所有已登录 profile 的实例状态。
+// refreshLoggedIn refreshes the instance state of all signed-in profiles in the background.
 func (m *Manager) refreshLoggedIn() {
 	m.mu.Lock()
 	var profiles []string
@@ -224,7 +224,7 @@ func (m *Manager) refreshLoggedIn() {
 	}
 }
 
-// refreshLoop 定时刷新已登录 profile 的实例状态。
+// refreshLoop periodically refreshes the instance state of signed-in profiles.
 func (m *Manager) refreshLoop(ctx context.Context) {
 	t := time.NewTicker(InstanceRefreshEvery)
 	defer t.Stop()
@@ -253,14 +253,14 @@ func (m *Manager) configOptions() config.Options {
 	}}
 }
 
-// Run 启动后台工作（启动清理、配置监听、ssh_config 生成），直到 ctx 结束。
+// Run starts the background work (startup cleanup, config watching, ssh_config generation) until ctx is done.
 func (m *Manager) Run(ctx context.Context) {
 	StartupCleanup(ctx, m.env.StateDir, m.hooks)
 	RegenSSHConfig(m.config(), m.hooks)
 	go m.refreshLoop(ctx)
 	go m.renewLoop(ctx)
 	if err := m.watcher.Run(ctx); err != nil && ctx.Err() == nil {
-		m.hooks.emit(Event{Level: Warn, Text: "配置文件监听失败，改了配置请手动重新加载：" + err.Error()})
+		m.hooks.emit(Event{Level: Warn, Text: "Config file watching failed; reload manually after editing the config: " + err.Error()})
 	}
 }
 
@@ -270,20 +270,20 @@ func (m *Manager) config() *config.Config {
 	return m.cfg
 }
 
-// onConfigEvent 处理配置的热加载结果（4.8）。
+// onConfigEvent handles the result of a config hot reload (4.8).
 func (m *Manager) onConfigEvent(e config.Event) {
 	if e.Err != nil {
 		m.mu.Lock()
 		m.cfgErr = e.Err
 		m.mu.Unlock()
-		m.hooks.emit(Event{Level: Error, Notify: true, Text: "配置有错误，仍使用上一份配置：\n" + e.Err.Error()})
+		m.hooks.emit(Event{Level: Error, Notify: true, Text: "Config has errors, still using the previous config:\n" + e.Err.Error()})
 		return
 	}
 	m.mu.Lock()
 	m.cfg, m.cfgErr = e.Config, nil
 	m.mu.Unlock()
 	if e.Unchanged {
-		m.hooks.emit(Event{Text: "配置没有变化"})
+		m.hooks.emit(Event{Text: "Config unchanged"})
 		return
 	}
 	for _, t := range e.Diff.Removed {
@@ -291,21 +291,21 @@ func (m *Manager) onConfigEvent(e config.Event) {
 	}
 	for _, c := range e.Diff.Changed {
 		if c.Reconnect {
-			// 改了连接参数：已连接的隧道先断开，不自动用新配置重连（4.8）。
+			// Connection parameters changed: disconnect connected tunnels first, and do not reconnect with the new config automatically (4.8).
 			m.Disconnect(c.New.Name, c.New.ID().String())
 		}
 		if c.Renamed {
 			m.hooks.emit(Event{Tunnel: c.New.Name, Level: Warn, Notify: true, Text: fmt.Sprintf(
-				"%s 改名为 %s：SSH 别名会跟着变，VS Code、脚本或工具里保存的目标会失效", c.Old.Name, c.New.Name)})
+				"%s renamed to %s: the SSH alias changes too, so targets saved in VS Code, scripts or tools will stop working", c.Old.Name, c.New.Name)})
 		}
 	}
 	if e.Diff.SSHConfigAffected {
 		RegenSSHConfig(e.Config, m.hooks)
 	}
 	if len(e.Diff.Added) > 0 {
-		m.refreshLoggedIn() // 新加的隧道还没有实例状态
+		m.refreshLoggedIn() // newly added tunnels have no instance state yet
 	}
-	m.hooks.emit(Event{Notify: true, Text: "配置已重新加载：" + e.Diff.Summary()})
+	m.hooks.emit(Event{Notify: true, Text: "Config reloaded: " + e.Diff.Summary()})
 	m.emitAll()
 }
 
@@ -316,7 +316,7 @@ func (m *Manager) emitAll() {
 	}
 }
 
-// Account 是快照里的一个 profile。
+// Account is one profile in the snapshot.
 type Account struct {
 	Profile   string `json:"profile"`
 	Kind      string `json:"kind"`
@@ -325,11 +325,11 @@ type Account struct {
 	LoggedIn  bool   `json:"loggedIn"`
 	AccountID string `json:"accountId,omitempty"`
 	ExpiresIn string `json:"expiresIn,omitempty"`
-	// InConfig 表示 config.yaml 里用到了这个 profile。界面的账号区只显示这些，其余收进"其他 profile"。
+	// InConfig means config.yaml uses this profile. The UI's accounts section shows only these; the rest go under "Other profiles".
 	InConfig bool `json:"inConfig"`
 }
 
-// Snapshot 是界面需要的完整状态（state.get）。**不含任何 token、凭证、私钥或 RDP 密码**（5.4）。
+// Snapshot is the complete state the UI needs (state.get). **It contains no tokens, credentials, private keys or RDP passwords** (5.4).
 type Snapshot struct {
 	Accounts  []Account      `json:"accounts"`
 	Tunnels   []TunnelStatus `json:"tunnels"`
@@ -340,27 +340,27 @@ type Snapshot struct {
 	Plugin    string         `json:"plugin"`
 }
 
-// Group 是菜单里按 profile · region 的分组。
+// Group is a profile · region group in the menu.
 type Group struct {
 	Profile string   `json:"profile"`
 	Region  string   `json:"region"`
-	Tunnels []string `json:"tunnels"` // 隧道标识，按配置顺序
+	Tunnels []string `json:"tunnels"` // tunnel IDs, in config order
 }
 
-// KeyInfo 是 app 管理的密钥的公开信息。公钥不是秘密，菜单里"复制公钥"用它。
+// KeyInfo is the public information of the app-managed key. The public key is not a secret; the menu's "Copy public key" uses it.
 type KeyInfo struct {
 	Path        string `json:"path"`
 	Fingerprint string `json:"fingerprint"`
 	PublicKey   string `json:"publicKey"`
 }
 
-// ConfigInfo 是配置文件的路径和错误。
+// ConfigInfo is the config file path and error.
 type ConfigInfo struct {
 	Path  string `json:"path"`
 	Error string `json:"error,omitempty"`
 }
 
-// Snapshot 返回当前状态。
+// Snapshot returns the current state.
 func (m *Manager) Snapshot() Snapshot {
 	m.mu.Lock()
 	cfg, cfgErr := m.cfg, m.cfgErr
@@ -379,7 +379,7 @@ func (m *Manager) Snapshot() Snapshot {
 	m.mu.Unlock()
 
 	st, _ := state.Load(m.env.StateDir)
-	// 列表为空时也要输出 []，不能是 null：协议里这几个字段都是数组（配置里还没有隧道是常态）。
+	// Emit [] rather than null for empty lists: these fields are arrays in the protocol (having no tunnels in the config yet is normal).
 	snap := Snapshot{AutoLogin: st.AutoLogin, Plugin: m.env.PluginPath, Config: ConfigInfo{Path: m.cfgPath},
 		Accounts: []Account{}, Tunnels: []TunnelStatus{}, Groups: []Group{}}
 	if cfgErr != nil {
@@ -438,11 +438,11 @@ func (m *Manager) tunnelByID(id string) (*config.Config, *config.Tunnel, error) 
 			return cfg, t, nil
 		}
 	}
-	// 只接受配置里已有隧道的标识，不信任界面传来的任何值（5.4）。
-	return nil, nil, &UsageError{fmt.Errorf("配置里没有标识为 %q 的隧道", id)}
+	// Accept only IDs of tunnels already in the config; never trust any value sent by the UI (5.4).
+	return nil, nil, &UsageError{fmt.Errorf("no tunnel with ID %q in the config", id)}
 }
 
-// Connect 在后台建立一条隧道。已经在运行时直接返回。
+// Connect establishes a tunnel in the background. Returns immediately if it is already running.
 func (m *Manager) Connect(id string, opts ConnectOptions) error {
 	cfg, t, err := m.tunnelByID(id)
 	if err != nil {
@@ -461,7 +461,7 @@ func (m *Manager) Connect(id string, opts ConnectOptions) error {
 	h := m.hooks
 	h.Emit = func(e Event) {
 		if e.Status != nil {
-			// 合并实例状态和上一次推送公钥的时间：Connect 只知道隧道本身，事件直接转给界面会把它们覆盖掉。
+			// Merge in the instance state and the last key push time: Connect only knows the tunnel itself, so forwarding its event to the UI as is would overwrite them.
 			s := *e.Status
 			m.mu.Lock()
 			if s.LastKeyPush == "" {
@@ -482,11 +482,11 @@ func (m *Manager) Connect(id string, opts ConnectOptions) error {
 		var nf *NeedsForce
 		switch {
 		case errors.As(err, &nf):
-			// PingStatus 是缓存值：提示里要提供"仍然尝试连接"，不能把用户堵死（4.5）。
+			// PingStatus is a cached value: the prompt must offer "Connect anyway" instead of blocking the user (4.5).
 			m.hooks.emit(Event{Tunnel: t.Name, Level: Warn, Notify: true, Action: "force-connect", Text: nf.Msg})
 		}
 		if reason == tunnel.ReasonAccessDenied {
-			// 第一次因为 AccessDenied 失败就记住，之后菜单里直接显示"无权连接"（4.5）。
+			// Remember the first AccessDenied failure; from then on the menu shows "Not authorized" directly (4.5).
 			st, _ := state.Load(m.env.StateDir)
 			if st.AccessDenied == nil {
 				st.AccessDenied = map[string]time.Time{}
@@ -507,7 +507,7 @@ func (m *Manager) Connect(id string, opts ConnectOptions) error {
 	return nil
 }
 
-// Disconnect 断开一条隧道并等它收尾。name 只用于提示。
+// Disconnect disconnects a tunnel and waits for its wrap-up. name is only used in messages.
 func (m *Manager) Disconnect(name, id string) {
 	m.mu.Lock()
 	r := m.runs[id]
@@ -519,11 +519,11 @@ func (m *Manager) Disconnect(name, id string) {
 	select {
 	case <-r.done:
 	case <-time.After(DisconnectTimeout):
-		m.hooks.emit(Event{Tunnel: name, Level: Warn, Text: "断开超时，AWS 侧的会话留给下次启动清理"})
+		m.hooks.emit(Event{Tunnel: name, Level: Warn, Text: "Disconnect timed out; the AWS session is left for cleanup on next startup"})
 	}
 }
 
-// DisconnectAll 断开所有隧道（菜单里的"全部断开"和界面退出）。
+// DisconnectAll disconnects all tunnels ("Disconnect all" in the menu, and UI exit).
 func (m *Manager) DisconnectAll() {
 	m.mu.Lock()
 	ids := make([]string, 0, len(m.runs))
@@ -539,7 +539,7 @@ func (m *Manager) DisconnectAll() {
 	wg.Wait()
 }
 
-// Info 返回连接信息（4.10.1）。**不含 RDP 密码。**
+// Info returns the connection info (4.10.1). **It does not include the RDP password.**
 func (m *Manager) Info(id string) (*connectinfo.Info, error) {
 	_, t, err := m.tunnelByID(id)
 	if err != nil {
@@ -557,22 +557,22 @@ func (m *Manager) Info(id string) (*connectinfo.Info, error) {
 	return connectinfo.Build(t, rdpUser), nil
 }
 
-// Login 登录一个 profile。SSO 无效时调用 aws sso login 在浏览器里授权——只在用户明确点了"登录"时才这样做，
-// 绝不在启动或静默续期时自动打开浏览器（4.2）。
-// force 为 true（菜单里的"重新登录"）时 SSO profile 跳过身份检查直接打开浏览器：
-// 凭证还有效时检查会直接成功，用户点了却什么都没发生；检查本身也要 1～2 秒。
+// Login signs in to a profile. When SSO is invalid it runs aws sso login to authorize in the browser, only when the user explicitly clicked "Sign in";
+// it never opens a browser automatically at startup or during silent renewal (4.2).
+// With force true ("Sign in again" in the menu) SSO profiles skip the identity check and open the browser directly:
+// while credentials are still valid the check would just succeed and nothing would happen on click; the check itself also takes 1-2 s.
 func (m *Manager) Login(ctx context.Context, profile string, force bool) (*auth.Identity, error) {
 	p, ok := auth.Find(m.env.Profiles, profile)
 	if !ok {
-		return nil, &UsageError{fmt.Errorf("没有 profile %q", profile)}
+		return nil, &UsageError{fmt.Errorf("no profile %q", profile)}
 	}
 	if !p.Allowed {
-		return nil, &UsageError{fmt.Errorf("profile %q 不可用：%s", p.Name, p.Reason)}
+		return nil, &UsageError{fmt.Errorf("profile %q is unavailable: %s", p.Name, p.Reason)}
 	}
 	var id *auth.Identity
 	var err error
 	if force && p.Kind == auth.KindSSO {
-		err = errors.New("重新登录")
+		err = errors.New("sign in again")
 	} else {
 		id, err = auth.CheckIdentity(ctx, p)
 	}
@@ -590,7 +590,7 @@ func (m *Manager) Login(ctx context.Context, profile string, force bool) (*auth.
 	return id, nil
 }
 
-// SilentLogin 静默续期上次登录过的 profile：失败只返回错误，不打开浏览器（4.2）。
+// SilentLogin silently renews a previously signed-in profile: failure only returns an error and never opens a browser (4.2).
 func (m *Manager) SilentLogin(ctx context.Context) map[string]error {
 	st, _ := state.Load(m.env.StateDir)
 	out := map[string]error{}
@@ -612,7 +612,7 @@ func (m *Manager) SilentLogin(ctx context.Context) map[string]error {
 	return out
 }
 
-// Logout 把 profile 从自动登录列表中移除。app 不保存任何凭证，凭证在 AWS CLI / SDK 自己的缓存里。
+// Logout removes the profile from the auto sign-in list. The app stores no credentials; they live in the AWS CLI / SDK's own cache.
 func (m *Manager) Logout(profile string) {
 	m.mu.Lock()
 	delete(m.identities, profile)
@@ -620,21 +620,21 @@ func (m *Manager) Logout(profile string) {
 	rememberLogin(m.env.StateDir, profile, false)
 }
 
-// ScanView 是给界面看的扫描结果（扫描确认框，4.3）。
+// ScanView is the scan result shown to the UI (scan confirmation dialog, 4.3).
 type ScanView struct {
 	ScanID     string            `json:"scanId"`
 	Profile    string            `json:"profile"`
 	Regions    []string          `json:"regions"`
-	AllRegions bool              `json:"allRegions"`           // 扫的是账号里所有已启用的 region
-	Skipped    []string          `json:"skipped,omitempty"`    // 无权访问、静默跳过的 region
-	RegionNote string            `json:"regionNote,omitempty"` // 比如没有 ec2:DescribeRegions 权限时的说明
-	NewRegions []string          `json:"newRegions,omitempty"` // 写入时会新记进这个 profile 的 regions
+	AllRegions bool              `json:"allRegions"`           // scanned all enabled regions of the account
+	Skipped    []string          `json:"skipped,omitempty"`    // regions silently skipped for lack of access
+	RegionNote string            `json:"regionNote,omitempty"` // e.g. the note when ec2:DescribeRegions permission is missing
+	NewRegions []string          `json:"newRegions,omitempty"` // regions newly recorded for this profile on write
 	Failed     map[string]string `json:"failed,omitempty"`
 	Candidates []CandidateView   `json:"candidates"`
-	Gone       []string          `json:"gone,omitempty"` // 实例已不存在的隧道标识
+	Gone       []string          `json:"gone,omitempty"` // IDs of tunnels whose instance no longer exists
 }
 
-// CandidateView 是扫描确认框里的一行。Name 标签只用于显示，并且总是和实例 ID 一起显示（4.3）。
+// CandidateView is one row in the scan confirmation dialog. The Name tag is for display only and always shown with the instance ID (4.3).
 type CandidateView struct {
 	InstanceID string `json:"instanceId"`
 	Region     string `json:"region"`
@@ -650,13 +650,13 @@ type CandidateView struct {
 	Note       string `json:"note,omitempty"`
 }
 
-// Scan 扫描实例，结果暂存在 core 里，等用户确认后用 ScanID 写入。
+// Scan scans for instances and keeps the result in core until the user confirms and writes it with ScanID.
 func (m *Manager) Scan(ctx context.Context, profile string, opts ScanOptions) (*ScanView, error) {
 	cfg := m.config()
 	m.mu.Lock()
 	id := m.identities[profile]
 	m.mu.Unlock()
-	// 菜单里显示已登录、离过期还早：不用再验一遍身份。
+	// The menu shows signed in and far from expiry: no need to verify the identity again.
 	opts.Verified = id != nil && (!id.CanExpire || id.Expires.IsZero() || time.Until(id.Expires) > RenewBefore)
 	res, err := Scan(ctx, m.env, cfg, profile, opts)
 	if err != nil {
@@ -666,7 +666,7 @@ func (m *Manager) Scan(ctx context.Context, profile string, opts ScanOptions) (*
 	rand.Read(b)
 	sid := hex.EncodeToString(b)
 	m.mu.Lock()
-	m.scans = map[string]*ScanResult{sid: res} // 只保留最近一次
+	m.scans = map[string]*ScanResult{sid: res} // keep only the latest one
 	m.mu.Unlock()
 	v := &ScanView{ScanID: sid, Profile: profile, Regions: res.Regions, Failed: res.Failed,
 		AllRegions: res.AllRegions, Skipped: res.Skipped, RegionNote: res.RegionNote, Candidates: []CandidateView{}}
@@ -697,13 +697,13 @@ func (m *Manager) Scan(ctx context.Context, profile string, opts ScanOptions) (*
 	return v, nil
 }
 
-// Apply 把用户在确认框里勾选的实例写入配置（只追加新实例，4.3）。
+// Apply writes the instances the user selected in the confirmation dialog to the config (appends new instances only, 4.3).
 func (m *Manager) Apply(scanID string, instanceIDs []string) (int, error) {
 	m.mu.Lock()
 	res := m.scans[scanID]
 	m.mu.Unlock()
 	if res == nil {
-		return 0, &UsageError{errors.New("扫描结果已过期，请重新扫描")}
+		return 0, &UsageError{errors.New("scan result expired, scan again")}
 	}
 	sel := map[string]bool{}
 	for _, id := range instanceIDs {
@@ -713,7 +713,7 @@ func (m *Manager) Apply(scanID string, instanceIDs []string) (int, error) {
 	if err != nil || n == 0 {
 		return n, err
 	}
-	// app 自己写入的内容：热加载时不再为它发通知（4.8）。
+	// Content written by the app itself: hot reload does not notify for it (4.8).
 	m.watcher.NoteWritten(out, newCfg)
 	m.mu.Lock()
 	m.cfg, m.cfgErr = newCfg, nil
@@ -724,13 +724,13 @@ func (m *Manager) Apply(scanID string, instanceIDs []string) (int, error) {
 	return n, nil
 }
 
-// ReloadConfig 手动重新加载（菜单里的"重新加载"，用于 fsnotify 不可靠的网络文件系统）。
+// ReloadConfig reloads manually ("Reload" in the menu, for network file systems where fsnotify is unreliable).
 func (m *Manager) ReloadConfig() { m.watcher.Reload(true) }
 
-// ConfigPath 返回配置文件路径，由界面用系统编辑器打开。
+// ConfigPath returns the config file path, which the UI opens with the system editor.
 func (m *Manager) ConfigPath() string { return m.cfgPath }
 
-// Settings 修改状态文件里的偏好。
+// Settings changes preferences in the state file.
 func (m *Manager) Settings(key, value string) error {
 	st, _ := state.Load(m.env.StateDir)
 	switch {
@@ -742,34 +742,34 @@ func (m *Manager) Settings(key, value string) error {
 		}
 		st.Prefs[strings.TrimPrefix(key, "ui.")] = value
 	default:
-		return &UsageError{fmt.Errorf("未知的设置 %q", key)}
+		return &UsageError{fmt.Errorf("unknown setting %q", key)}
 	}
 	return st.Save(m.env.StateDir)
 }
 
-// CopySecret 让 core 自己把 RDP 密码写进系统剪贴板，60 秒后在没被改过的前提下清除（4.11）。
-// 界面只发指令，拿不到明文。
+// CopySecret has core itself write the RDP password to the system clipboard and clear it after 60 s unless it was changed (4.11).
+// The UI only sends the command and never sees the plaintext.
 func (m *Manager) CopySecret(id string) error {
 	_, pw, ok := m.env.Secrets.Get(id)
 	if !ok {
-		return &UsageError{errors.New("这条隧道没有可复制的 RDP 密码")}
+		return &UsageError{errors.New("this tunnel has no RDP password to copy")}
 	}
 	return m.clipboard.WriteSecret(pw)
 }
 
-// Shutdown 断开所有隧道。界面退出（管道关闭）时调用：core 生命周期跟随界面（第 2 节）。
+// Shutdown disconnects all tunnels. Called when the UI exits (pipe closed): core's lifetime follows the UI (section 2).
 func (m *Manager) Shutdown() { m.DisconnectAll() }
 
-// SelfCheck 是启动自检的结果（4.9），放在菜单顶部。
+// SelfCheck is the result of the startup self-check (4.9), shown at the top of the menu.
 type SelfCheck struct {
 	Plugin        string `json:"plugin"`
 	PluginVersion string `json:"pluginVersion,omitempty"`
-	// TestedVersion 是验证过的 plugin 版本（随 app 打包的就是它），界面的"关于"里据此标"已验证"。
+	// TestedVersion is the verified plugin version (the one bundled with the app); the UI's About marks it "Verified" based on this.
 	TestedVersion string   `json:"testedVersion"`
 	Warnings      []string `json:"warnings,omitempty"`
 }
 
-// Check 做启动自检。
+// Check runs the startup self-check.
 func (m *Manager) Check(ctx context.Context) SelfCheck {
 	sc := SelfCheck{Plugin: m.env.PluginPath, TestedVersion: plugin.TestedVersion}
 	if v, err := plugin.Version(ctx, m.env.PluginPath); err != nil {
@@ -777,7 +777,7 @@ func (m *Manager) Check(ctx context.Context) SelfCheck {
 	} else {
 		sc.PluginVersion = v
 		if v != plugin.TestedVersion {
-			sc.Warnings = append(sc.Warnings, fmt.Sprintf("plugin 版本 %s 未经验证（已验证 %s）", v, plugin.TestedVersion))
+			sc.Warnings = append(sc.Warnings, fmt.Sprintf("plugin version %s is not verified (verified: %s)", v, plugin.TestedVersion))
 		}
 	}
 	if w := awsFilesMismatch(m.env.StateDir); w != "" {
@@ -786,8 +786,8 @@ func (m *Manager) Check(ctx context.Context) SelfCheck {
 	return sc
 }
 
-// awsFilesMismatch 比对命令行记下的 AWS 配置文件和本进程读的是否一致。
-// 界面版从 Finder 或登录项启动，不继承 shell 的 AWS_CONFIG_FILE 等环境变量。
+// awsFilesMismatch compares the AWS config files recorded by the command line with the ones this process reads.
+// The UI app is launched from Finder or a login item and does not inherit shell environment variables such as AWS_CONFIG_FILE.
 func awsFilesMismatch(stateDir string) string {
 	st, _ := state.Load(stateDir)
 	cli := st.CLIAWSFiles
@@ -798,7 +798,7 @@ func awsFilesMismatch(stateDir string) string {
 	if err != nil || (mine.Config == cli.Config && mine.Credentials == cli.Credentials) {
 		return ""
 	}
-	return fmt.Sprintf("命令行用的 AWS 配置是 %s，界面版读的是 %s（界面不继承 shell 的 AWS_CONFIG_FILE 等环境变量），两边看到的 profile 可能不一样",
+	return fmt.Sprintf("The command line uses AWS config %s but the app reads %s (the app does not inherit shell environment variables such as AWS_CONFIG_FILE); they may see different profiles",
 		cli.Config, mine.Config)
 }
 
@@ -817,20 +817,20 @@ func rememberLogin(stateDir, profile string, remember bool) {
 	st.Save(stateDir)
 }
 
-// HostKeyEntry 是一条将被删除的主机密钥记录。
+// HostKeyEntry is a host key entry that will be removed.
 type HostKeyEntry struct {
 	Line    int    `json:"line"`
 	Host    string `json:"host"`
 	KeyType string `json:"keyType"`
 }
 
-// HostKeyView 是清理主机密钥记录的预览或结果（4.6）。
+// HostKeyView is the preview or result of clearing host key entries (4.6).
 type HostKeyView struct {
 	Path    string            `json:"path"`
 	Entries []HostKeyEntry    `json:"entries"`
-	Hashed  int               `json:"hashed"`            // 无法判断归属的哈希条目，提示用户手工处理
-	Skipped map[string]string `json:"skipped,omitempty"` // stale 时没能扫描的 profile
-	Backup  string            `json:"backup,omitempty"`  // 实际删除后才有
+	Hashed  int               `json:"hashed"`            // hashed entries whose owner cannot be determined; the user is told to handle them manually
+	Skipped map[string]string `json:"skipped,omitempty"` // profiles that could not be scanned for stale
+	Backup  string            `json:"backup,omitempty"`  // only present after an actual removal
 }
 
 func (m *Manager) hostKeyTargets(ctx context.Context, scope HostKeyScope, id string) ([]string, map[string]string, error) {
@@ -856,7 +856,7 @@ func hostKeyView(plan *knownhostsPlan, path string, skipped map[string]string) *
 	return v
 }
 
-// HostKeyPreview 列出将要删除的记录。"全部"和"已不存在"必须先预览、让用户确认，再调用 HostKeyForget。
+// HostKeyPreview lists the entries that would be removed. "All" and "Gone" must be previewed and confirmed by the user before calling HostKeyForget.
 func (m *Manager) HostKeyPreview(ctx context.Context, scope HostKeyScope, id string) (*HostKeyView, error) {
 	ids, skipped, err := m.hostKeyTargets(ctx, scope, id)
 	if err != nil {
@@ -873,7 +873,7 @@ func (m *Manager) HostKeyPreview(ctx context.Context, scope HostKeyScope, id str
 	return hostKeyView(plan, path, skipped), nil
 }
 
-// HostKeyForget 删除记录。
+// HostKeyForget removes the entries.
 func (m *Manager) HostKeyForget(ctx context.Context, scope HostKeyScope, id string) (*HostKeyView, error) {
 	ids, skipped, err := m.hostKeyTargets(ctx, scope, id)
 	if err != nil {
@@ -894,7 +894,7 @@ func (m *Manager) HostKeyForget(ctx context.Context, scope HostKeyScope, id stri
 	return v, nil
 }
 
-// RDPList 列出实例上的 ssmt- 账号（删除前先列出来让用户确认，4.11）。
+// RDPList lists the ssmt- accounts on the instance (listed first so the user can confirm before deleting, 4.11).
 func (m *Manager) RDPList(ctx context.Context, id string) ([]string, error) {
 	_, t, err := m.tunnelByID(id)
 	if err != nil {
@@ -911,14 +911,14 @@ func (m *Manager) RDPList(ctx context.Context, id string) ([]string, error) {
 	return users, err
 }
 
-// RDPForget 删除实例上指定的 ssmt- 账号。只删 ssmt- 前缀的账号；删除是破坏性操作，界面必须每次确认（4.11）。
+// RDPForget deletes the given ssmt- accounts on the instance. Only accounts with the ssmt- prefix are deleted; deletion is destructive, so the UI must confirm every time (4.11).
 func (m *Manager) RDPForget(ctx context.Context, id string, users []string) ([]string, error) {
 	if len(users) == 0 {
-		return nil, &UsageError{fmt.Errorf("没有要删除的账号")}
+		return nil, &UsageError{fmt.Errorf("no accounts to delete")}
 	}
 	for _, u := range users {
 		if !rdp.ValidUser(strings.ToLower(u)) {
-			return nil, &UsageError{fmt.Errorf("账号名 %q 不合法：只删 ssmt- 前缀的账号", u)}
+			return nil, &UsageError{fmt.Errorf("invalid account name %q: only accounts with the ssmt- prefix can be deleted", u)}
 		}
 	}
 	_, t, err := m.tunnelByID(id)

@@ -12,16 +12,16 @@ import (
 	"ssm-tunnel/internal/paths"
 )
 
-// HostKeyScope 是清理主机密钥记录的范围（4.6）。三种范围的实例 ID 都只来自 app 自己的配置。
+// HostKeyScope is the scope for clearing host key entries (4.6). In all three scopes instance IDs come only from the app's own config.
 type HostKeyScope string
 
 const (
-	ScopeTunnel HostKeyScope = "tunnel" // 一条隧道的实例（实例原地重装系统后用）
-	ScopeAll    HostKeyScope = "all"    // 配置里所有隧道的实例
-	ScopeStale  HostKeyScope = "stale"  // 配置里有、但实例在 AWS 上已不存在
+	ScopeTunnel HostKeyScope = "tunnel" // the instance of one tunnel (after reinstalling the instance's OS in place)
+	ScopeAll    HostKeyScope = "all"    // the instances of all tunnels in the config
+	ScopeStale  HostKeyScope = "stale"  // in the config but no longer present in AWS
 )
 
-// HostKeyTargets 返回要清理的实例 ID。stale 要逐个 profile 扫描，skipped 是没能扫描的 profile 及原因。
+// HostKeyTargets returns the instance IDs to clear. stale scans profile by profile; skipped lists the profiles that could not be scanned and why.
 func HostKeyTargets(ctx context.Context, env *Env, cfg *config.Config, scope HostKeyScope, t *config.Tunnel) (ids []string, skipped map[string]string, err error) {
 	seen := map[string]bool{}
 	add := func(id string) {
@@ -33,7 +33,7 @@ func HostKeyTargets(ctx context.Context, env *Env, cfg *config.Config, scope Hos
 	switch scope {
 	case ScopeTunnel:
 		if t == nil {
-			return nil, nil, &UsageError{errors.New("需要指定隧道")}
+			return nil, nil, &UsageError{errors.New("a tunnel must be specified")}
 		}
 		add(t.Target)
 	case ScopeAll:
@@ -59,12 +59,12 @@ func HostKeyTargets(ctx context.Context, env *Env, cfg *config.Config, scope Hos
 			}
 		}
 	default:
-		return nil, nil, &UsageError{fmt.Errorf("未知的范围 %q", scope)}
+		return nil, nil, &UsageError{fmt.Errorf("unknown scope %q", scope)}
 	}
 	return ids, skipped, nil
 }
 
-// HostKeyPreview 列出将要删除的条目，不写任何文件。
+// HostKeyPreview lists the entries that would be removed without writing any file.
 func HostKeyPreview(ids []string) (*knownhosts.Plan, string, error) {
 	path, err := paths.KnownHosts()
 	if err != nil {
@@ -78,7 +78,7 @@ func HostKeyPreview(ids []string) (*knownhosts.Plan, string, error) {
 	return plan, path, err
 }
 
-// HostKeyForget 在共享状态锁内删除条目（先备份，原子写入，4.6）。
+// HostKeyForget removes the entries under the shared state lock (backup first, atomic write, 4.6).
 func HostKeyForget(stateDir string, ids []string) (*knownhosts.Plan, string, error) {
 	path, err := paths.KnownHosts()
 	if err != nil {

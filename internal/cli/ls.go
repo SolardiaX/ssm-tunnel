@@ -26,10 +26,10 @@ type lsRow struct {
 }
 
 var statusText = map[string]string{
-	"connected":    "● 已连接",
-	"stale":        "◌ 有残留记录（下次启动时清理）",
-	"disconnected": "○ 未连接",
-	"no_access":    "⊗ 无权连接",
+	"connected":    "● connected",
+	"stale":        "◌ stale record (cleaned up on next start)",
+	"disconnected": "○ disconnected",
+	"no_access":    "⊗ no access",
 }
 
 func tunnelRows(cfg *config.Config, stateDir string) []lsRow {
@@ -69,7 +69,7 @@ func cmdLs(args []string) (int, error) {
 	asJSON := false
 	for _, a := range args {
 		if a != "--json" {
-			return ExitUsage, errors.New("用法：ssmt ls [--json]")
+			return ExitUsage, errors.New("usage: ssmt ls [--json]")
 		}
 		asJSON = true
 	}
@@ -98,12 +98,12 @@ func cmdLs(args []string) (int, error) {
 		}
 		line := fmt.Sprintf("  %-16s %s  %-16s %s", r.Name, r.Target, r.Address, statusText[r.Status])
 		if r.OwnerPID != 0 {
-			line += fmt.Sprintf("（ssmt pid %d）", r.OwnerPID)
+			line += fmt.Sprintf(" (ssmt pid %d)", r.OwnerPID)
 		}
 		fmt.Println(line)
 	}
 	if len(rows) == 0 {
-		fmt.Println("配置里还没有隧道；可以用 ssmt scan <profile> --apply 扫描实例")
+		fmt.Println("No tunnels in the config yet; scan for instances with ssmt scan <profile> --apply")
 	}
 	return ExitOK, nil
 }

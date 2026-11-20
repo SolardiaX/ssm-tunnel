@@ -17,22 +17,22 @@ func TestWrite(t *testing.T) {
 	}
 	got, _ := os.ReadFile(path)
 	if string(got) != "v2" {
-		t.Fatalf("内容 %q", got)
+		t.Fatalf("content %q", got)
 	}
 	if runtime.GOOS != "windows" {
 		if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
-			t.Fatalf("权限 %v", fi.Mode().Perm())
+			t.Fatalf("mode %v", fi.Mode().Perm())
 		}
 	}
 	entries, _ := os.ReadDir(filepath.Dir(path))
 	if len(entries) != 1 {
-		t.Fatalf("不应残留临时文件：%v", entries)
+		t.Fatalf("no temp files should be left: %v", entries)
 	}
 }
 
 func TestWritePreservingKeepsMode(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows 不用 Unix 权限位")
+		t.Skip("Windows does not use Unix permission bits")
 	}
 	path := filepath.Join(t.TempDir(), "known_hosts")
 	os.WriteFile(path, []byte("old"), 0o644)
@@ -40,13 +40,13 @@ func TestWritePreservingKeepsMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o644 {
-		t.Fatalf("应保持原有权限 0644，实际 %v", fi.Mode().Perm())
+		t.Fatalf("should keep original mode 0644, got %v", fi.Mode().Perm())
 	}
 }
 
 func TestWriteFollowsSymlink(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows 上创建符号链接需要权限")
+		t.Skip("creating symlinks on Windows requires privileges")
 	}
 	dir := t.TempDir()
 	real := filepath.Join(dir, "real")
@@ -57,9 +57,9 @@ func TestWriteFollowsSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if fi, _ := os.Lstat(link); fi.Mode()&os.ModeSymlink == 0 {
-		t.Fatal("符号链接本身不应被替换成普通文件")
+		t.Fatal("symlink itself should not be replaced by a regular file")
 	}
 	if got, _ := os.ReadFile(real); string(got) != "v2" {
-		t.Fatalf("应写入链接指向的文件：%q", got)
+		t.Fatalf("should write to the symlink target: %q", got)
 	}
 }

@@ -13,34 +13,35 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 )
 
-// ScanTimeout 是扫描一个 region 的总预算（只读查询，4.9）。
+// ScanTimeout is the total budget for scanning one region (read-only queries, 4.9).
 const ScanTimeout = 60 * time.Second
 
-// MinMultiplexAgent 是支持多路复用的最低 SSM Agent 版本（4.3、7.1）。
+// MinMultiplexAgent is the minimum SSM Agent version that supports multiplexing (4.3, 7.1).
 const MinMultiplexAgent = "3.0.222"
 
-// Instance 是扫描到的一台实例。
+// Instance is one scanned instance.
 type Instance struct {
 	ID     string
 	Region string
-	// Name 是 EC2 的 Name 标签，只用于显示，绝不参与命令拼接或实例匹配。
+	// Name is the EC2 Name tag, for display only; never used to build commands or match instances.
 	Name  string
-	State string // running 或 stopped
+	State string // running or stopped
 
-	Registered   bool   // 是否注册到了 SSM
-	PingStatus   string // Online、ConnectionLost 等，是缓存值，不是保证（4.5）
-	PlatformType string // Linux、Windows、MacOS
-	PlatformName string // 例如 Ubuntu、Amazon Linux
+	Registered   bool   // whether registered with SSM
+	PingStatus   string // Online, ConnectionLost, etc.; a cached value, not a guarantee (4.5)
+	PlatformType string // Linux, Windows, MacOS
+	PlatformName string // e.g. Ubuntu, Amazon Linux
 	PlatformVer  string
 	AgentVersion string
 }
 
-// Windows 判断实例是不是 Windows。
+// Windows reports whether the instance runs Windows.
 func (i Instance) Windows() bool {
 	return strings.EqualFold(i.PlatformType, "Windows")
 }
 
-// OldAgent 判断 agent 是否低于 3.0.222（不支持多路复用，一个会话只能承载一条 TCP 连接）。
+// OldAgent reports whether the agent is older than 3.0.222 (no multiplexing; one session
+// carries only one TCP connection).
 func (i Instance) OldAgent() bool {
 	return i.AgentVersion != "" && versionLess(i.AgentVersion, MinMultiplexAgent)
 }
@@ -62,21 +63,21 @@ func versionLess(a, b string) bool {
 	return false
 }
 
-// Clients 是扫描用到的两个 API。用接口方便测试。
+// Clients holds the two APIs used by a scan. Interfaces make testing easier.
 type Clients struct {
 	EC2 ec2.DescribeInstancesAPIClient
 	SSM ssm.DescribeInstanceInformationAPIClient
 }
 
-// ScanRegion 列出一个 region 里 running 和 stopped 的实例，并补上 SSM 的注册信息。
-// 调用方创建 Clients 时必须显式带上这个 region（第 6 节实测踩过的坑）。
+// ScanRegion lists running and stopped instances in a region and fills in SSM registration info.
+// The caller must create Clients with this region set explicitly (a pitfall hit in testing, section 6).
 func ScanRegion(ctx context.Context, c Clients, region string) ([]Instance, error) {
 	ctx, cancel := context.WithTimeout(ctx, ScanTimeout)
 	defer cancel()
 
 	byID := map[string]*Instance{}
 	pager := ec2.NewDescribeInstancesPaginator(c.EC2, &ec2.DescribeInstancesInput{
-		// terminated、shutting-down 的过滤掉，否则列表里会出现已经销毁的实例（4.3）。
+		// Filter out terminated and shutting-down, otherwise destroyed instances show up in the list (4.3).
 		Filters: []ec2types.Filter{{Name: aws.String("instance-state-name"), Values: []string{"running", "stopped"}}},
 	})
 	for pager.HasMorePages() {
@@ -108,7 +109,8 @@ func ScanRegion(ctx context.Context, c Clients, region string) ([]Instance, erro
 			return nil, err
 		}
 		for _, info := range page.InstanceInformationList {
-			// 只认 EC2 里存在且状态有效的实例；混合激活的 mi-*、已销毁仍被列出的实例都跳过。
+			// Only accept instances that exist in EC2 with a valid state; skip hybrid-activated mi-* and
+			// destroyed instances that are still listed.
 			inst, ok := byID[aws.ToString(info.InstanceId)]
 			if !ok {
 				continue

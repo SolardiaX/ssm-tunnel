@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// maxOutput 是 RunOnce 收集输出的上限，防止实例返回巨量输出把内存撑爆。
+// maxOutput caps the output RunOnce collects, so huge output from an instance cannot exhaust memory.
 const maxOutput = 1 << 20
 
 type limitedBuffer struct {
@@ -24,8 +24,9 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// RunOnce 启动 plugin 跑一个非交互的会话（比如 AWS-StartNonInteractiveCommand），等它结束并返回 stdout。
-// ctx 结束时结束整个进程组。输出可能含敏感内容（调用方负责不写进日志）。
+// RunOnce starts the plugin for a non-interactive session (such as AWS-StartNonInteractiveCommand),
+// waits for it to finish, and returns stdout. When ctx ends, the whole process group is ended. The
+// output may be sensitive (callers must keep it out of logs).
 func RunOnce(ctx context.Context, spec Spec) (string, error) {
 	cmd := exec.Command(spec.Path, spec.args()...)
 	cmd.Env = os.Environ()
@@ -34,7 +35,7 @@ func RunOnce(ctx context.Context, spec Spec) (string, error) {
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	configureCmd(cmd)
 	if err := cmd.Start(); err != nil {
-		return "", fmt.Errorf("启动 %s：%w", Binary, err)
+		return "", fmt.Errorf("start %s: %w", Binary, err)
 	}
 	group, err := newProcessGroup(cmd)
 	if err != nil {
@@ -58,7 +59,7 @@ func RunOnce(ctx context.Context, spec Spec) (string, error) {
 		return stdout.buf.String(), ctx.Err()
 	}
 	if err != nil {
-		return stdout.buf.String(), fmt.Errorf("%s 失败：%w（%s）", Binary, err, lastLine(stderr.buf.String()))
+		return stdout.buf.String(), fmt.Errorf("%s failed: %w (%s)", Binary, err, lastLine(stderr.buf.String()))
 	}
 	return stdout.buf.String(), nil
 }

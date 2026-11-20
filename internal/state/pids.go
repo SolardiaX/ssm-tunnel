@@ -14,23 +14,26 @@ import (
 	"ssm-tunnel/internal/atomicfile"
 )
 
-// PIDDir 是状态目录下存放 plugin 进程记录的子目录。每条隧道一个文件，天然不冲突（4.9）。
+// PIDDir is the subdirectory of the state directory that holds plugin process records. One file per
+// tunnel, so writers never conflict (4.9).
 const PIDDir = "pids"
 
-// PIDRecord 是一条隧道的 plugin 进程记录，供下次启动清理残留进程和 AWS 侧的孤儿会话（4.5）。
+// PIDRecord is a tunnel's plugin process record, used on the next start to clean up leftover
+// processes and orphaned sessions on the AWS side (4.5).
 type PIDRecord struct {
 	TunnelID string `json:"tunnel_id"`
-	// OwnerPID 是拉起这个 plugin 的 ssmt 进程。主人还活着，这条记录就不是孤儿，
-	// 别的 ssmt 进程绝不能动它（多个 ssmt up 可以并存，4.9）。
+	// OwnerPID is the ssmt process that started this plugin. While the owner is alive the record is not
+	// an orphan, and other ssmt processes must never touch it (multiple ssmt up may coexist, 4.9).
 	OwnerPID int `json:"owner_pid"`
-	// Profile 和 Region 用来在下次启动时创建 SDK 客户端，调用 TerminateSession。
+	// Profile and Region are used on the next start to create an SDK client and call TerminateSession.
 	Profile   string    `json:"profile"`
 	Region    string    `json:"region"`
 	PID       int       `json:"pid"`
 	StartedAt time.Time `json:"started_at"`
-	// PluginPort 是 plugin 实际监听的本地端口。
+	// PluginPort is the local port the plugin actually listens on.
 	PluginPort int `json:"plugin_port,omitempty"`
-	// SessionID 是**最新**的会话 ID。plugin 重建会话时会变，必须持续更新（4.5）。
+	// SessionID is the **latest** session ID. It changes when the plugin re-creates the session and must
+	// be kept up to date (4.5).
 	SessionID string `json:"session_id,omitempty"`
 }
 
@@ -39,7 +42,7 @@ func pidFile(dir, tunnelID string) string {
 	return filepath.Join(dir, PIDDir, hex.EncodeToString(sum[:8])+".json")
 }
 
-// WritePID 原子写入一条隧道的进程记录。
+// WritePID atomically writes a tunnel's process record.
 func WritePID(dir string, rec PIDRecord) error {
 	if err := os.MkdirAll(filepath.Join(dir, PIDDir), 0o700); err != nil {
 		return err
@@ -51,7 +54,7 @@ func WritePID(dir string, rec PIDRecord) error {
 	return atomicfile.Write(pidFile(dir, rec.TunnelID), append(data, '\n'), 0o600)
 }
 
-// RemovePID 删除一条隧道的进程记录。记录不存在不算错误。
+// RemovePID deletes a tunnel's process record. A missing record is not an error.
 func RemovePID(dir, tunnelID string) error {
 	err := os.Remove(pidFile(dir, tunnelID))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -60,7 +63,8 @@ func RemovePID(dir, tunnelID string) error {
 	return err
 }
 
-// ReadPIDs 读出所有进程记录。损坏的记录跳过并在 bad 里返回文件名，由调用方记日志后删除。
+// ReadPIDs reads all process records. Corrupt records are skipped and their file names returned in
+// bad, for the caller to log and delete.
 func ReadPIDs(dir string) (recs []PIDRecord, bad []string, err error) {
 	entries, err := os.ReadDir(filepath.Join(dir, PIDDir))
 	if errors.Is(err, fs.ErrNotExist) {

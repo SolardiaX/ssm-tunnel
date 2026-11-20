@@ -9,7 +9,7 @@ build:
 test:
 	go test -race ./...
 
-# 在 Linux 容器里跑测试（需要 Docker；不带 -race，见 tools/test-linux.sh）
+# Run tests in a Linux container (needs Docker; no -race, see tools/test-linux.sh)
 test-linux:
 	tools/test-linux.sh
 
@@ -23,6 +23,6 @@ fmt:
 clean:
 	rm -rf build dist ui/macos/.build
 
-# macOS 托盘 app（需要 Xcode；不改系统的 xcode-select，用 DEVELOPER_DIR 指定）
+# macOS tray app (needs Xcode; selected via DEVELOPER_DIR without changing the system xcode-select)
 macos-app:
 	VERSION=$(VERSION) ui/macos/build-app.sh build

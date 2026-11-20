@@ -11,29 +11,29 @@ import (
 	"ssm-tunnel/internal/auth"
 )
 
-// DetailsView 是"详情"窗口的内容（4.4）。不含任何凭证或密码。
+// DetailsView is the content of the Details window (4.4). It contains no credentials or passwords.
 type DetailsView struct {
 	Tunnel   TunnelStatus    `json:"tunnel"`
 	Kind     string          `json:"kind"` // ssh / rdp / port
 	Profile  string          `json:"profile"`
 	Region   string          `json:"region"`
-	Account  string          `json:"accountId,omitempty"` // 已登录时才有
+	Account  string          `json:"accountId,omitempty"` // only when signed in
 	Target   string          `json:"target"`
 	Remote   int             `json:"remotePort"`
 	OSUser   string          `json:"osUser,omitempty"`
-	Idle     int             `json:"idleTimeoutSeconds"` // 0 表示 app 不自动断开
-	Instance *InstanceInfo   `json:"instance,omitempty"` // 没查过时为 nil
+	Idle     int             `json:"idleTimeoutSeconds"` // 0 means the app never disconnects automatically
+	Instance *InstanceInfo   `json:"instance,omitempty"` // nil when not queried yet
 	Detail   *InstanceDetail `json:"detail,omitempty"`
-	// CheckedAt 是实例信息的查询时间，界面显示"查询于 3 分钟前"。
+	// CheckedAt is when the instance info was queried; the UI shows "checked 3 minutes ago".
 	CheckedAt time.Time `json:"checkedAt,omitzero"`
 }
 
-// DetailRefreshMin 是同一条隧道两次手动刷新之间的最短间隔：狂点"刷新"也不会反复调用 AWS。
+// DetailRefreshMin is the minimum interval between two manual refreshes of the same tunnel, so hammering Refresh does not keep calling AWS.
 const DetailRefreshMin = 10 * time.Second
 
 var detailMu sync.Mutex
 
-// Details 返回一条隧道的详情。refresh 为 true 时先重新查询这台实例（受 DetailRefreshMin 限制）。
+// Details returns the details of a tunnel. With refresh true it first re-queries the instance (subject to DetailRefreshMin).
 func (m *Manager) Details(ctx context.Context, id string, refresh bool) (*DetailsView, error) {
 	_, t, err := m.tunnelByID(id)
 	if err != nil {
@@ -72,7 +72,7 @@ func (m *Manager) Details(ctx context.Context, id string, refresh bool) (*Detail
 	return v, nil
 }
 
-// refreshOne 只查询这一台实例，更新缓存并通知界面。凭证无效时返回 CredentialsError，界面据此提示登录。
+// refreshOne queries only this instance, updates the cache and notifies the UI. It returns CredentialsError on invalid credentials so the UI can prompt sign-in.
 func (m *Manager) refreshOne(ctx context.Context, id string) error {
 	_, t, err := m.tunnelByID(id)
 	if err != nil {
@@ -94,7 +94,7 @@ func (m *Manager) refreshOne(ctx context.Context, id string) error {
 	}
 	got, err := FetchInstances(cctx, InstanceAPIs{EC2: ec2.NewFromConfig(awsCfg), SSM: ssm.NewFromConfig(awsCfg)}, []string{t.Target})
 	if err != nil {
-		// 查询失败时补验一次身份：凭证失效就让界面提示登录，而不是只显示一串 SDK 错误（和连接时的做法一样）。
+		// On query failure verify the identity once more: if credentials expired, have the UI prompt sign-in instead of showing a raw SDK error (same as on connect).
 		if p, ok := auth.Find(m.env.Profiles, t.Profile); ok {
 			if _, ierr := auth.CheckIdentity(cctx, p); ierr != nil {
 				return &CredentialsError{Profile: t.Profile, Err: ierr}

@@ -17,7 +17,7 @@ jobs:
           go-version-file: go.mod
       - name: gofmt
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
-      - name: go vet（三个目标系统）
+      - name: go vet (three target OSes)
         run: |
           for os in linux darwin windows; do
             echo "== $os"; GOOS=$os go vet ./...
@@ -34,7 +34,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      # -race 需要 cgo；Windows runner 自带 MinGW gcc。
+      # -race needs cgo; the Windows runner ships MinGW gcc.
       - name: go test -race
         env:
           CGO_ENABLED: "1"
@@ -47,10 +47,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: 界面（Swift）
+      - name: UI (Swift)
         run: cd ui/macos && swift build
-      # 完整打包一次：下载锁定版本的 plugin 并校验哈希和 Amazon 签名、组装 app、ad-hoc 签名并 --deep 校验。
-      - name: 打包 SSM Tunnel.app
+      # Full packaging run: download the pinned plugin and verify its hash and Amazon signature, assemble the app, ad-hoc sign and verify with --deep.
+      - name: Package SSM Tunnel.app
         env:
           DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
         run: UNIVERSAL=1 ui/macos/build-app.sh build

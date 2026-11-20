@@ -34,7 +34,7 @@ func startWatcher(t *testing.T, path string) *watchHarness {
 	done := make(chan struct{})
 	go func() { h.w.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	time.Sleep(50 * time.Millisecond) // 等 Run 把目录加进监听
+	time.Sleep(50 * time.Millisecond) // wait for Run to add the directory to the watcher
 	return h
 }
 
@@ -44,7 +44,7 @@ func (h *watchHarness) expect() Event {
 	case e := <-h.events:
 		return e
 	case <-time.After(3 * time.Second):
-		h.t.Fatal("没有收到重新加载事件")
+		h.t.Fatal("no reload event received")
 		return Event{}
 	}
 }
@@ -53,7 +53,7 @@ func (h *watchHarness) expectNone() {
 	h.t.Helper()
 	select {
 	case e := <-h.events:
-		h.t.Fatalf("不应有事件：%+v", e)
+		h.t.Fatalf("unexpected event: %+v", e)
 	case <-time.After(300 * time.Millisecond):
 	}
 }
@@ -68,7 +68,7 @@ func writeConfig(t *testing.T, dir string) string {
 
 func TestWatch_EditorStyleSave(t *testing.T) {
 	h := startWatcher(t, writeConfig(t, t.TempDir()))
-	// 编辑器式保存：写临时文件再 rename。
+	// Editor-style save: write a temp file, then rename.
 	if err := atomicfile.Write(h.path, []byte(strings.Replace(watchBase, "23001", "23011", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -77,21 +77,21 @@ func TestWatch_EditorStyleSave(t *testing.T) {
 		t.Fatalf("%+v", e)
 	}
 	if h.w.Current().Tunnels()[0].LocalPort != 23011 {
-		t.Fatal("当前配置应已更新")
+		t.Fatal("current config should be updated")
 	}
 }
 
 func TestWatch_DebounceAndSameContent(t *testing.T) {
 	h := startWatcher(t, writeConfig(t, t.TempDir()))
 	next := strings.Replace(watchBase, "23001", "23011", 1)
-	for range 5 { // 连续多次写入只产生一次事件
+	for range 5 { // several writes in a row produce only one event
 		os.WriteFile(h.path, []byte(next), 0o600)
 		time.Sleep(5 * time.Millisecond)
 	}
 	h.expect()
 	h.expectNone()
 
-	os.WriteFile(h.path, []byte(next), 0o600) // 内容没变：不通知
+	os.WriteFile(h.path, []byte(next), 0o600) // content unchanged: no notification
 	h.expectNone()
 }
 
@@ -99,11 +99,11 @@ func TestWatch_BadConfigKeepsPrevious(t *testing.T) {
 	h := startWatcher(t, writeConfig(t, t.TempDir()))
 	os.WriteFile(h.path, []byte(strings.Replace(watchBase, "23001", "3389", 1)), 0o600)
 	e := h.expect()
-	if !IsConfigError(e.Err) || !strings.Contains(e.Err.Error(), "第 4 行") {
-		t.Fatalf("应报带行号的配置错误：%v", e.Err)
+	if !IsConfigError(e.Err) || !strings.Contains(e.Err.Error(), "line 4") {
+		t.Fatalf("want a config error with a line number: %v", e.Err)
 	}
 	if e.Config.Tunnels()[0].LocalPort != 23001 || h.w.Current().Tunnels()[0].LocalPort != 23001 {
-		t.Fatal("出错时应继续使用上一份正确的配置")
+		t.Fatal("the last valid config should stay in use on error")
 	}
 }
 
@@ -117,7 +117,7 @@ func TestWatch_OwnWriteSuppressed(t *testing.T) {
 	os.WriteFile(h.path, out, 0o600)
 	h.expectNone()
 	if len(h.w.Current().Tunnels()) != 2 {
-		t.Fatal("NoteWritten 应同时更新当前配置")
+		t.Fatal("NoteWritten should also update the current config")
 	}
 }
 
@@ -128,24 +128,24 @@ func TestWatch_ManualReload(t *testing.T) {
 	w := NewWatcher(path, Options{}, mustParse(t, string(data)), data, 0, func(e Event) { events <- e })
 	w.Reload(true)
 	if e := <-events; !e.Unchanged {
-		t.Fatalf("手动重新加载、内容没变时应回报 Unchanged：%+v", e)
+		t.Fatalf("a manual reload with unchanged content should report Unchanged: %+v", e)
 	}
 	w.Reload(false)
 	select {
 	case e := <-events:
-		t.Fatalf("非手动触发、内容没变时不应回报：%+v", e)
+		t.Fatalf("a non-manual reload with unchanged content should not report: %+v", e)
 	default:
 	}
 	os.Remove(path)
 	w.Reload(true)
 	if e := <-events; e.Err == nil || e.Config == nil {
-		t.Fatalf("文件被删时应报错并保留旧配置：%+v", e)
+		t.Fatalf("a deleted file should report an error and keep the old config: %+v", e)
 	}
 }
 
 func TestWatch_SymlinkedConfig(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows 上创建符号链接需要权限")
+		t.Skip("creating symlinks on Windows requires privileges")
 	}
 	dotfiles := t.TempDir()
 	real := writeConfig(t, dotfiles)
@@ -153,7 +153,7 @@ func TestWatch_SymlinkedConfig(t *testing.T) {
 	os.Symlink(real, link)
 
 	h := startWatcher(t, link)
-	// 在 dotfiles 目录里直接改真实文件，链接所在的目录不会有任何事件。
+	// Edit the real file in the dotfiles directory; the link's directory sees no events at all.
 	os.WriteFile(real, []byte(strings.Replace(watchBase, "23001", "23011", 1)), 0o600)
 	if e := h.expect(); e.Err != nil || len(e.Diff.Changed) != 1 {
 		t.Fatalf("%+v", e)

@@ -15,16 +15,17 @@ import (
 	"time"
 )
 
-// Binary 是 plugin 可执行文件的名字。
+// Binary is the name of the plugin executable.
 const Binary = "session-manager-plugin"
 
-// TestedVersion 是已经实测验证过直接启动参数格式的版本（4.5）。
+// TestedVersion is the version whose direct-launch argument format has been verified (4.5).
 const TestedVersion = "1.2.835.0"
 
-// StopGrace 是 SIGTERM 之后等待退出的时间，超时就 SIGKILL（4.5）。
+// StopGrace is how long to wait for exit after SIGTERM before sending SIGKILL (4.5).
 const StopGrace = 3 * time.Second
 
-// Find 按顺序查找 plugin：随 app 打包的（ssmt 同目录，或 macOS app 包里的 Helpers），然后是 PATH。
+// Find looks for the plugin in order: the copy bundled with the app (next to ssmt, or in Helpers
+// inside the macOS app bundle), then PATH.
 func Find() (string, error) {
 	name := Binary
 	if isWindows {
@@ -41,29 +42,29 @@ func Find() (string, error) {
 	if p, err := exec.LookPath(name); err == nil {
 		return p, nil
 	}
-	return "", fmt.Errorf("找不到 %s：随 app 打包的副本不存在，PATH 里也没有", Binary)
+	return "", fmt.Errorf("%s not found: no bundled copy and not on PATH", Binary)
 }
 
-// Version 运行 `session-manager-plugin --version` 取版本号。
+// Version runs `session-manager-plugin --version` to get the version.
 func Version(ctx context.Context, path string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, path, "--version").Output()
 	if err != nil {
-		return "", fmt.Errorf("取 %s 版本失败：%w", path, err)
+		return "", fmt.Errorf("get %s version: %w", path, err)
 	}
 	return strings.TrimSpace(string(out)), nil
 }
 
-// Spec 是直接启动 plugin 所需的参数（4.5 的 6 个位置参数）。
+// Spec holds the arguments for launching the plugin directly (the 6 positional args in 4.5).
 type Spec struct {
 	Path string
-	// Response 是 StartSession 响应的 JSON：{"SessionId","TokenValue","StreamUrl"}。
-	// 含 token：不能进日志（7 节第 10 条）。
+	// Response is the StartSession response JSON: {"SessionId","TokenValue","StreamUrl"}.
+	// It contains the token: never log it (section 7, item 10).
 	Response []byte
 	Region   string
 	Profile  string
-	// Request 是原始请求参数的 JSON。Parameters 的每个值都是数组。
+	// Request is the JSON of the original request parameters. Every Parameters value is an array.
 	Request  []byte
 	Endpoint string
 }
@@ -72,31 +73,33 @@ func (s Spec) args() []string {
 	return []string{string(s.Response), s.Region, "StartSession", s.Profile, string(s.Request), s.Endpoint}
 }
 
-// Process 是一个运行中的 plugin。
+// Process is a running plugin.
 type Process struct {
 	cmd    *exec.Cmd
 	out    *outputScanner
 	reaped chan struct{}
-	err    error // 只在 reaped 关闭后读
+	err    error // read only after reaped is closed
 
 	stopOnce sync.Once
 	stopping chan struct{}
 	group    processGroup
 }
 
-// Start 启动 plugin。参数用数组传，不经过 shell、不经过 aws CLI。
-// 子进程放进独立的进程组（Unix）或 Job Object（Windows）：app 崩溃时 plugin 一起结束；
-// 终端 Ctrl-C 的 SIGINT 也不会先把 plugin 打死，打乱"先取会话 ID、再 TerminateSession"的顺序。
+// Start starts the plugin. Arguments are passed as an array, with no shell and no aws CLI.
+// The child goes into its own process group (Unix) or Job Object (Windows): if the app crashes the
+// plugin ends with it, and a terminal Ctrl-C SIGINT cannot kill the plugin first and break the
+// "take the session ID, then TerminateSession" order.
 func Start(spec Spec) (*Process, error) {
 	cmd := exec.Command(spec.Path, spec.args()...)
 	cmd.Env = os.Environ()
 	out := newOutputScanner()
-	// stdout 和 stderr 指向同一个加锁的 writer：两个拷贝 goroutine 并发写，必须自己加锁。
+	// stdout and stderr share one locked writer: two copy goroutines write concurrently, so we must
+	// lock ourselves.
 	cmd.Stdout, cmd.Stderr = out, out
 	configureCmd(cmd)
 
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("启动 %s：%w", Binary, err)
+		return nil, fmt.Errorf("start %s: %w", Binary, err)
 	}
 	p := &Process{cmd: cmd, out: out, reaped: make(chan struct{}), stopping: make(chan struct{})}
 	group, err := newProcessGroup(cmd)
@@ -106,7 +109,8 @@ func Start(spec Spec) (*Process, error) {
 		return nil, err
 	}
 	p.group = group
-	// cmd.Wait 只能有一个所有者：唯一的 reaper goroutine 调用它，其他等待方都读 reaped。
+	// cmd.Wait can have only one owner: the single reaper goroutine calls it, and every other waiter
+	// reads reaped.
 	go func() {
 		p.err = cmd.Wait()
 		out.flush()
@@ -116,32 +120,35 @@ func Start(spec Spec) (*Process, error) {
 	return p, nil
 }
 
-// PID 返回 plugin 进程的 pid。
+// PID returns the plugin process's pid.
 func (p *Process) PID() int { return p.cmd.Process.Pid }
 
-// Reaped 在进程被回收后关闭。
+// Reaped is closed after the process has been reaped.
 func (p *Process) Reaped() <-chan struct{} { return p.reaped }
 
-// ExitErr 返回进程的退出结果，只能在 Reaped 关闭后调用。
+// ExitErr returns the process's exit result; call it only after Reaped is closed.
 func (p *Process) ExitErr() error {
 	<-p.reaped
 	return p.err
 }
 
-// SessionID 返回**当前**的会话 ID。plugin 在生命周期内会重建会话并打印新的 banner，
-// 所有"这个会话是不是我的"的判断都必须用当前值，不能用 StartSession 返回的初始值（4.5）。
+// SessionID returns the **current** session ID. The plugin re-creates the session during its
+// lifetime and prints a new banner, so every "is this session mine" check must use the current value,
+// not the initial one returned by StartSession (4.5).
 func (p *Process) SessionID() string { return p.out.sessionID() }
 
-// OnSessionChange 注册会话 ID 变化时的回调（用来更新 pids/ 下的记录）。在输出扫描的 goroutine 里调用。
+// OnSessionChange registers a callback for session ID changes (used to update the record under
+// pids/). It is called on the output-scanning goroutine.
 func (p *Process) OnSessionChange(f func(id string)) { p.out.setOnSession(f) }
 
-// Port 返回 plugin 实际监听的本地端口，还没解析到时返回 0。
+// Port returns the local port the plugin actually listens on, or 0 if not parsed yet.
 func (p *Process) Port() int { return p.out.port() }
 
-// Tail 返回最近的输出行，用于判断失败类别（比如 ExpiredToken）。
+// Tail returns the most recent output lines, used to classify failures (such as ExpiredToken).
 func (p *Process) Tail() []string { return p.out.tail() }
 
-// WaitReady 等 plugin 打印出端口并且真的能连上。进程先于端口死掉时立刻失败，不傻等超时。
+// WaitReady waits until the plugin has printed its port and the port actually accepts connections.
+// If the process dies before that, it fails immediately rather than waiting out the timeout.
 func (p *Process) WaitReady(ctx context.Context, timeout time.Duration) (int, error) {
 	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
@@ -152,7 +159,7 @@ func (p *Process) WaitReady(ctx context.Context, timeout time.Duration) (int, er
 		case <-ctx.Done():
 			return 0, ctx.Err()
 		case <-deadline.C:
-			return 0, fmt.Errorf("%s 在 %v 内没有就绪", Binary, timeout)
+			return 0, fmt.Errorf("%s not ready within %v", Binary, timeout)
 		case <-p.reaped:
 			return 0, &ExitedError{Err: p.err, Tail: p.out.tail()}
 		case <-tick.C:
@@ -169,27 +176,29 @@ func (p *Process) WaitReady(ctx context.Context, timeout time.Duration) (int, er
 	}
 }
 
-// ExitedError 表示 plugin 在就绪前退出了。Tail 是最后的输出，用于判断失败类别。
+// ExitedError means the plugin exited before becoming ready. Tail is the last output, used to
+// classify the failure.
 type ExitedError struct {
 	Err  error
 	Tail []string
 }
 
 func (e *ExitedError) Error() string {
-	msg := fmt.Sprintf("%s 提前退出", Binary)
+	msg := fmt.Sprintf("%s exited early", Binary)
 	if e.Err != nil {
-		msg += "：" + e.Err.Error()
+		msg += ": " + e.Err.Error()
 	}
 	if n := len(e.Tail); n > 0 {
-		msg += "（" + e.Tail[n-1] + "）"
+		msg += " (" + e.Tail[n-1] + ")"
 	}
 	return msg
 }
 
 func (e *ExitedError) Unwrap() error { return e.Err }
 
-// Stop 结束 plugin 的整个进程组：先温和地请求退出，StopGrace 后强杀，然后等进程真正被回收。
-// 可以重复调用。注意：杀进程**不会**结束 AWS 侧的会话，调用方还要 TerminateSession（4.5）。
+// Stop ends the plugin's whole process group: ask politely first, kill after StopGrace, then wait
+// until the process is actually reaped. It may be called repeatedly. Note: killing the process does
+// **not** end the session on the AWS side; the caller must still call TerminateSession (4.5).
 func (p *Process) Stop() {
 	p.stopOnce.Do(func() {
 		close(p.stopping)
@@ -209,7 +218,8 @@ func (p *Process) Stop() {
 	<-p.reaped
 }
 
-// Stopped 判断是不是我们主动结束的（区分"我主动杀的"和"它自己死的"，4.5 的终止原因）。
+// Stopped reports whether we stopped it ourselves (telling "we killed it" apart from "it died", the
+// termination reasons in 4.5).
 func (p *Process) Stopped() bool {
 	select {
 	case <-p.stopping:
@@ -226,8 +236,8 @@ var (
 
 const tailLines = 20
 
-// outputScanner 按行扫描 plugin 的输出。必须按行缓冲：banner 可能被管道切成两次 Write，
-// 对原始 chunk 做正则会漏抓（4.5）。
+// outputScanner scans the plugin's output line by line. It must buffer by line: the pipe may split
+// the banner across two Writes, and a regexp over raw chunks would miss it (4.5).
 type outputScanner struct {
 	mu        sync.Mutex
 	buf       bytes.Buffer
@@ -246,7 +256,7 @@ func (o *outputScanner) Write(b []byte) (int, error) {
 	for {
 		line, err := o.buf.ReadString('\n')
 		if err != nil {
-			// 没有换行的残余放回去，等下一次 Write。
+			// Put back the remainder without a newline until the next Write.
 			o.buf.Reset()
 			o.buf.WriteString(line)
 			break
@@ -265,7 +275,8 @@ func (o *outputScanner) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// handle 处理一行，返回变化后的会话 ID（没变化返回空串）。调用方持有锁。
+// handle processes one line and returns the new session ID (empty if unchanged). The caller holds
+// the lock.
 func (o *outputScanner) handle(line string) string {
 	if strings.TrimSpace(line) == "" {
 		return ""

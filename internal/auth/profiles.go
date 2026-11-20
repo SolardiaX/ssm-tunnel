@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// Kind 是 profile 的凭证类型（4.2）。
+// Kind is the credential type of a profile (4.2).
 type Kind string
 
 const (
@@ -22,30 +22,32 @@ const (
 	KindUnknown    Kind = "unknown"
 )
 
-// Profile 是 ~/.aws/config 里一个 profile 的分类结果。
+// Profile is the classification result for one profile in ~/.aws/config.
 type Profile struct {
 	Name    string
 	Kind    Kind
 	Allowed bool
-	// Reason 是不允许使用时的原因，菜单里灰显并写明（不要直接隐藏，4.2）。
+	// Reason explains why the profile is not allowed; the menu shows it disabled with
+	// this reason (do not just hide it, 4.2).
 	Reason string
-	// SSOSession 是 SSO profile 对应的 sso-session 名；旧式 sso_start_url 写法为空。
+	// SSOSession is the sso-session name of an SSO profile; empty for the legacy sso_start_url form.
 	SSOSession string
-	// Source 是 AssumeRole 的源 profile。
+	// Source is the source profile of an AssumeRole profile.
 	Source string
-	// Region 是 profile 的默认 region，可能为空。
+	// Region is the profile's default region; may be empty.
 	Region string
 }
 
 var reProfileName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
-// Files 是 AWS 共享配置文件的位置。
+// Files holds the locations of the AWS shared config files.
 type Files struct {
 	Config      string
 	Credentials string
 }
 
-// DefaultFiles 返回 AWS CLI / SDK 使用的文件位置，遵守 AWS_CONFIG_FILE 和 AWS_SHARED_CREDENTIALS_FILE。
+// DefaultFiles returns the file locations used by the AWS CLI / SDK, honoring
+// AWS_CONFIG_FILE and AWS_SHARED_CREDENTIALS_FILE.
 func DefaultFiles() (Files, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -64,10 +66,11 @@ func DefaultFiles() (Files, error) {
 	return f, nil
 }
 
-// section 是 INI 文件里一节的键值。键统一小写。
+// section holds the key/value pairs of one INI section. Keys are lowercased.
 type section map[string]string
 
-// parseINI 解析 AWS 共享配置文件。只关心"节名 + 键 = 值"，忽略嵌套的子设置（缩进行）和注释。
+// parseINI parses an AWS shared config file. It only cares about "section name + key = value"
+// and ignores nested sub-settings (indented lines) and comments.
 func parseINI(path string) (map[string]section, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -96,7 +99,7 @@ func parseINI(path string) (map[string]section, error) {
 			continue
 		}
 		if cur == nil || raw[0] == ' ' || raw[0] == '\t' {
-			continue // 节外的行，或者 s3 = 这类嵌套设置的子项
+			continue // line outside a section, or a sub-item of a nested setting like s3 =
 		}
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
@@ -107,10 +110,10 @@ func parseINI(path string) (map[string]section, error) {
 	return out, sc.Err()
 }
 
-// LoadProfiles 读取并分类所有 profile，按名字排序。
+// LoadProfiles reads and classifies all profiles, sorted by name.
 //
-// 只读取键名和少数非敏感的值（sso_session、source_profile、region 等），
-// 凭证文件里的密钥值只用来判断"有没有"，不保存、不返回。
+// It reads only key names and a few non-sensitive values (sso_session, source_profile, region, etc.).
+// Secret values in the credentials file are only checked for presence; they are never stored or returned.
 func LoadProfiles(files Files) ([]Profile, error) {
 	cfg, err := parseINI(files.Config)
 	if err != nil {
@@ -169,23 +172,23 @@ func (c *classifier) classify(name string, visiting map[string]bool) *Profile {
 	defer func() { c.done[name] = p }()
 
 	if !reProfileName.MatchString(name) {
-		p.Kind, p.Reason = KindUnknown, "profile 名只允许 [A-Za-z0-9._-]"
+		p.Kind, p.Reason = KindUnknown, "profile names may only contain [A-Za-z0-9._-]"
 		return p
 	}
 	switch {
-	// 静态密钥优先判断：SDK 遇到 aws_access_key_id 会直接用它，不管同一 profile 里还写了什么。
+	// Check static keys first: the SDK uses aws_access_key_id directly, regardless of what else the profile contains.
 	case c.static[name]:
-		p.Kind, p.Reason = KindStatic, "静态密钥不受支持"
+		p.Kind, p.Reason = KindStatic, "static keys are not supported"
 	case s["role_arn"] != "":
 		p.Kind = KindAssumeRole
 		p.Source = s["source_profile"]
 		mfa := s["mfa_serial"] != ""
 		switch {
 		case s["web_identity_token_file"] != "":
-			p.Kind, p.Reason = KindUnknown, "web identity 类型不受支持"
+			p.Kind, p.Reason = KindUnknown, "web identity profiles are not supported"
 		case p.Source != "":
 			if visiting[name] {
-				p.Reason = "source_profile 形成了循环"
+				p.Reason = "source_profile forms a cycle"
 				return p
 			}
 			visiting[name] = true
@@ -193,39 +196,39 @@ func (c *classifier) classify(name string, visiting map[string]bool) *Profile {
 			delete(visiting, name)
 			switch {
 			case c.raw[p.Source] == nil:
-				p.Reason = "源 profile " + p.Source + " 不存在"
+				p.Reason = "source profile " + p.Source + " does not exist"
 			case src.Kind == KindSSO || src.Kind == KindProcess:
 				p.Allowed = src.Allowed
 				if !p.Allowed {
-					p.Reason = "源 profile " + p.Source + " 不可用：" + src.Reason
+					p.Reason = "source profile " + p.Source + " is unavailable: " + src.Reason
 				}
 			case src.Kind == KindAssumeRole && src.Allowed:
 				p.Allowed = true
 			case mfa:
 				p.Allowed = true
 			default:
-				p.Reason = "源 profile " + p.Source + " 不是 SSO 或 credential_process，且没有配置 mfa_serial"
+				p.Reason = "source profile " + p.Source + " is not SSO or credential_process, and no mfa_serial is configured"
 			}
 		case s["credential_source"] != "":
 			if mfa {
 				p.Allowed = true
 			} else {
-				p.Reason = "credential_source 的凭证来源不受控，需要配置 mfa_serial"
+				p.Reason = "credential_source is an uncontrolled credential source; mfa_serial is required"
 			}
 		default:
-			p.Reason = "有 role_arn 但没有 source_profile 或 credential_source"
+			p.Reason = "role_arn is set but there is no source_profile or credential_source"
 		}
 	case s["sso_session"] != "" || s["sso_start_url"] != "":
 		p.Kind, p.Allowed, p.SSOSession = KindSSO, true, s["sso_session"]
 	case s["credential_process"] != "":
 		p.Kind, p.Allowed = KindProcess, true
 	default:
-		p.Kind, p.Reason = KindUnknown, "没有可识别的凭证配置"
+		p.Kind, p.Reason = KindUnknown, "no recognizable credential configuration"
 	}
 	return p
 }
 
-// Find 返回名为 name 的 profile。
+// Find returns the profile named name.
 func Find(profiles []Profile, name string) (Profile, bool) {
 	for _, p := range profiles {
 		if p.Name == name {

@@ -17,7 +17,7 @@ func mustAcquire(t *testing.T, path string) *Lock {
 	t.Helper()
 	l, ok, err := TryAcquire(path)
 	if err != nil || !ok {
-		t.Fatalf("应能拿到锁：ok=%v err=%v", ok, err)
+		t.Fatalf("should acquire the lock: ok=%v err=%v", ok, err)
 	}
 	return l
 }
@@ -30,7 +30,7 @@ func assertBusy(t *testing.T, path string) {
 	}
 	if ok {
 		l.Release()
-		t.Fatal("锁已被持有，不应再拿到")
+		t.Fatal("lock is already held, should not be acquired again")
 	}
 }
 
@@ -44,7 +44,8 @@ func TestExclusiveWithinProcess(t *testing.T) {
 	mustAcquire(t, path).Release()
 }
 
-// 被保护的文件（config.yaml 等）用"临时文件 + rename"替换之后，旁置锁的互斥仍然成立。
+// After a protected file (config.yaml etc.) is replaced via temp file + rename, the sidecar lock
+// still provides mutual exclusion.
 func TestExclusiveAfterProtectedFileReplaced(t *testing.T) {
 	dir := t.TempDir()
 	lockPath := filepath.Join(dir, FileName)
@@ -61,11 +62,12 @@ func TestExclusiveAfterProtectedFileReplaced(t *testing.T) {
 	assertBusy(t, lockPath)
 }
 
-// 反例：把锁直接打在会被 rename 替换的文件上，替换之后第二个加锁方照样拿到锁。
-// 这就是为什么锁必须打在旁置文件上（设计文档 4.9）。
+// Counterexample: locking the file that gets replaced by rename lets a second locker acquire the lock
+// after the replacement.
+// This is why the lock must be on a sidecar file (design doc 4.9).
 func TestLockOnProtectedFileIsBroken(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows 上不能 rename 覆盖一个被打开的文件")
+		t.Skip("Windows cannot rename over an open file")
 	}
 	dir := t.TempDir()
 	protected := filepath.Join(dir, "config.yaml")
@@ -74,7 +76,7 @@ func TestLockOnProtectedFileIsBroken(t *testing.T) {
 	fa, _ := os.Open(protected)
 	defer fa.Close()
 	if ok, err := tryLock(fa); !ok || err != nil {
-		t.Fatal("第一次加锁应成功")
+		t.Fatal("first lock should succeed")
 	}
 	tmp := protected + ".tmp"
 	os.WriteFile(tmp, []byte("v2"), 0o600)
@@ -83,14 +85,15 @@ func TestLockOnProtectedFileIsBroken(t *testing.T) {
 	fb, _ := os.Open(protected)
 	defer fb.Close()
 	if ok, _ := tryLock(fb); !ok {
-		t.Fatal("预期：替换后的新 inode 上能再次加锁（互斥静默失效）")
+		t.Fatal("expected: the new inode can be locked again after replacement (mutual exclusion silently lost)")
 	}
 }
 
-// 锁文件在 open 和 lock 之间被删除并重建时，锁住的是孤儿 inode，必须识别出来重试。
+// If the lock file is deleted and re-created between open and lock, the lock is on an orphaned inode;
+// this must be detected and retried.
 func TestOrphanInodeDetected(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Windows 上不能删除一个被打开的文件")
+		t.Skip("Windows cannot delete an open file")
 	}
 	path := filepath.Join(t.TempDir(), FileName)
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
@@ -101,12 +104,12 @@ func TestOrphanInodeDetected(t *testing.T) {
 	os.Remove(path)
 	os.WriteFile(path, nil, 0o600)
 	if ok, _ := tryLock(f); !ok {
-		t.Fatal("孤儿 inode 上的 flock 本身会成功")
+		t.Fatal("flock on the orphaned inode itself succeeds")
 	}
 	if same, err := samePath(f, path); err != nil || same {
-		t.Fatalf("应识别出锁住的不是 path 当前的文件：same=%v err=%v", same, err)
+		t.Fatalf("should detect the locked file is not the current file at path: same=%v err=%v", same, err)
 	}
-	// TryAcquire 走的是"加锁后核对 inode"，所以在新文件上正常拿到锁。
+	// TryAcquire verifies the inode after locking, so it acquires the lock on the new file normally.
 	l := mustAcquire(t, path)
 	defer l.Release()
 	assertBusy(t, path)
@@ -119,7 +122,7 @@ func TestAcquireWaitsAndTimesOut(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
 	if _, err := Acquire(ctx, path); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("锁被占用时应等到超时：%v", err)
+		t.Fatalf("should wait until timeout while the lock is held: %v", err)
 	}
 
 	go func() {
@@ -128,7 +131,7 @@ func TestAcquireWaitsAndTimesOut(t *testing.T) {
 	}()
 	b, err := Acquire(context.Background(), path)
 	if err != nil {
-		t.Fatalf("释放后应能拿到锁：%v", err)
+		t.Fatalf("should acquire the lock after release: %v", err)
 	}
 	b.Release()
 }
@@ -137,11 +140,12 @@ func TestReleaseTwice(t *testing.T) {
 	l := mustAcquire(t, filepath.Join(t.TempDir(), FileName))
 	l.Release()
 	if err := l.Release(); err == nil {
-		t.Fatal("重复释放应报错")
+		t.Fatal("double release should fail")
 	}
 }
 
-// 跨进程：父进程持锁时，子进程拿不到；父进程释放后子进程能拿到。
+// Cross-process: the child cannot acquire while the parent holds the lock, and can after the parent
+// releases it.
 func TestExclusiveAcrossProcesses(t *testing.T) {
 	path := filepath.Join(t.TempDir(), FileName)
 	child := func() string {
@@ -149,25 +153,25 @@ func TestExclusiveAcrossProcesses(t *testing.T) {
 		cmd.Env = append(os.Environ(), "FILELOCK_HELPER="+path)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
-			t.Fatalf("子进程失败：%v\n%s", err, out)
+			t.Fatalf("child process failed: %v\n%s", err, out)
 		}
 		return strings.TrimSpace(string(out))
 	}
 
 	a := mustAcquire(t, path)
 	if got := child(); !strings.Contains(got, "busy") {
-		t.Fatalf("父进程持锁时子进程应拿不到：%s", got)
+		t.Fatalf("child should not acquire while parent holds the lock: %s", got)
 	}
 	a.Release()
 	if got := child(); !strings.Contains(got, "acquired") {
-		t.Fatalf("释放后子进程应能拿到：%s", got)
+		t.Fatalf("child should acquire after release: %s", got)
 	}
 }
 
 func TestHelperProcess(t *testing.T) {
 	path := os.Getenv("FILELOCK_HELPER")
 	if path == "" {
-		t.Skip("只在子进程里运行")
+		t.Skip("runs only in the child process")
 	}
 	l, ok, err := TryAcquire(path)
 	switch {

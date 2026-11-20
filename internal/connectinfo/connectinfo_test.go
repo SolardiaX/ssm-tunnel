@@ -1,7 +1,9 @@
 package connectinfo
 
 import (
+	"bytes"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -41,7 +43,7 @@ func value(info *Info, key string) string {
 	return ""
 }
 
-// 和设计文档 4.10.1 的样例一致。
+// Matches the example in design doc 4.10.1.
 func TestSSH(t *testing.T) {
 	info := Build(tunnel(t, "docker-test"), "")
 	if info.Kind != "ssh" {
@@ -55,36 +57,36 @@ func TestSSH(t *testing.T) {
 		"ssh_alias":      "docker-test",
 		"host_key_alias": "i-0a1b2c3d4e5f67890",
 		"ssh_command":    "ssh -p 23001 -i ~/.ssh/ssm-tunnel/id_ed25519 -o HostKeyAlias=i-0a1b2c3d4e5f67890 -o HashKnownHosts=no ubuntu@127.0.0.1",
-		"scp_command":    "scp -P 23001 -i ~/.ssh/ssm-tunnel/id_ed25519 -o HostKeyAlias=i-0a1b2c3d4e5f67890 -o HashKnownHosts=no <本地文件> ubuntu@127.0.0.1:<远程路径>",
+		"scp_command":    "scp -P 23001 -i ~/.ssh/ssm-tunnel/id_ed25519 -o HostKeyAlias=i-0a1b2c3d4e5f67890 -o HashKnownHosts=no <local-file> ubuntu@127.0.0.1:<remote-path>",
 	}
 	for k, v := range want {
 		if got := value(info, k); got != v {
-			t.Errorf("%s = %q，期望 %q", k, got, v)
+			t.Errorf("%s = %q, want %q", k, got, v)
 		}
 	}
 	text := info.Text()
-	if !strings.HasPrefix(text, "docker-test（global · ap-northeast-1 · i-0a1b2c3d4e5f67890）\n") ||
+	if !strings.HasPrefix(text, "docker-test (global · ap-northeast-1 · i-0a1b2c3d4e5f67890)\n") ||
 		!strings.Contains(text, "HostKeyAlias  i-0a1b2c3d4e5f67890\n") {
-		t.Fatalf("复制全部的文本不对：\n%s", text)
+		t.Fatalf("wrong Copy All text:\n%s", text)
 	}
 }
 
 func TestSSHMissingUser(t *testing.T) {
 	info := Build(tunnel(t, "no-user"), "")
-	if value(info, "user") != "<用户名>" || len(info.Warnings) == 0 {
-		t.Fatalf("没配 os_user 时应给出占位和提示：%+v", info)
+	if value(info, "user") != "<username>" || len(info.Warnings) == 0 {
+		t.Fatalf("missing os_user should yield a placeholder and a warning: %+v", info)
 	}
 }
 
 func TestRDP(t *testing.T) {
 	info := Build(tunnel(t, "win-jump"), "")
 	if info.Kind != "rdp" || value(info, "address") != "127.0.0.1:23002" || value(info, "rdp_user") != "" ||
-		!strings.Contains(info.Remark, "app 不参与") {
+		!strings.Contains(info.Remark, "the app is not involved") {
 		t.Fatalf("%+v", info)
 	}
 	info = Build(tunnel(t, "win-prov"), "ssmt-alice")
 	if value(info, "rdp_user") != "ssmt-alice" || info.Remark != "" {
-		t.Fatalf("开了凭据下发时应显示 RDP 用户名：%+v", info)
+		t.Fatalf("RDP user name should be shown when account provisioning is on: %+v", info)
 	}
 }
 
@@ -97,13 +99,15 @@ func TestPlainTCP(t *testing.T) {
 
 func TestNeverContainsPassword(t *testing.T) {
 	data, _ := json.Marshal(Build(tunnel(t, "win-prov"), "ssmt-alice"))
-	if strings.Contains(strings.ToLower(string(data)), "password") {
-		t.Fatalf("连接信息里不能有密码字段：%s", data)
+	// Check JSON keys only: the English note text legitimately mentions the word "password".
+	if regexp.MustCompile(`"[a-z_]*password[a-z_]*"\s*:`).Match(bytes.ToLower(data)) {
+		t.Fatalf("connection info must not contain a password field: %s", data)
 	}
 }
 
+// The CJK strings are intentional test data: displayWidth must count CJK characters as two columns.
 func TestDisplayWidth(t *testing.T) {
 	if displayWidth("主机") != 4 || displayWidth("HostKeyAlias") != 12 || displayWidth("SSH 别名") != 8 {
-		t.Fatal("显示宽度计算不对")
+		t.Fatal("wrong display width")
 	}
 }

@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// freePort 找一个 127.0.0.1 和 [::1] 当前都空闲的端口。
+// freePort finds a port that is currently free on both 127.0.0.1 and [::1].
 func freePort(t *testing.T) int {
 	t.Helper()
 	for range 20 {
@@ -26,7 +26,7 @@ func freePort(t *testing.T) int {
 			return port
 		}
 	}
-	t.Fatal("找不到空闲端口")
+	t.Fatal("no free port found")
 	return 0
 }
 
@@ -44,21 +44,22 @@ func hasIPv6() bool {
 func requireIPv6(t *testing.T) {
 	t.Helper()
 	if !hasIPv6() {
-		t.Skip("本机没有 IPv6 回环")
+		t.Skip("no IPv6 loopback on this host")
 	}
 }
 
-// assertFree 确认端口在 127.0.0.1 上可以重新 bind，用来验证回滚确实关掉了 IPv4 监听。
+// assertFree checks that the port can be bound again on 127.0.0.1, proving the rollback really
+// closed the IPv4 listener.
 func assertV4Free(t *testing.T, port int) {
 	t.Helper()
 	l, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", itoa(port)))
 	if err != nil {
-		t.Fatalf("IPv4 监听没有被回滚：%v", err)
+		t.Fatalf("IPv4 listener was not rolled back: %v", err)
 	}
 	l.Close()
 }
 
-// 真实网络栈：两个栈都正常时同时监听。
+// Real network stack: listen on both stacks when both work.
 func TestListenLoopback_BothStacks(t *testing.T) {
 	requireIPv6(t)
 	port := freePort(t)
@@ -68,18 +69,19 @@ func TestListenLoopback_BothStacks(t *testing.T) {
 	}
 	defer ls.Close()
 	if ls.V4 == nil || ls.V6 == nil {
-		t.Fatalf("应同时监听两个栈：v4=%v v6=%v", ls.V4, ls.V6)
+		t.Fatalf("should listen on both stacks: v4=%v v6=%v", ls.V4, ls.V6)
 	}
 	for _, addr := range []string{"127.0.0.1", "::1"} {
 		c, err := net.Dial("tcp", net.JoinHostPort(addr, itoa(port)))
 		if err != nil {
-			t.Fatalf("连接 %s 失败：%v", addr, err)
+			t.Fatalf("dial %s failed: %v", addr, err)
 		}
 		c.Close()
 	}
 }
 
-// 真实网络栈：[::1]:port 被别的进程占着时，必须报 PortInUseError 并回滚 IPv4，绝不降级。
+// Real network stack: when another process holds [::1]:port, fail with PortInUseError and roll
+// back IPv4; never fall back.
 func TestListenLoopback_V6InUse_NoDowngrade(t *testing.T) {
 	requireIPv6(t)
 	port := freePort(t)
@@ -92,19 +94,19 @@ func TestListenLoopback_V6InUse_NoDowngrade(t *testing.T) {
 	ls, err := listenLoopback(port, nil)
 	if err == nil {
 		ls.Close()
-		t.Fatal("[::1] 被占时不应成功（降级会让流量流向占用者）")
+		t.Fatal("must not succeed when [::1] is taken (falling back would send traffic to the other process)")
 	}
 	var pe *PortInUseError
 	if !errors.As(err, &pe) || pe.Addr != "[::1]:"+itoa(port) {
-		t.Fatalf("应为 [::1] 的 PortInUseError，实际：%v", err)
+		t.Fatalf("want PortInUseError for [::1], got: %v", err)
 	}
 	if !errors.Is(err, errnoAddrInUse) {
-		t.Fatalf("错误链里应保留原始 errno：%v", err)
+		t.Fatalf("error chain should keep the original errno: %v", err)
 	}
 	assertV4Free(t, port)
 }
 
-// 真实网络栈：127.0.0.1:port 被占。
+// Real network stack: 127.0.0.1:port is taken.
 func TestListenLoopback_V4InUse(t *testing.T) {
 	port := freePort(t)
 	squatter, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", itoa(port)))
@@ -116,11 +118,11 @@ func TestListenLoopback_V4InUse(t *testing.T) {
 	_, err = listenLoopback(port, nil)
 	var pe *PortInUseError
 	if !errors.As(err, &pe) || pe.Addr != "127.0.0.1:"+itoa(port) {
-		t.Fatalf("应为 127.0.0.1 的 PortInUseError，实际：%v", err)
+		t.Fatalf("want PortInUseError for 127.0.0.1, got: %v", err)
 	}
 }
 
-// 注入 tcp6 的错误，覆盖真机上不好复现的情形（系统禁用 IPv6 等）。
+// Inject tcp6 errors to cover cases that are hard to reproduce on a real host (IPv6 disabled, etc.).
 func TestListenLoopback_InjectedV6Errors(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -128,10 +130,10 @@ func TestListenLoopback_InjectedV6Errors(t *testing.T) {
 		wantErr   bool
 		wantInUse bool
 	}{
-		{"EAFNOSUPPORT 降级", errnoAFNoSupport, false, false},
-		{"EADDRNOTAVAIL 降级", errnoAddrNotAvail, false, false},
-		{"EADDRINUSE 报错", errnoAddrInUse, true, true},
-		{"未知错误按失败处理", syscall.EACCES, true, false},
+		{"EAFNOSUPPORT falls back", errnoAFNoSupport, false, false},
+		{"EADDRNOTAVAIL falls back", errnoAddrNotAvail, false, false},
+		{"EADDRINUSE fails", errnoAddrInUse, true, true},
+		{"unknown error fails", syscall.EACCES, true, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -146,21 +148,21 @@ func TestListenLoopback_InjectedV6Errors(t *testing.T) {
 			ls, err := listenLoopback(port, listen)
 			if !tc.wantErr {
 				if err != nil {
-					t.Fatalf("应降级为仅 IPv4，实际报错：%v", err)
+					t.Fatalf("should fall back to IPv4 only, got error: %v", err)
 				}
 				defer ls.Close()
 				if ls.V4 == nil || ls.V6 != nil {
-					t.Fatalf("应只有 IPv4 监听：v4=%v v6=%v", ls.V4, ls.V6)
+					t.Fatalf("should have only the IPv4 listener: v4=%v v6=%v", ls.V4, ls.V6)
 				}
 				return
 			}
 			if err == nil {
 				ls.Close()
-				t.Fatal("应报错")
+				t.Fatal("expected an error")
 			}
 			var pe *PortInUseError
 			if got := errors.As(err, &pe); got != tc.wantInUse {
-				t.Fatalf("PortInUseError=%v，期望 %v：%v", got, tc.wantInUse, err)
+				t.Fatalf("PortInUseError=%v, want %v: %v", got, tc.wantInUse, err)
 			}
 			assertV4Free(t, port)
 		})

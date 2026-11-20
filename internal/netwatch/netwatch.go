@@ -8,35 +8,38 @@ import (
 	"time"
 )
 
-// Kind 是触发检查的原因。
+// Kind is the reason a check was triggered.
 type Kind int
 
 const (
-	// NetworkChanged：地址集变化后稳定下来，并且有可路由地址。
+	// NetworkChanged: the address set changed, then stabilized, and has a routable address.
 	NetworkChanged Kind = iota
-	// WallClockJump：两次 tick 之间的墙钟差值远大于间隔，机器刚睡醒。
+	// WallClockJump: the wall-clock gap between two ticks is far larger than the interval; the machine
+	// just woke up.
 	WallClockJump
 )
 
 func (k Kind) String() string {
 	if k == WallClockJump {
-		return "机器刚从睡眠中唤醒"
+		return "the machine just woke from sleep"
 	}
-	return "网络发生了变化"
+	return "the network changed"
 }
 
-// Watcher 检测睡眠唤醒与网络变化（4.12）。字段都是可注入的缝，方便逐 tick 测试。
+// Watcher detects wake from sleep and network changes (4.12). Its fields are injectable seams for
+// tick-by-tick tests.
 type Watcher struct {
-	Interval      time.Duration            // 默认 2 秒
-	StableTicks   int                      // 默认 3 次
-	JumpThreshold time.Duration            // 墙钟差值超出间隔多少算睡醒，默认 30 秒
-	Addrs         func() ([]string, error) // 默认读所有 UP 接口的地址
+	Interval      time.Duration            // default 2 seconds
+	StableTicks   int                      // default 3 ticks
+	JumpThreshold time.Duration            // how far the wall-clock gap may exceed the interval before it counts as a wake; default 30 seconds
+	Addrs         func() ([]string, error) // defaults to reading the addresses of all UP interfaces
 	Now           func() time.Time
-	// OnTrigger 在需要做一次存活检查时调用。两个信号合流到这一个入口；
-	// Run 是顺序调用的，天然单航班：上一次检查没结束，下一次不会开始。
+	// OnTrigger is called when a liveness check is needed. Both signals merge into this one entry
+	// point; Run calls it sequentially, so it is naturally single-flight: the next check does not start
+	// until the previous one finishes.
 	OnTrigger func(Kind)
 
-	last     string // 排好序的地址集
+	last     string // sorted address set
 	pending  bool
 	stable   int
 	lastTick time.Time
@@ -61,7 +64,8 @@ func (w *Watcher) defaults() {
 	}
 }
 
-// Tick 推进一步状态机，返回这一步要上报的触发（可能为空）。Run 每个间隔调用一次。
+// Tick advances the state machine by one step and returns the triggers to report for it (possibly
+// none). Run calls it once per interval.
 func (w *Watcher) Tick(now time.Time, addrs []string) []Kind {
 	w.defaults()
 	var out []Kind
@@ -73,27 +77,31 @@ func (w *Watcher) Tick(now time.Time, addrs []string) []Kind {
 		return out
 	}
 
-	// 墙钟跳变：Ticker 在睡眠期间会停摆，必须看墙钟差值，不能数触发次数。
+	// Wall-clock jump: the Ticker stalls during sleep, so look at the wall-clock difference rather than
+	// counting ticks.
 	jumped := now.Sub(w.lastTick) > w.Interval+w.JumpThreshold
 	w.lastTick = now
 	if jumped {
 		if w.pending || set != w.last || !hasRoutable(sorted) {
-			// 醒来时网络还没回来，或者地址正在变：现在检查只会在没有网络时误判隧道已死。
-			// 并入挂起状态，等地址稳定且可路由后合成一次上报。
+			// The network is not back yet on wake, or the addresses are changing: checking now would only
+			// misjudge tunnels as dead while there is no network. Fold it into the pending state and
+			// report once when the addresses are stable and routable.
 			w.pending = true
 		} else {
-			// 短睡后回到同一个网络、地址集不变：只有墙钟跳变能发现，立即检查。
+			// Short sleep, back on the same network with the same address set: only the wall-clock jump can
+			// detect it, so check right away.
 			return append(out, WallClockJump)
 		}
 	}
 	switch {
 	case set != w.last:
-		// 变了：记下新集合、挂起、重开去抖窗口，不上报。
+		// Changed: record the new set, mark pending, restart the debounce window, do not report.
 		w.last, w.pending, w.stable = set, true, 0
 	case !w.pending:
-		// 稳态不是变化。
+		// A steady state is not a change.
 	case !hasRoutable(sorted):
-		// 接口全 down（比如睡前被拆掉），挂起等地址回来，绝不上报。
+		// All interfaces down (e.g. torn down before sleep): stay pending until addresses return, never
+		// report.
 		w.stable = 0
 	default:
 		w.stable++
@@ -105,7 +113,7 @@ func (w *Watcher) Tick(now time.Time, addrs []string) []Kind {
 	return out
 }
 
-// Run 每个间隔读一次地址集并推进状态机，直到 ctx 结束。
+// Run reads the address set once per interval and advances the state machine until ctx ends.
 func (w *Watcher) Run(ctx context.Context) {
 	w.defaults()
 	t := time.NewTicker(w.Interval)
@@ -129,14 +137,16 @@ func (w *Watcher) step() {
 	for _, k := range w.Tick(w.Now(), addrs) {
 		if w.OnTrigger != nil {
 			w.OnTrigger(k)
-			// 检查可能花了很久，别把这段时间误判成墙钟跳变。
+			// The check may have taken a long time; do not mistake that time for a wall-clock jump.
 			w.lastTick = w.Now()
 		}
 	}
 }
 
-// hasRoutable 判断地址集里有没有可路由的地址。回环、链路本地（169.254.*、fe80::）、
-// 未指定地址都不算——这些正是机器挂起后残留的东西，把它们当成网络就会在没有网络时拆掉健康的隧道。
+// hasRoutable reports whether the address set contains a routable address. Loopback, link-local
+// (169.254.*, fe80::), and unspecified addresses do not count: they are exactly what remains while
+// the machine is suspended, and treating them as a network would tear down healthy tunnels while
+// there is no network.
 func hasRoutable(addrs []string) bool {
 	for _, a := range addrs {
 		ip := net.ParseIP(a)
@@ -151,7 +161,7 @@ func hasRoutable(addrs []string) bool {
 	return false
 }
 
-// InterfaceAddrs 返回所有 UP 接口上的地址（不含掩码）。
+// InterfaceAddrs returns the addresses on all UP interfaces (without masks).
 func InterfaceAddrs() ([]string, error) {
 	ifs, err := net.Interfaces()
 	if err != nil {

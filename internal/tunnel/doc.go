@@ -1,13 +1,16 @@
-// Package tunnel 管理单条隧道的生命周期（设计文档 4.5、4.7）。
+// Package tunnel manages the lifecycle of a single tunnel (design doc 4.5, 4.7).
 //
-// 连接流程：检查凭证 → 检查 PingStatus → 双栈显式分族 bind（tcp4 127.0.0.1 + tcp6 [::1]）
-// → StartSession（带自定义 Reason）→ 直接启动 plugin → 读出 plugin 端口 → 接受连接并中继。
-// 任一步失败都要完整回滚，不能留下监听着但转发不了的端口。
+// Connect flow: check credentials -> check PingStatus -> dual-stack bind with explicit address
+// families (tcp4 127.0.0.1 + tcp6 [::1]) -> StartSession (with a custom Reason) -> start the plugin
+// directly -> read the plugin's port -> accept connections and relay. A failure at any step must
+// roll back completely; never leave a port that listens but cannot forward.
 //
-// [::1] bind 失败按 errno 分类：EAFNOSUPPORT / EADDRNOTAVAIL 降级为仅 IPv4；
-// EADDRINUSE 必须报错并回滚 IPv4 监听，绝不降级。
+// A failed [::1] bind is classified by errno: EAFNOSUPPORT / EADDRNOTAVAIL fall back to IPv4 only;
+// EADDRINUSE must fail and roll back the IPv4 listener, never fall back.
 //
-// 终止原因是枚举（reasonIdle、reasonUserStop、reasonServerIdle……），只有算错误的类别写 lastError。
-// 所有终止路径走同一个函数：锁内取出并清空 session ID → 杀进程组 → 等回收 → 后台 TerminateSession。
-// 空闲判定的检查和状态切换必须在同一临界区内完成。时间判断一律用墙钟差值。
+// The termination reason is an enum (ReasonIdle, ReasonUserStop, ReasonServerIdle, ...); only the
+// error categories are written to lastError. Every termination path goes through one function: take
+// and clear the session ID under the lock -> kill the process group -> wait for it to be reaped ->
+// TerminateSession in the background. The idle check and the state transition must happen in the
+// same critical section. All time decisions use wall-clock differences.
 package tunnel

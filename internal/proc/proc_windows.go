@@ -33,6 +33,6 @@ func ExeName(pid int) (string, error) {
 	return baseName(windows.UTF16ToString(buf[:n])), nil
 }
 
-// Parent 在 Windows 上不实现：plugin 在 KILL_ON_JOB_CLOSE 的 Job Object 里，主人退出时一定被一起结束，
-// 不会成为孤儿。
+// Parent is not implemented on Windows: the plugin runs in a KILL_ON_JOB_CLOSE Job Object and is always
+// terminated together with its owner, so it never becomes an orphan.
 func Parent(int) (int, error) { return 0, ErrUnsupported }

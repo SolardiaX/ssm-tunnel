@@ -12,34 +12,35 @@ import (
 	"ssm-tunnel/internal/atomicfile"
 )
 
-// BackupSuffix 是清理前备份文件的后缀，只保留最近一份。
+// BackupSuffix is the suffix of the pre-cleanup backup file; only the latest one is kept.
 const BackupSuffix = ".ssm-tunnel-bak"
 
 var reInstanceID = regexp.MustCompile(`^i-[0-9a-f]{8,17}$`)
 
-// Entry 是 known_hosts 里一条将被删除的记录。
+// Entry is a known_hosts record that will be removed.
 type Entry struct {
-	Line    int    // 行号，从 1 开始
-	Host    string // 实例 ID
-	KeyType string // 例如 ssh-ed25519
+	Line    int    // line number, starting at 1
+	Host    string // instance ID
+	KeyType string // e.g. ssh-ed25519
 }
 
-// Plan 是一次清理的预览：哪些行会被删，以及有多少条哈希条目 app 无法判断归属。
+// Plan is a cleanup preview: which lines will be removed, and how many hashed entries the app cannot attribute.
 type Plan struct {
 	Remove []Entry
 	Hashed int
 	out    []byte
 }
 
-// Prepare 计算从 data 里删掉 ids 对应条目后的内容，不写任何文件。
+// Prepare computes the content of data with the entries for ids removed, without writing any file.
 //
-// 只删首字段**完整等于**某个实例 ID 的行；注释、空行、@cert-authority / @revoked、
-// 多主机条目（i-xxx,other）、哈希条目都原样保留，行序和换行符也不变。
+// It only removes lines whose first field is **exactly** an instance ID; comments, blank lines,
+// @cert-authority / @revoked, multi-host entries (i-xxx,other) and hashed entries are kept as is, and line
+// order and line endings are unchanged.
 func Prepare(data []byte, ids []string) (*Plan, error) {
 	want := map[string]bool{}
 	for _, id := range ids {
 		if !reInstanceID.MatchString(id) {
-			return nil, fmt.Errorf("%q 不是实例 ID，拒绝处理", id)
+			return nil, fmt.Errorf("%q is not an instance ID, refusing", id)
 		}
 		want[id] = true
 	}
@@ -69,11 +70,12 @@ func Prepare(data []byte, ids []string) (*Plan, error) {
 	return p, nil
 }
 
-// Forget 从 path 指向的 known_hosts 里删掉 ids 对应的条目，返回实际执行的计划。
+// Forget removes the entries for ids from the known_hosts file at path and returns the plan it executed.
 //
-// 调用方必须持有共享状态锁（filelock），因为 serve 和 CLI 都可能改这个文件（4.9）。
-// 有条目要删时，先把原文件复制到 path+BackupSuffix，再原子替换，保持原有权限和属主。
-// 文件不存在或没有要删的条目时不写任何文件。不调用 ssh-keygen -R。
+// The caller must hold the shared state lock (filelock), since both serve and the CLI may modify this file
+// (4.9). When there are entries to remove, it first copies the original to path+BackupSuffix, then replaces
+// the file atomically, preserving mode and owner. It writes nothing if the file is missing or there is
+// nothing to remove. It never calls ssh-keygen -R.
 func Forget(path string, ids []string) (*Plan, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -94,7 +96,7 @@ func Forget(path string, ids []string) (*Plan, error) {
 		return nil, err
 	}
 	if err := atomicfile.Write(path+BackupSuffix, data, fi.Mode().Perm()); err != nil {
-		return nil, fmt.Errorf("备份 known_hosts：%w", err)
+		return nil, fmt.Errorf("back up known_hosts: %w", err)
 	}
 	if err := atomicfile.WritePreserving(path, p.out, 0o600); err != nil {
 		return nil, err

@@ -1,40 +1,40 @@
 defaults:
-  port_base: 23000          # 自动分配本地端口的起点，可以修改
-  idle_timeout: 30s         # 没有客户端连接后多久自动断开；0 表示 app 不自动断开
-                            # 注意：设为 0 也挡不住服务端的空闲超时（默认 20 分钟），见 4.7
-  startup_grace: 120s       # 隧道建立后，等待第一个连接的宽限期
-  idle_session_window: 60s  # 会话结束前这段时间内一直没有连接，就当作服务端空闲超时（见 4.5）
-  generate_ssh_config: true # 生成 ~/.ssh/ssm-tunnel/ssh_config，供 Include 使用（见 4.10.2）
-  notify_on_idle: false     # 空闲断开时是否发通知
+  port_base: 23000          # start of automatic local port allocation; can be changed
+  idle_timeout: 30s         # disconnect after this long with no client connected; 0 means the app never disconnects
+                            # note: 0 does not prevent the server-side idle timeout (20 minutes by default), see 4.7
+  startup_grace: 120s       # grace period after the tunnel is up, waiting for the first connection
+  idle_session_window: 60s  # no connection during this window before the session ends counts as a server-side idle timeout (see 4.5)
+  generate_ssh_config: true # generate ~/.ssh/ssm-tunnel/ssh_config for use with Include (see 4.10.2)
+  notify_on_idle: false     # whether to notify on idle disconnect
   ssh:
-    # public_key: ~/.ssh/my_key.pub   # 不写就用 app 管理的密钥（~/.ssh/ssm-tunnel/id_ed25519.pub）；
-    #                                 # 写了就用自己的密钥，app 不负责轮换
-    key_rotation: 0         # app 管理的密钥多久自动轮换一次，比如 30d；0 表示不自动轮换（默认）
-  rdp:                      # RDP 凭据下发的默认值（见 4.11）；这里不开关功能，开关在每条隧道上
-    # os_user: ssmt-devuser # 不写就按 AWS 调用者身份派生，例如 ssmt-<SSO 用户名>
-    group: Remote Desktop Users    # 新建账号加入的本地组；可以写成列表加多个组
-    scramble_on_disconnect: true   # 断开时把密码改成随机值并丢弃
+    # public_key: ~/.ssh/my_key.pub   # if unset, use the app-managed key (~/.ssh/ssm-tunnel/id_ed25519.pub);
+    #                                 # if set, use your own key; the app does not rotate it
+    key_rotation: 0         # how often to rotate the app-managed key, e.g. 30d; 0 means no automatic rotation (default)
+  rdp:                      # defaults for RDP credential provisioning (see 4.11); the feature is switched on per tunnel, not here
+    # os_user: ssmt-devuser # if unset, derived from the AWS caller identity, e.g. ssmt-<SSO user name>
+    group: Remote Desktop Users    # local group(s) the new account joins; use a list for several groups
+    scramble_on_disconnect: true   # on disconnect, change the password to a random value and discard it
 
 profiles:
-  - profile: global         # ~/.aws/config 里的 profile 名，不写任何凭证
-    regions: [ap-northeast-1, us-west-2]      # 实例发现时扫描的 region；不写就用 profile 的默认 region
+  - profile: global         # profile name in ~/.aws/config; no credentials here
+    regions: [ap-northeast-1, us-west-2]      # regions scanned by instance discovery; if unset, the profile's default region
     tunnels:
-      - name: docker-test   # 只用于显示，可以改
+      - name: docker-test   # display only; can be changed
         region: ap-northeast-1
-        target: i-0a1b2c3d4e5f67890           # 只写实例 ID
+        target: i-0a1b2c3d4e5f67890           # instance ID only
         remote_port: 22
         local_port: 23001
-        ssh:                # 只有 SSH 隧道需要；配置了这项才推送公钥
+        ssh:                # SSH tunnels only; the public key is pushed only when this is set
           os_user: ubuntu
-          # public_key: ...  按隧道覆盖 defaults.ssh.public_key
+          # public_key: ...  per-tunnel override of defaults.ssh.public_key
       - name: win-jump
         region: ap-northeast-1
         target: i-05c3e9a7b1d2f4e68
         remote_port: 3389
         local_port: 23002
-        idle_timeout: 5m    # 可以按隧道单独设置
-        rdp:                # 不写这一项就完全不碰实例（默认）
-          provision_account: true     # 唯一的开关：建立隧道时创建/重置专用账号的密码（见 4.11）
-          # os_user: ssmt-win-jump    # 覆盖 defaults.rdp.os_user
+        idle_timeout: 5m    # can be set per tunnel
+        rdp:                # without this block the instance is never touched (default)
+          provision_account: true     # the only switch: create the dedicated account / reset its password when the tunnel starts (see 4.11)
+          # os_user: ssmt-win-jump    # overrides defaults.rdp.os_user
           # group: [Remote Desktop Users, Administrators]
           # scramble_on_disconnect: false

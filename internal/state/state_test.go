@@ -12,7 +12,7 @@ import (
 func TestLoadMissing(t *testing.T) {
 	st, err := Load(t.TempDir())
 	if err != nil || st == nil {
-		t.Fatalf("文件不存在应返回空状态：%v", err)
+		t.Fatalf("missing file should return empty state: %v", err)
 	}
 }
 
@@ -21,12 +21,12 @@ func TestLoadCorruptStillUsable(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, FileName), []byte("{not json"), 0o600)
 	st, err := Load(dir)
 	if err == nil {
-		t.Fatal("损坏的文件应返回错误")
+		t.Fatal("corrupt file should return an error")
 	}
 	if st == nil {
-		t.Fatal("即使损坏也要返回可用的空状态")
+		t.Fatal("corrupt file should still return a usable empty state")
 	}
-	st.MarkShown("x", time.Now()) // 不能 panic
+	st.MarkShown("x", time.Now()) // must not panic
 }
 
 func TestSaveRoundTrip(t *testing.T) {
@@ -40,7 +40,7 @@ func TestSaveRoundTrip(t *testing.T) {
 	}
 	if runtime.GOOS != "windows" {
 		if fi, _ := os.Stat(filepath.Join(dir, FileName)); fi.Mode().Perm() != 0o600 {
-			t.Fatalf("状态文件权限应为 0600，实际 %v", fi.Mode().Perm())
+			t.Fatalf("state file mode should be 0600, got %v", fi.Mode().Perm())
 		}
 	}
 	got, err := Load(dir)
@@ -48,17 +48,17 @@ func TestSaveRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.NameSeq != 3 || !got.AutoLogin || got.SSHKey.Fingerprint != "SHA256:abc" || !got.SSHKey.CreatedAt.Equal(now) {
-		t.Fatalf("读回的内容不对：%+v", got)
+		t.Fatalf("unexpected content read back: %+v", got)
 	}
 }
 
 func TestMarkShown(t *testing.T) {
 	st := &State{}
 	if !st.MarkShown("old-agent/i-1", time.Now()) {
-		t.Fatal("第一次应返回 true")
+		t.Fatal("first call should return true")
 	}
 	if st.MarkShown("old-agent/i-1", time.Now()) {
-		t.Fatal("第二次应返回 false")
+		t.Fatal("second call should return false")
 	}
 }
 
@@ -66,17 +66,17 @@ func TestRDPNeedsConfirm(t *testing.T) {
 	st := &State{}
 	id := "p/r/i-1:3389"
 	if !st.RDPNeedsConfirm(id, "ssmt-a", []string{"A"}) {
-		t.Fatal("从未确认过应需要确认")
+		t.Fatal("never confirmed should need confirmation")
 	}
 	st.ConfirmRDP(id, "ssmt-a", []string{"A", "B"})
 	if st.RDPNeedsConfirm(id, "ssmt-a", []string{"B", "A"}) {
-		t.Fatal("组的顺序不同不算变化")
+		t.Fatal("different group order is not a change")
 	}
 	if !st.RDPNeedsConfirm(id, "ssmt-b", []string{"A", "B"}) {
-		t.Fatal("账号名变了要重新确认")
+		t.Fatal("changed account name needs reconfirmation")
 	}
 	if !st.RDPNeedsConfirm(id, "ssmt-a", []string{"A"}) {
-		t.Fatal("组变了要重新确认")
+		t.Fatal("changed groups need reconfirmation")
 	}
 }
 
@@ -86,7 +86,7 @@ func TestPIDRecords(t *testing.T) {
 	b := PIDRecord{TunnelID: "global/us-west-2/i-0b7f6e5d4c3b2a190:22", PID: 200}
 	WritePID(dir, a)
 	WritePID(dir, b)
-	a.SessionID = "s-2" // 会话 ID 变了，覆盖写
+	a.SessionID = "s-2" // session ID changed, overwrite
 	WritePID(dir, a)
 	os.WriteFile(filepath.Join(dir, PIDDir, "junk.json"), []byte("x"), 0o600)
 
@@ -99,24 +99,24 @@ func TestPIDRecords(t *testing.T) {
 	}
 	for _, r := range recs {
 		if r.TunnelID == a.TunnelID && r.SessionID != "s-2" {
-			t.Fatalf("应是最新的会话 ID：%+v", r)
+			t.Fatalf("should have the latest session ID: %+v", r)
 		}
 	}
 	if err := RemovePID(dir, a.TunnelID); err != nil {
 		t.Fatal(err)
 	}
 	if err := RemovePID(dir, a.TunnelID); err != nil {
-		t.Fatal("重复删除不算错误")
+		t.Fatal("repeated delete is not an error")
 	}
 	recs, _, _ = ReadPIDs(dir)
 	if len(recs) != 1 || recs[0].TunnelID != b.TunnelID {
-		t.Fatalf("删除后应只剩 b：%+v", recs)
+		t.Fatalf("only b should remain after delete: %+v", recs)
 	}
 }
 
 func TestReadPIDsNoDir(t *testing.T) {
 	recs, bad, err := ReadPIDs(t.TempDir())
 	if err != nil || recs != nil || bad != nil {
-		t.Fatalf("目录不存在应返回空：%v %v %v", recs, bad, err)
+		t.Fatalf("missing directory should return empty: %v %v %v", recs, bad, err)
 	}
 }

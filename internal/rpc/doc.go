@@ -1,6 +1,8 @@
-// Package rpc 是界面与 core 之间的 JSON-RPC 2.0（stdin/stdout，每行一条）（设计文档 5.4）。
+// Package rpc is the JSON-RPC 2.0 link between the UI and the core (stdin/stdout, one message per
+// line) (design doc 5.4).
 //
-// 不监听任何 socket。启动先 hello 握手交换协议版本。所有参数由 core 重新校验。
-// 消息里不含任何 token、凭证、私钥或 RDP 密码（复制密码用 tunnel.copySecret）。
-// 管道关闭即断开所有隧道并退出（core 生命周期跟随界面）。
+// It listens on no socket. A hello handshake exchanges the protocol version first. The core
+// revalidates every parameter. Messages never contain tokens, credentials, private keys, or RDP
+// passwords (copying a password uses tunnel.copySecret). When the pipe closes, all tunnels are
+// disconnected and the core exits (the core's lifetime follows the UI).
 package rpc

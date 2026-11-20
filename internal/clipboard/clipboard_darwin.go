@@ -13,8 +13,8 @@ static NSPasteboard *board(const char *name) {
 	return [NSPasteboard pasteboardWithName:[NSString stringWithUTF8String:name]];
 }
 
-// 写入后返回新的 changeCount；失败返回 -1。
-// org.nspasteboard.ConcealedType 告诉剪贴板管理工具这是机密内容，不要记进历史（nspasteboard.org 的约定）。
+// Returns the new changeCount after writing, or -1 on failure.
+// org.nspasteboard.ConcealedType tells clipboard managers the content is secret and must not be kept in history (nspasteboard.org convention).
 static long writeConcealed(const char *name, const char *text) {
 	@autoreleasepool {
 		NSPasteboard *pb = board(name);
@@ -35,7 +35,7 @@ static void clearBoard(const char *name) {
 	@autoreleasepool { [board(name) clearContents]; }
 }
 
-// 只给测试用：读出内容。生产代码从不读剪贴板。
+// Test-only: read the content back. Production code never reads the clipboard.
 static char *readString(const char *name) {
 	@autoreleasepool {
 		NSString *s = [board(name) stringForType:NSPasteboardTypeString];
@@ -69,7 +69,7 @@ func writeConcealed(name, s string) (int64, error) {
 	defer freeN()
 	t := C.CString(s)
 	defer func() {
-		// 尽量不在 Go 堆以外留下明文副本。
+		// Avoid leaving a plaintext copy outside the Go heap.
 		b := unsafe.Slice((*byte)(unsafe.Pointer(t)), len(s))
 		for i := range b {
 			b[i] = 0
@@ -78,7 +78,7 @@ func writeConcealed(name, s string) (int64, error) {
 	}()
 	gen := C.writeConcealed(n, t)
 	if gen < 0 {
-		return 0, errors.New("写剪贴板失败")
+		return 0, errors.New("failed to write clipboard")
 	}
 	return int64(gen), nil
 }

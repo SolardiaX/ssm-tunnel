@@ -1,4 +1,4 @@
-// Package paths 集中定义各平台的文件位置（设计文档 4.1）。
+// Package paths defines per-platform file locations in one place (design doc 4.1).
 package paths
 
 import (
@@ -9,17 +9,17 @@ import (
 
 const appDir = "ssm-tunnel"
 
-// 对外展示（连接信息、SSH 配置片段）用的路径。OpenSSH（包括 Windows 版）都认 ~。
+// Paths for display (connection info, SSH config snippets). OpenSSH (including on Windows) understands ~.
 const (
 	ManagedKeyDisplay = "~/.ssh/ssm-tunnel/id_ed25519"
 	SSHConfigDisplay  = "~/.ssh/ssm-tunnel/ssh_config"
 )
 
-// EnvConfig 可覆盖配置文件路径。
+// EnvConfig overrides the config file path.
 const EnvConfig = "SSM_TUNNEL_CONFIG"
 
-// ConfigFile 返回配置文件路径。
-// macOS 上 os.UserConfigDir() 返回 ~/Library/Application Support，所以这里明确用 ~/.config。
+// ConfigFile returns the config file path.
+// On macOS os.UserConfigDir() returns ~/Library/Application Support, so ~/.config is used explicitly.
 func ConfigFile() (string, error) {
 	if p := os.Getenv(EnvConfig); p != "" {
 		return p, nil
@@ -39,7 +39,7 @@ func ConfigFile() (string, error) {
 	return filepath.Join(home, ".config", appDir, "config.yaml"), nil
 }
 
-// StateDir 返回状态文件、pids/、锁文件所在目录。
+// StateDir returns the directory holding the state file, pids/ and the lock file.
 func StateDir() (string, error) {
 	switch runtime.GOOS {
 	case "windows":
@@ -55,7 +55,7 @@ func StateDir() (string, error) {
 	return filepath.Join(home, ".local", "state", appDir), nil
 }
 
-// LogDir 返回日志目录。
+// LogDir returns the log directory.
 func LogDir() (string, error) {
 	switch runtime.GOOS {
 	case "windows":
@@ -71,7 +71,7 @@ func LogDir() (string, error) {
 	return filepath.Join(home, ".local", "state", appDir, "logs"), nil
 }
 
-// SSHDir 返回 ~/.ssh/ssm-tunnel（0700），存放 app 管理的密钥和 ssh_config 片段。
+// SSHDir returns ~/.ssh/ssm-tunnel (0700), which holds the app-managed key and the ssh_config snippet.
 func SSHDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -80,7 +80,8 @@ func SSHDir() (string, error) {
 	return filepath.Join(home, ".ssh", appDir), nil
 }
 
-// KnownHosts 返回系统默认的 ~/.ssh/known_hosts（主机密钥按实例 ID 记录，见 4.6）。
+// KnownHosts returns the system default ~/.ssh/known_hosts (host keys are recorded by instance ID,
+// see 4.6).
 func KnownHosts() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {

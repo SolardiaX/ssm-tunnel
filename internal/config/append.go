@@ -15,32 +15,34 @@ import (
 	"ssm-tunnel/internal/atomicfile"
 )
 
-// NewTunnel 是实例发现确认后要追加的一条隧道（4.3）。
+// NewTunnel is a tunnel to append after instance discovery is confirmed (4.3).
 type NewTunnel struct {
 	Name       string
 	Region     string
 	Target     string
 	RemotePort int
 	LocalPort  int
-	SSH        bool   // 是否写 ssh 块（Linux 实例）；Windows 实例两个块都不写
-	OSUser     string // 推断不出来时留空，写成 ssh: {}
+	SSH        bool   // whether to write an ssh block (Linux instances); Windows instances get neither block
+	OSUser     string // empty when it cannot be inferred; written as ssh: {}
 }
 
-// ErrUnsupportedLayout 表示配置的写法（比如 flow 风格的非空列表）无法安全地自动追加。
-var ErrUnsupportedLayout = errors.New("配置文件的写法无法自动追加，请手工添加")
+// ErrUnsupportedLayout means the config layout (e.g. a non-empty flow-style list) cannot be appended to safely.
+var ErrUnsupportedLayout = errors.New("config file layout does not support automatic append; add the tunnels manually")
 
-// AppendTunnels 把新隧道追加到 data 里 profile 名下，返回新内容。
+// AppendTunnels appends new tunnels under profile in data and returns the new content.
 //
-// 不整体重新编码：yaml.v3 重新编码会改掉用户的对齐、空行和注释位置。这里只用 Node API
-// 定位插入点，把新文本拼接进原文件，其余内容逐字节不变。拼接后重新解析校验：
-// 原有隧道必须完全不变、新隧道必须全部出现，否则拒绝。
+// It does not re-encode the whole document: re-encoding with yaml.v3 would change the user's
+// alignment, blank lines and comment placement. The Node API is used only to locate the insertion
+// point; the new text is spliced into the original file and everything else stays byte-for-byte
+// identical. The result is re-parsed and verified: existing tunnels must be unchanged and all new
+// tunnels must be present, otherwise the append is rejected.
 func AppendTunnels(data []byte, profile string, add []NewTunnel) ([]byte, error) {
 	if len(add) == 0 {
 		return data, nil
 	}
 	before, err := Parse(data, Options{})
 	if err != nil {
-		return nil, fmt.Errorf("现有配置有错误，先修正再追加：%w", err)
+		return nil, fmt.Errorf("existing config has errors; fix them before appending: %w", err)
 	}
 	out, err := splice(data, profile, add)
 	if err != nil {
@@ -48,16 +50,18 @@ func AppendTunnels(data []byte, profile string, add []NewTunnel) ([]byte, error)
 	}
 	after, err := Parse(out, Options{})
 	if err != nil {
-		return nil, fmt.Errorf("追加后的配置校验失败，已放弃写入：%w", err)
+		return nil, fmt.Errorf("validation failed after append; nothing was written: %w", err)
 	}
 	if err := verifyAppend(before, after, profile, add); err != nil {
-		return nil, fmt.Errorf("追加结果和预期不符，已放弃写入：%w", err)
+		return nil, fmt.Errorf("append result does not match expectations; nothing was written: %w", err)
 	}
 	return out, nil
 }
 
-// AppendToFile 读取 path，追加新隧道后原子写回（保持原有权限，新建时 0600），返回写入的内容。
-// 调用方必须持有共享状态锁（4.9），并把返回内容的哈希交给热加载，避免为自己的写入发通知（4.8）。
+// AppendToFile reads path, appends the new tunnels and writes it back atomically (keeping the
+// existing permissions, 0600 for a new file), and returns the written content.
+// The caller must hold the shared state lock (4.9) and pass the hash of the returned content to the
+// hot reloader so that it does not notify about its own write (4.8).
 func AppendToFile(path, profile string, add []NewTunnel) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -77,9 +81,9 @@ func AppendToFile(path, profile string, add []NewTunnel) ([]byte, error) {
 }
 
 type doc struct {
-	lines []string // 每行不含换行符
+	lines []string // lines without line terminators
 	eol   string
-	order map[*yaml.Node][2]int // 节点在文档顺序中的 [起, 止) 下标
+	order map[*yaml.Node][2]int // [start, end) index of each node in document order
 	flat  []*yaml.Node
 }
 
@@ -106,7 +110,7 @@ func (d *doc) index(n *yaml.Node) {
 	d.order[n] = [2]int{start, len(d.flat)}
 }
 
-// endLine 返回节点子树之后、下一个节点开始的行号（1 起）；后面没有节点时返回总行数 + 1。
+// endLine returns the line (1-based) where the next node after n's subtree starts, or the line count + 1 if none follows.
 func (d *doc) endLine(n *yaml.Node) int {
 	end := d.order[n][1]
 	for _, m := range d.flat[end:] {
@@ -117,8 +121,9 @@ func (d *doc) endLine(n *yaml.Node) int {
 	return len(d.lines) + 1
 }
 
-// insertPoint 返回在 n 的子树之后插入新行的位置（0 起的行下标），跳过属于后续内容的空行和
-// 缩进不深于 col 的注释（和列表项的 "-" 同列或更浅的注释，描述的是后面的内容）。
+// insertPoint returns where to insert new lines after n's subtree (0-based line index), skipping
+// blank lines and comments indented no deeper than col that belong to the following content
+// (a comment at or left of the list item's "-" describes what comes after it).
 func (d *doc) insertPoint(n *yaml.Node, col int) int {
 	at := d.endLine(n) - 1
 	for at > n.Line {
@@ -151,7 +156,7 @@ func indentLines(text string, n int) []string {
 	return out
 }
 
-// dashColumn 返回块序列第一项的 "-" 所在列（0 起）。
+// dashColumn returns the column (0-based) of the "-" of the first item in a block sequence.
 func (d *doc) dashColumn(seq *yaml.Node) (int, bool) {
 	if len(seq.Content) == 0 {
 		return 0, false
@@ -177,7 +182,7 @@ func mappingValue(m *yaml.Node, key string) (k, v *yaml.Node) {
 	return nil, nil
 }
 
-// isEmptyValue 判断 key 的值是不是写在同一行的空值（null 或 []）。
+// isEmptyValue reports whether the key's value is an empty value (null or []) on the same line.
 func (d *doc) isEmptyValue(k, v *yaml.Node) bool {
 	if v.Line != k.Line {
 		return false
@@ -191,7 +196,7 @@ func (d *doc) isEmptyValue(k, v *yaml.Node) bool {
 	return false
 }
 
-// clearInlineValue 把 "key: []  # 注释" 改成 "key:  # 注释"，保留行尾注释。
+// clearInlineValue turns "key: []  # comment" into "key:  # comment", keeping the trailing comment.
 func (d *doc) clearInlineValue(k, v *yaml.Node) {
 	line := d.lines[k.Line-1]
 	if v.Kind == yaml.SequenceNode {
@@ -285,7 +290,7 @@ func splice(data []byte, profile string, add []NewTunnel) ([]byte, error) {
 	pk, pv := mappingValue(top, "profiles")
 	switch {
 	case pk == nil:
-		// 没有 profiles：在文件末尾追加整个块。
+		// No profiles: append the whole block at the end of the file.
 		d.lines = append(d.lines, "profiles:")
 		d.lines = append(d.lines, indentLines(profileText, 2)...)
 		return d.bytes(), nil
@@ -305,7 +310,7 @@ func splice(data []byte, profile string, add []NewTunnel) ([]byte, error) {
 		}
 	}
 	if target == nil {
-		// 新 profile：追加到 profiles 列表末尾，和已有的项对齐。
+		// New profile: append to the end of the profiles list, aligned with the existing items.
 		dash, ok := d.dashColumn(pv)
 		if !ok {
 			return nil, ErrUnsupportedLayout
@@ -321,7 +326,7 @@ func splice(data []byte, profile string, add []NewTunnel) ([]byte, error) {
 	keyCol := target.Content[0].Column - 1
 	switch {
 	case tk == nil:
-		// profile 下还没有 tunnels 键：加在这个 profile 的最后。
+		// The profile has no tunnels key yet: add it at the end of this profile.
 		text := append([]string{strings.Repeat(" ", keyCol) + "tunnels:"}, indentLines(tunnelsText, keyCol+2)...)
 		d.insert(d.insertPoint(target, keyCol), text)
 	case d.isEmptyValue(tk, tv):
@@ -339,10 +344,10 @@ func splice(data []byte, profile string, add []NewTunnel) ([]byte, error) {
 	return d.bytes(), nil
 }
 
-// verifyAppend 确认追加只做了一件事：profile 下多了 add 里的隧道，其他一切不变。
+// verifyAppend checks that the append did exactly one thing: the tunnels in add appeared under profile and nothing else changed.
 func verifyAppend(before, after *Config, profile string, add []NewTunnel) error {
 	if !reflect.DeepEqual(before.Defaults, after.Defaults) {
-		return errors.New("defaults 变了")
+		return errors.New("defaults changed")
 	}
 	old := map[TunnelID]Tunnel{}
 	for _, t := range before.Tunnels() {
@@ -360,17 +365,17 @@ func verifyAppend(before, after *Config, profile string, add []NewTunnel) error 
 		tt.Line = 0
 		if o, ok := old[t.ID()]; ok {
 			if !reflect.DeepEqual(o, tt) {
-				return fmt.Errorf("原有隧道 %s 变了", t.Name)
+				return fmt.Errorf("existing tunnel %s changed", t.Name)
 			}
 			continue
 		}
 		if !added[t.Name] || t.Profile != profile {
-			return fmt.Errorf("出现了意料之外的隧道 %s", t.Name)
+			return fmt.Errorf("unexpected tunnel %s", t.Name)
 		}
 		seen++
 	}
 	if len(after.Tunnels()) != len(before.Tunnels())+len(add) || seen != len(add) {
-		return fmt.Errorf("隧道数量不对：原有 %d，追加 %d，结果 %d", len(before.Tunnels()), len(add), len(after.Tunnels()))
+		return fmt.Errorf("wrong tunnel count: had %d, appended %d, got %d", len(before.Tunnels()), len(add), len(after.Tunnels()))
 	}
 	return nil
 }

@@ -9,30 +9,34 @@ import (
 	"ssm-tunnel/internal/config"
 )
 
-// Candidate 是扫描结果里的一台实例，以及为它生成的隧道配置。
+// Candidate is one instance from a scan plus the tunnel config generated for it.
 type Candidate struct {
 	Instance Instance
 	Tunnel   config.NewTunnel
-	// Existing 不为 nil 表示实例 ID 已在配置里（不分 profile），不再追加（4.3）。
+	// Existing is non-nil when the instance ID is already in the config (any profile); it is not
+	// appended again (4.3).
 	Existing *config.Tunnel
-	// Writable 为 false 时不写入，比如未注册到 SSM（拿不到平台信息，没法决定端口和用户名）。
+	// Writable is false when the candidate is not written, e.g. not registered with SSM (no platform
+	// info, so the port and user name cannot be decided).
 	Writable bool
 	Note     string
 }
 
-// Plan 是一次扫描的写入计划。
+// Plan is the write plan for one scan.
 type Plan struct {
 	Profile    string
 	Regions    []string
 	Candidates []Candidate
-	// Gone 是配置里属于这个 profile、所在 region 被扫描过、但实例已经不存在的隧道。
-	// 不从配置里删除，只标注；hostkey forget --stale 用它（4.3、4.6）。
+	// Gone lists tunnels in the config that belong to this profile, whose region was scanned, but
+	// whose instance no longer exists. They are only flagged, not removed from the config;
+	// hostkey forget --stale uses this (4.3, 4.6).
 	Gone []*config.Tunnel
-	// NameSeq 是写入后的顺序号水位，写入成功后存回状态文件。
+	// NameSeq is the sequence-number high-water mark after the write; saved back to the state file
+	// once the write succeeds.
 	NameSeq int
 }
 
-// New 返回要写入的隧道。
+// New returns the tunnels to write.
 func (p *Plan) New() []config.NewTunnel {
 	var out []config.NewTunnel
 	for _, c := range p.Candidates {
@@ -43,10 +47,11 @@ func (p *Plan) New() []config.NewTunnel {
 	return out
 }
 
-// PortFree 判断一个本地端口当前是否空闲（要同时检查 127.0.0.1 和 ::1）。
+// PortFree reports whether a local port is currently free (must check both 127.0.0.1 and ::1).
 type PortFree func(port int) bool
 
-// Build 根据扫描结果生成写入计划。nameSeq 是状态文件里的顺序号水位。
+// Build generates the write plan from scan results. nameSeq is the sequence-number high-water mark
+// from the state file.
 func Build(cfg *config.Config, profile string, regions []string, found []Instance, nameSeq int, free PortFree) (*Plan, error) {
 	p := &Plan{Profile: profile, Regions: regions}
 
@@ -58,7 +63,7 @@ func Build(cfg *config.Config, profile string, regions []string, found []Instanc
 		names[t.Name] = true
 		ports[t.LocalPort] = true
 		if n, ok := seqOf(t.Name); ok && n > nameSeq {
-			nameSeq = n // 状态文件丢了也能从配置里推断水位（4.1）
+			nameSeq = n // infer the high-water mark from the config even if the state file is lost (4.1)
 		}
 	}
 
@@ -71,7 +76,7 @@ func Build(cfg *config.Config, profile string, regions []string, found []Instanc
 			ports[next] = true
 			return next, nil
 		}
-		return 0, fmt.Errorf("从 port_base %d 起没有空闲端口了", cfg.Defaults.PortBase)
+		return 0, fmt.Errorf("no free ports left starting from port_base %d", cfg.Defaults.PortBase)
 	}
 
 	foundIDs := map[string]bool{}
@@ -80,12 +85,12 @@ func Build(cfg *config.Config, profile string, regions []string, found []Instanc
 		c := Candidate{Instance: inst}
 		if t, ok := byTarget[inst.ID]; ok {
 			c.Existing = t
-			c.Note = fmt.Sprintf("已在 %s / %s 中", t.Profile, t.Name)
+			c.Note = fmt.Sprintf("already in %s / %s", t.Profile, t.Name)
 			p.Candidates = append(p.Candidates, c)
 			continue
 		}
 		if !inst.Registered {
-			c.Note = "未注册到 SSM"
+			c.Note = "not registered with SSM"
 			p.Candidates = append(p.Candidates, c)
 			continue
 		}
@@ -100,19 +105,20 @@ func Build(cfg *config.Config, profile string, regions []string, found []Instanc
 		c.Tunnel = config.NewTunnel{Name: name, Region: inst.Region, Target: inst.ID, LocalPort: port}
 		c.Writable = true
 		if inst.Windows() {
-			// Windows 两个块都不写：不需要推送公钥，rdp 凭据下发必须由用户手工开启（4.3、4.11）。
+			// Windows gets neither block: no public key push is needed, and RDP credential provisioning
+			// must be enabled manually by the user (4.3, 4.11).
 			c.Tunnel.RemotePort = 3389
-			c.Note = "Windows：RDP 登录凭据由实例自己的账号体系提供，或手工开启 rdp.provision_account"
+			c.Note = "Windows: RDP credentials come from the instance's own accounts, or enable rdp.provision_account manually"
 		} else {
 			c.Tunnel.RemotePort = 22
 			c.Tunnel.SSH = true
 			c.Tunnel.OSUser = defaultUser(inst.PlatformName)
 			if c.Tunnel.OSUser == "" {
-				c.Note = "推断不出登录用户名，连接前请在配置里填写 ssh.os_user"
+				c.Note = "could not infer the login user name; set ssh.os_user in the config before connecting"
 			}
 		}
 		if inst.OldAgent() {
-			c.Note = strings.TrimPrefix(c.Note+"；SSM Agent 低于 "+MinMultiplexAgent+"，只支持单条连接", "；")
+			c.Note = strings.TrimPrefix(c.Note+"; SSM Agent is older than "+MinMultiplexAgent+", only a single connection is supported", "; ")
 		}
 		p.Candidates = append(p.Candidates, c)
 	}
@@ -147,7 +153,7 @@ var (
 	maxNameLen = 32
 )
 
-// sanitizeName 按 4.3 的取名规则处理 Name 标签。
+// sanitizeName applies the naming rules of 4.3 to a Name tag.
 func sanitizeName(tag string) string {
 	s := strings.ReplaceAll(tag, " ", "-")
 	s = reNameDrop.ReplaceAllString(s, "")
@@ -159,11 +165,11 @@ func sanitizeName(tag string) string {
 	return s
 }
 
-// pickName 返回隧道名和更新后的顺序号水位。
+// pickName returns the tunnel name and the updated sequence-number high-water mark.
 func pickName(tag string, taken map[string]bool, seq int) (string, int) {
 	base := sanitizeName(tag)
 	if base == "" || strings.HasPrefix(base, "i-") {
-		// 自动顺序号：在整个配置范围内递增，不复用已经删掉的号码。
+		// Automatic sequence number: increases across the whole config and never reuses deleted numbers.
 		for {
 			seq++
 			name := fmt.Sprintf("ssm-%d", seq)
@@ -187,7 +193,7 @@ func pickName(tag string, taken map[string]bool, seq int) (string, int) {
 	}
 }
 
-// defaultUser 按 PlatformName 推断默认登录用户名（4.3）。推断不出来返回空串。
+// defaultUser infers the default login user name from PlatformName (4.3). Returns "" if it cannot.
 func defaultUser(platformName string) string {
 	p := strings.ToLower(platformName)
 	switch {

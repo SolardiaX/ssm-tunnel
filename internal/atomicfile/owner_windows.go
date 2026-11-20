@@ -7,5 +7,5 @@ import (
 	"os"
 )
 
-// Windows 上新文件继承所在目录的 ACL，属主就是当前用户，不做额外处理。
+// On Windows a new file inherits the directory ACL and is owned by the current user; nothing extra to do.
 func chownLike(*os.File, fs.FileInfo) error { return nil }

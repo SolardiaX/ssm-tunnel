@@ -5,39 +5,39 @@ import (
 	"reflect"
 )
 
-// Change 是一条隧道在新旧配置之间的变化（按唯一标识匹配）。
+// Change is how one tunnel differs between the old and new config (matched by unique ID).
 type Change struct {
 	Old, New *Tunnel
-	// Reconnect 为 true 表示改了连接参数（local_port、ssh），已连接的隧道要先断开，
-	// 不自动用新配置重连。
+	// Reconnect is true when connection parameters (local_port, ssh) changed; a connected tunnel
+	// must be disconnected first and is not automatically reconnected with the new config.
 	Reconnect bool
-	// Renamed 为 true 时要提醒用户：SSH 别名会跟着变，工具和脚本里保存的目标会失效。
+	// Renamed is true when the user should be warned that the SSH alias changes too, so targets saved in tools and scripts stop working.
 	Renamed bool
-	// RDPChanged 表示 rdp 块变了。已连接的隧道不重新下发，下次连接才生效；
-	// os_user 或 group 变了要重新确认（由 state.RDPNeedsConfirm 判断）。
+	// RDPChanged means the rdp block changed. Connected tunnels are not re-provisioned; it takes
+	// effect on the next connect. A changed os_user or group needs reconfirmation (see state.RDPNeedsConfirm).
 	RDPChanged bool
 }
 
-// Diff 是两份配置之间的差异（4.8）。
+// Diff is the difference between two configs (4.8).
 type Diff struct {
 	Added   []*Tunnel
 	Removed []*Tunnel
 	Changed []Change
-	// SSHConfigAffected 为 true 时要重新生成 ssh_config（4.10.2）。
+	// SSHConfigAffected is true when ssh_config must be regenerated (4.10.2).
 	SSHConfigAffected bool
 }
 
-// Empty 判断两份配置在隧道层面是否没有差异。
+// Empty reports whether the two configs have no tunnel-level differences.
 func (d Diff) Empty() bool {
 	return len(d.Added) == 0 && len(d.Removed) == 0 && len(d.Changed) == 0
 }
 
-// Summary 是通知里的那句话。
+// Summary is the sentence shown in the notification.
 func (d Diff) Summary() string {
-	return fmt.Sprintf("新增 %d / 修改 %d / 删除 %d", len(d.Added), len(d.Changed), len(d.Removed))
+	return fmt.Sprintf("%d added / %d changed / %d removed", len(d.Added), len(d.Changed), len(d.Removed))
 }
 
-// Compare 按隧道唯一标识比较新旧配置。defaults 的变化体现在每条隧道的生效值上。
+// Compare compares the old and new config by tunnel ID. Changes to defaults show up in each tunnel's effective values.
 func Compare(old, new *Config) Diff {
 	var d Diff
 	oldByID := map[TunnelID]*Tunnel{}

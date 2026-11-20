@@ -126,26 +126,26 @@ func TestLoadProfiles(t *testing.T) {
 		{"empty", KindUnknown, false},
 	}
 	if len(ps) != len(cases) {
-		t.Errorf("profile 数量 %d，期望 %d：%+v", len(ps), len(cases), ps)
+		t.Errorf("got %d profiles, want %d: %+v", len(ps), len(cases), ps)
 	}
 	for _, tc := range cases {
 		p, ok := Find(ps, tc.name)
 		if !ok {
-			t.Errorf("缺少 %s", tc.name)
+			t.Errorf("missing %s", tc.name)
 			continue
 		}
 		if p.Kind != tc.kind || p.Allowed != tc.allowed {
-			t.Errorf("%s：kind=%s allowed=%v reason=%q，期望 kind=%s allowed=%v", tc.name, p.Kind, p.Allowed, p.Reason, tc.kind, tc.allowed)
+			t.Errorf("%s: kind=%s allowed=%v reason=%q, want kind=%s allowed=%v", tc.name, p.Kind, p.Allowed, p.Reason, tc.kind, tc.allowed)
 		}
 		if !p.Allowed && p.Reason == "" {
-			t.Errorf("%s 不可用时必须写明原因", tc.name)
+			t.Errorf("%s: a disallowed profile must have a reason", tc.name)
 		}
 	}
 	if g, _ := Find(ps, "global"); g.SSOSession != "corp" || g.Region != "ap-northeast-1" {
-		t.Errorf("global：%+v", g)
+		t.Errorf("global: %+v", g)
 	}
-	if s, _ := Find(ps, "static-user"); s.Reason != "静态密钥不受支持" {
-		t.Errorf("静态密钥的原因文案：%q", s.Reason)
+	if s, _ := Find(ps, "static-user"); s.Reason != "static keys are not supported" {
+		t.Errorf("static key reason: %q", s.Reason)
 	}
 }
 
@@ -153,6 +153,6 @@ func TestLoadProfilesMissingFiles(t *testing.T) {
 	dir := t.TempDir()
 	ps, err := LoadProfiles(Files{Config: filepath.Join(dir, "x"), Credentials: filepath.Join(dir, "y")})
 	if err != nil || len(ps) != 0 {
-		t.Fatalf("文件不存在时应返回空列表：%v %v", ps, err)
+		t.Fatalf("missing files should yield an empty list: %v %v", ps, err)
 	}
 }

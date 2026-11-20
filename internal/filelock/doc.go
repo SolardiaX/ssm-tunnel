@@ -1,10 +1,12 @@
-// Package filelock 提供跨进程的共享状态锁（设计文档 4.9）。
+// Package filelock provides the cross-process shared state lock (design doc 4.9).
 //
-// 锁必须打在旁置的 sidecar 文件（state.lock）上，绝不能打在被保护的文件本身：
-// 被保护的文件都用 rename 原子替换，flock 绑的是 inode，替换后互斥会静默失效
-// （见 TestLockOnProtectedFileIsBroken）。
+// The lock must be taken on a sidecar file (state.lock), never on a protected file itself:
+// protected files are atomically replaced via rename, flock is bound to the inode, and mutual
+// exclusion would silently break after a replacement (see TestLockOnProtectedFileIsBroken).
 //
-// 加锁后会核对锁住的 inode 仍是路径当前指向的文件，覆盖"锁文件在 open 和 lock 之间被删除重建"的竞态。
-// 局限：Unix 上锁**持有期间**锁文件被外部删除，后来者会在新文件上拿到锁。app 自己从不删除锁文件；
-// Windows 上被打开的文件不能删除，没有这个问题。
+// After locking it verifies the locked inode is still the file the path points to, covering the race
+// where the lock file is deleted and re-created between open and lock.
+// Limitation: on Unix, if the lock file is deleted externally **while the lock is held**, a later
+// locker acquires the lock on the new file. The app itself never deletes the lock file;
+// on Windows an open file cannot be deleted, so the problem does not arise.
 package filelock

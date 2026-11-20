@@ -21,7 +21,7 @@ import (
 	"ssm-tunnel/internal/state"
 )
 
-// WithStateLock 在共享状态锁内执行 f（4.9）。
+// WithStateLock runs f under the shared state lock (4.9).
 func WithStateLock(stateDir string, f func() error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -33,13 +33,13 @@ func WithStateLock(stateDir string, f func() error) error {
 	return f()
 }
 
-// KeyComment 是 app 管理的密钥的注释，带上主机名，在 CloudTrail 和实例日志里能分辨是哪台设备。
+// KeyComment is the comment of the app-managed key. It includes the hostname so CloudTrail and instance logs show which device it is.
 func KeyComment() string {
 	host, _ := os.Hostname()
 	return "ssmt@" + strings.SplitN(host, ".", 2)[0]
 }
 
-// KeyStore 返回 app 管理的密钥。
+// KeyStore returns the app-managed key.
 func KeyStore() (*sshkey.Store, error) {
 	dir, err := paths.SSHDir()
 	if err != nil {
@@ -48,14 +48,14 @@ func KeyStore() (*sshkey.Store, error) {
 	return &sshkey.Store{Dir: dir}, nil
 }
 
-// RecordKey 把密钥指纹和生成时间记进状态文件。
+// RecordKey records the key fingerprint and creation time in the state file.
 func RecordKey(stateDir string, k *sshkey.Key) {
 	st, _ := state.Load(stateDir)
 	st.SSHKey = &state.SSHKey{Fingerprint: k.Fingerprint, CreatedAt: time.Now().UTC()}
 	st.Save(stateDir)
 }
 
-// RotateKey 在共享状态锁内轮换 app 管理的密钥。
+// RotateKey rotates the app-managed key under the shared state lock.
 func RotateKey(stateDir string) (*sshkey.Key, error) {
 	store, err := KeyStore()
 	if err != nil {
@@ -72,7 +72,7 @@ func RotateKey(stateDir string) (*sshkey.Key, error) {
 	return k, err
 }
 
-// EnsureKey 在密钥不存在时生成一把（共享状态锁内），返回是否新生成。
+// EnsureKey generates a key if none exists (under the shared state lock) and reports whether it was newly generated.
 func EnsureKey(stateDir string) (*sshkey.Key, bool, error) {
 	store, err := KeyStore()
 	if err != nil {
@@ -95,7 +95,7 @@ func EnsureKey(stateDir string) (*sshkey.Key, bool, error) {
 	return k, created, err
 }
 
-// maybeAutoRotate 在 key_rotation 到期时自动轮换（默认关闭，4.6）。按墙钟差值判断（4.12）。
+// maybeAutoRotate rotates automatically when key_rotation is due (off by default, 4.6). It compares wall-clock time (4.12).
 func maybeAutoRotate(stateDir string, store *sshkey.Store, every time.Duration, h Hooks, tunnel string) {
 	if every <= 0 {
 		return
@@ -105,22 +105,22 @@ func maybeAutoRotate(stateDir string, store *sshkey.Store, every time.Duration, 
 	}
 	err := WithStateLock(stateDir, func() error {
 		if age, err := store.Age(time.Now()); err != nil || age < every {
-			return err // 锁内再判断一次：别的进程可能刚轮换过
+			return err // check again under the lock: another process may have just rotated it
 		}
 		k, err := store.Rotate(KeyComment())
 		if err == nil {
 			RecordKey(stateDir, k)
 			h.emit(Event{Tunnel: tunnel, Level: Warn, Notify: true, Text: fmt.Sprintf(
-				"密钥已满 %d 天，已自动轮换（新指纹 %s）；导入过私钥的工具（如 Termius）需要重新导入", int(every.Hours()/24), k.Fingerprint)})
+				"Key is %d days old and was rotated automatically (new fingerprint %s); tools that imported the private key (such as Termius) need to re-import it", int(every.Hours()/24), k.Fingerprint)})
 		}
 		return err
 	})
 	if err != nil {
-		h.emit(Event{Tunnel: tunnel, Level: Warn, Text: "自动轮换密钥失败：" + err.Error()})
+		h.emit(Event{Tunnel: tunnel, Level: Warn, Text: "Automatic key rotation failed: " + err.Error()})
 	}
 }
 
-// keyPusher 为 SSH 隧道准备公钥推送。app 管理的密钥不存在时生成一把。
+// keyPusher prepares the public key push for an SSH tunnel. It generates the app-managed key if it does not exist.
 func keyPusher(awsCfg aws.Config, t *config.Tunnel, stateDir string, rotateEvery time.Duration, h Hooks) (*sshkey.Pusher, error) {
 	p := &sshkey.Pusher{API: ec2instanceconnect.NewFromConfig(awsCfg), Target: t.Target, OSUser: t.SSH.OSUser}
 	if t.SSH.PublicKey != "" {
@@ -143,7 +143,7 @@ func keyPusher(awsCfg aws.Config, t *config.Tunnel, stateDir string, rotateEvery
 		return nil, err
 	}
 	if created {
-		h.emit(Event{Tunnel: t.Name, Text: fmt.Sprintf("已生成 app 管理的 SSH 密钥 %s（%s）", paths.ManagedKeyDisplay, k.Fingerprint)})
+		h.emit(Event{Tunnel: t.Name, Text: fmt.Sprintf("Generated app-managed SSH key %s (%s)", paths.ManagedKeyDisplay, k.Fingerprint)})
 	} else {
 		maybeAutoRotate(stateDir, store, rotateEvery, h, t.Name)
 	}
@@ -151,7 +151,7 @@ func keyPusher(awsCfg aws.Config, t *config.Tunnel, stateDir string, rotateEvery
 	return p, nil
 }
 
-// RegenSSHConfig 按配置重新生成 ~/.ssh/ssm-tunnel/ssh_config（内容有差异才写，4.10.2）。
+// RegenSSHConfig regenerates ~/.ssh/ssm-tunnel/ssh_config from the config (writes only when the content differs, 4.10.2).
 func RegenSSHConfig(cfg *config.Config, h Hooks) {
 	if !cfg.Defaults.GenerateSSHConfig {
 		return
@@ -165,11 +165,11 @@ func RegenSSHConfig(cfg *config.Config, h Hooks) {
 	if err == nil {
 		var changed bool
 		if changed, err = sshconfig.Write(filepath.Join(dir, "ssh_config"), out); changed {
-			h.emit(Event{Text: "ssh_config 已更新"})
+			h.emit(Event{Text: "ssh_config updated"})
 		}
 	}
 	if err != nil {
-		h.emit(Event{Level: Warn, Text: "生成 ssh_config 失败：" + err.Error()})
+		h.emit(Event{Level: Warn, Text: "Failed to generate ssh_config: " + err.Error()})
 	}
 	for _, w := range warns {
 		h.emit(Event{Tunnel: w.Tunnel, Level: Warn, Text: w.Msg})

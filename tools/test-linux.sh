@@ -1,8 +1,9 @@
 #!/bin/bash
-# 在 Linux 容器里跑测试：在本机把各个包的测试交叉编译成 linux 测试二进制，容器里不需要装 Go。
-# 用普通用户（uid 1000）跑：root 会让权限相关的测试（0600、属主保持）失真。仓库以只读方式挂载。
-# 局限：交叉编译没有 cgo，所以不带 -race（交给 CI）。
-# 用法：tools/test-linux.sh [镜像]   默认 public.ecr.aws/docker/library/python:3.12-slim（Debian，带 true、sleep）
+# Run tests in a Linux container: cross-compile each package's tests into linux test binaries locally, so the
+# container needs no Go. Runs as a regular user (uid 1000): root would skew permission tests (0600, owner
+# preservation). The repo is mounted read-only.
+# Limitation: cross-compiling has no cgo, so no -race (left to CI).
+# Usage: tools/test-linux.sh [image]   default public.ecr.aws/docker/library/python:3.12-slim (Debian, has true and sleep)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 IMAGE=${1:-public.ecr.aws/docker/library/python:3.12-slim}

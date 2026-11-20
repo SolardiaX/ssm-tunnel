@@ -28,7 +28,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// spawnAs 用测试二进制的副本以 name 为名启动一个睡眠进程（独立进程组，像 plugin 那样）。
+// spawnAs starts a sleeping process named name from a copy of the test binary (in its own process
+// group, like the plugin).
 func spawnAs(t *testing.T, name string) *exec.Cmd {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
@@ -40,7 +41,7 @@ func spawnAs(t *testing.T, name string) *exec.Cmd {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	go cmd.Wait() // 回收，避免成为僵尸
+	go cmd.Wait() // reap it so it does not become a zombie
 	t.Cleanup(func() { cmd.Process.Kill() })
 	deadline := time.Now().Add(3 * time.Second)
 	for !proc.Is(cmd.Process.Pid, name) && time.Now().Before(deadline) {
@@ -61,7 +62,7 @@ func TestCleanup(t *testing.T) {
 	dir := t.TempDir()
 	liveOwner := spawnAs(t, "ssmt")
 	orphanPlugin := spawnAs(t, "session-manager-plugin")
-	unrelated := spawnAs(t, "vim") // 复用了 plugin pid 的无关进程
+	unrelated := spawnAs(t, "vim") // unrelated process that reused the plugin's pid
 	dead := deadPID(t)
 
 	recs := []state.PIDRecord{
@@ -97,24 +98,24 @@ func TestCleanup(t *testing.T) {
 	}
 
 	if res.Skipped != 2 {
-		t.Errorf("主人还活着的两条记录都不能动：skipped=%d", res.Skipped)
+		t.Errorf("both records whose owner is alive must be left alone: skipped=%d", res.Skipped)
 	}
 	if len(res.KilledPlugins) != 1 || res.KilledPlugins[0] != orphanPlugin.Process.Pid {
-		t.Errorf("只结束确认身份的孤儿 plugin：%v", res.KilledPlugins)
+		t.Errorf("only orphan plugins with confirmed identity should be killed: %v", res.KilledPlugins)
 	}
 	time.Sleep(100 * time.Millisecond)
 	if proc.Alive(orphanPlugin.Process.Pid) {
-		t.Error("孤儿 plugin 应已结束")
+		t.Error("orphan plugin should have been killed")
 	}
 	if !proc.Alive(unrelated.Process.Pid) {
-		t.Error("pid 被无关进程复用时绝不能杀")
+		t.Error("must never kill when the pid was reused by an unrelated process")
 	}
 	sort.Strings(calls)
 	if want := []string{"s-creds", "s-gone", "s-orphan", "s-reused"}; !equal(calls, want) {
-		t.Errorf("TerminateSession 只调主人已死的记录：%v", calls)
+		t.Errorf("TerminateSession should be called only for records whose owner is dead: %v", calls)
 	}
 	if len(res.Kept) != 1 {
-		t.Errorf("凭证过期时保留记录留到下次：%v", res.Kept)
+		t.Errorf("with expired credentials the record is kept for next time: %v", res.Kept)
 	}
 
 	left, _, _ := state.ReadPIDs(dir)
@@ -124,7 +125,7 @@ func TestCleanup(t *testing.T) {
 	}
 	sort.Strings(ids)
 	if want := []string{"creds", "other-ssmt", "self"}; !equal(ids, want) {
-		t.Errorf("剩下的记录不对：%v", ids)
+		t.Errorf("wrong remaining records: %v", ids)
 	}
 }
 

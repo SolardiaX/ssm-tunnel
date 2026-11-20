@@ -1,5 +1,5 @@
 // swift-tools-version:5.10
-// macOS 托盘界面（设计文档 5.2）。用 Xcode 打开这个文件即可调试；命令行构建见 build-app.sh。
+// macOS tray UI (design doc 5.2). Open this file in Xcode to debug; for command-line builds see build-app.sh.
 import PackageDescription
 
 let package = Package(

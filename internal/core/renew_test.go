@@ -22,13 +22,13 @@ func renewManager(t *testing.T, autoLogin bool) (*Manager, *time.Time, *int) {
 	calls := 0
 	var mu sync.Mutex
 	m.now = func() time.Time { return now }
-	m.instCheck = map[string]time.Time{"sso": now.Add(time.Hour), "ada": now.Add(time.Hour)} // 不触发实例查询
+	m.instCheck = map[string]time.Time{"sso": now.Add(time.Hour), "ada": now.Add(time.Hour)} // do not trigger instance queries
 	m.checkIdentity = func(_ context.Context, p auth.Profile) (*auth.Identity, error) {
 		mu.Lock()
 		calls++
 		mu.Unlock()
 		if p.Name == "ada" {
-			return nil, errors.New("Midway 过期")
+			return nil, errors.New("sign-in expired")
 		}
 		return &auth.Identity{Profile: p.Name, CanExpire: true, Expires: now.Add(time.Hour)}, nil
 	}
@@ -42,16 +42,16 @@ func TestRenewWithAutoLogin(t *testing.T) {
 	m.identities["later"] = &auth.Identity{CanExpire: true, Expires: now.Add(30 * time.Minute)}
 	m.renewOnce(context.Background())
 	if *calls != 2 {
-		t.Fatalf("只续期快过期的 profile：%d 次", *calls)
+		t.Fatalf("only profiles about to expire are renewed: %d calls", *calls)
 	}
 	if id := m.identities["sso"]; id == nil || !id.Expires.Equal(now.Add(time.Hour)) {
-		t.Fatalf("续期成功要更新过期时间：%+v", id)
+		t.Fatalf("a successful renewal must update the expiry: %+v", id)
 	}
 	if _, ok := m.identities["ada"]; ok {
-		t.Fatal("续期失败要标成未登录")
+		t.Fatal("a failed renewal must mark the account signed out")
 	}
 	if _, ok := m.identities["later"]; !ok {
-		t.Fatal("还早的不动")
+		t.Fatal("ones far from expiry are left alone")
 	}
 }
 
@@ -61,23 +61,23 @@ func TestNoRenewWithoutAutoLogin(t *testing.T) {
 	m.identities["ada"] = &auth.Identity{CanExpire: true, Expires: now.Add(-time.Minute)}
 	m.renewOnce(context.Background())
 	if *calls != 0 {
-		t.Fatal("没开自动登录时不续期")
+		t.Fatal("no renewal when auto sign-in is off")
 	}
 	if _, ok := m.identities["sso"]; !ok {
-		t.Fatal("还没过期的保留")
+		t.Fatal("not yet expired ones are kept")
 	}
 	if _, ok := m.identities["ada"]; ok {
-		t.Fatal("已经过期的标成未登录")
+		t.Fatal("already expired ones are marked signed out")
 	}
 }
 
-// 睡眠醒来：墙钟已经过了过期时间，下一次检查就要识别出来。
+// Wake from sleep: the wall clock is already past the expiry, and the next check must detect it.
 func TestRenewAfterSleep(t *testing.T) {
 	m, now, _ := renewManager(t, false)
 	m.identities["sso"] = &auth.Identity{CanExpire: true, Expires: now.Add(time.Hour)}
 	*now = now.Add(3 * time.Hour)
 	m.renewOnce(context.Background())
 	if _, ok := m.identities["sso"]; ok {
-		t.Fatal("按墙钟差值判断，睡眠期间过期的要识别出来")
+		t.Fatal("expiry is judged by wall-clock difference; expiries during sleep must be detected")
 	}
 }

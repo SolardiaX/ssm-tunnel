@@ -1,5 +1,6 @@
-// Package clipboard 让 core 自己写系统剪贴板（设计文档 4.11）：RDP 密码全程只在 core 的内存和系统剪贴板里，
-// 界面拿不到明文。必须用系统原生 API，不能调用 pbcopy 这类外部命令（第 7 节第 8 条）。
+// Package clipboard lets the core write the system clipboard itself (design doc 4.11): the RDP password only
+// ever lives in core memory and the system clipboard, and the UI never sees the plaintext. It must use the
+// native system API, not external commands such as pbcopy (section 7, item 8).
 package clipboard
 
 import (
@@ -8,20 +9,21 @@ import (
 	"time"
 )
 
-// ErrUnsupported 表示当前平台还没有实现。
-var ErrUnsupported = errors.New("当前平台还不支持由 core 写剪贴板")
+// ErrUnsupported means the current platform is not implemented yet.
+var ErrUnsupported = errors.New("core clipboard writes are not supported on this platform yet")
 
-// ClearAfter 是写入密码后自动清除的时间。
+// ClearAfter is how long after writing a password it is automatically cleared.
 const ClearAfter = 60 * time.Second
 
-// Board 是一个剪贴板。Name 为空表示系统剪贴板；测试用一个临时命名的私有剪贴板，绝不碰用户的系统剪贴板。
+// Board is a clipboard. An empty Name means the system clipboard; tests use a temporarily named private
+// pasteboard and never touch the user's system clipboard.
 type Board struct {
 	Name string
 	mu   sync.Mutex
-	gen  int64 // 最近一次写入时剪贴板的 changeCount
+	gen  int64 // clipboard changeCount at the most recent write
 }
 
-// WriteSecret 写入一段机密文本，ClearAfter 后如果剪贴板没有被别人改过就清除。
+// WriteSecret writes secret text and clears it after ClearAfter if nobody else has changed the clipboard.
 func (b *Board) WriteSecret(s string) error {
 	gen, err := writeConcealed(b.Name, s)
 	if err != nil {
@@ -34,13 +36,14 @@ func (b *Board) WriteSecret(s string) error {
 	return nil
 }
 
-// ClearIfUnchanged 只有剪贴板在 gen 之后没有被写过时才清除：用户期间复制了别的内容，就不动。
-// 用 changeCount 判断，不需要把剪贴板内容读出来比对。返回是否清除了。
+// ClearIfUnchanged clears the clipboard only if it has not been written since gen: if the user copied
+// something else in the meantime, it is left alone. It compares changeCount, so the content never needs
+// to be read back. It reports whether it cleared.
 func (b *Board) ClearIfUnchanged(gen int64) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if gen != b.gen {
-		return false // 之后又写过一次密码，由那一次的计时负责
+		return false // a later password write owns the clear via its own timer
 	}
 	cur, err := changeCount(b.Name)
 	if err != nil || cur != gen {

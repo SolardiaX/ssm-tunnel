@@ -13,17 +13,18 @@ import (
 	"ssm-tunnel/internal/session"
 )
 
-// CommandDocument 是凭据下发用的会话文档。用 ssm:StartSession（隧道本来就要）而不是 Run Command，
-// IAM 面积更小，会话的 I/O 也不进命令历史（4.11）。
+// CommandDocument is the session document used for provisioning. Using ssm:StartSession (which tunnels need
+// anyway) instead of Run Command keeps the IAM surface smaller, and session I/O stays out of command history
+// (4.11).
 const CommandDocument = "AWS-StartNonInteractiveCommand"
 
-// CommandTimeout 是一次凭据下发会话的预算。
+// CommandTimeout is the time budget of one provisioning session.
 const CommandTimeout = 90 * time.Second
 
-// Runner 在实例上跑一段 PowerShell 并返回 stdout。
+// Runner runs a PowerShell script on the instance and returns its stdout.
 type Runner func(ctx context.Context, script string) (string, error)
 
-// SessionRunner 用 StartSession + plugin 跑命令。**尚未在真实 Windows 实例上验证**（第 10 节）。
+// SessionRunner runs commands via StartSession + plugin. **Not yet verified on a real Windows instance** (section 10).
 func SessionRunner(api session.API, pluginPath, profile, region, target, tunnelName string) Runner {
 	return func(ctx context.Context, script string) (string, error) {
 		ctx, cancel := context.WithTimeout(ctx, CommandTimeout)
@@ -53,7 +54,8 @@ func SessionRunner(api session.API, pluginPath, profile, region, target, tunnelN
 	}
 }
 
-// Provision 为 user 设置一个新的随机密码，返回明文。明文只在 core 的内存里；私钥用完即弃，不落盘（4.11）。
+// Provision sets a new random password for user and returns the plaintext. The plaintext lives only in core
+// memory; the private key is discarded after use and never written to disk (4.11).
 func Provision(ctx context.Context, run Runner, user string, groups []string) (string, error) {
 	kp, err := NewKeyPair()
 	if err != nil {
@@ -75,14 +77,15 @@ func Provision(ctx context.Context, run Runner, user string, groups []string) (s
 	return kp.Decrypt(ct)
 }
 
-// Scramble 把密码改成随机值并丢弃：不解密、直接扔掉返回的密文，让刚显示过的密码立即失效（4.11 第 5 步）。
+// Scramble resets the password to a random value and discards it: the returned ciphertext is dropped without
+// decrypting, so the password just shown is invalidated immediately (4.11 step 5).
 func Scramble(ctx context.Context, run Runner, user string, groups []string) error {
 	kp, err := NewKeyPair()
 	if err != nil {
 		return err
 	}
 	xml := kp.PublicXML()
-	kp.Forget() // 私钥先扔掉：返回的密文谁也解不开
+	kp.Forget() // drop the private key first: nobody can decrypt the returned ciphertext
 	script, err := ProvisionScript(user, groups, xml)
 	if err != nil {
 		return err
@@ -92,12 +95,12 @@ func Scramble(ctx context.Context, run Runner, user string, groups []string) err
 		return err
 	}
 	if _, err := ParseOutput(out); err != nil {
-		return errors.New("实例没有确认密码已更换")
+		return errors.New("instance did not confirm the password change")
 	}
 	return nil
 }
 
-// List 列出实例上的 ssmt- 账号。
+// List lists the ssmt- accounts on the instance.
 func List(ctx context.Context, run Runner) ([]string, error) {
 	out, err := run(ctx, ListScript())
 	if err != nil {
@@ -106,7 +109,7 @@ func List(ctx context.Context, run Runner) ([]string, error) {
 	return ParseList(out), nil
 }
 
-// Delete 删除指定的 ssmt- 账号，返回实际删除的。
+// Delete deletes the given ssmt- accounts and returns those actually deleted.
 func Delete(ctx context.Context, run Runner, users []string) ([]string, error) {
 	script, err := DeleteScript(users)
 	if err != nil {

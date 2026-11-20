@@ -1,5 +1,5 @@
-// Package logfile 是按大小轮转的日志文件（设计文档第 7 节第 10 条：日志里不记录 token 和
-// StartSession 的返回内容，日志要做轮转）。
+// Package logfile provides size-rotated log files (design doc section 7, item 10: logs must not record
+// tokens or StartSession responses, and logs must be rotated).
 package logfile
 
 import (
@@ -12,13 +12,13 @@ import (
 	"sync"
 )
 
-// 默认每个文件 5 MB，保留 5 个（name、name.1 … name.4）。
+// By default each file is 5 MB and 5 are kept (name, name.1 ... name.4).
 const (
 	DefaultMaxBytes = 5 << 20
 	DefaultKeep     = 5
 )
 
-// Writer 是一个按大小轮转的日志文件。写入前做脱敏。并发安全。
+// Writer is a size-rotated log file. It redacts before writing and is safe for concurrent use.
 type Writer struct {
 	path     string
 	maxBytes int64
@@ -29,7 +29,7 @@ type Writer struct {
 	size int64
 }
 
-// Open 打开（或创建）日志文件。目录 0700，文件 0600。
+// Open opens (or creates) the log file. The directory is 0700 and the file 0600.
 func Open(path string, maxBytes int64, keep int) (*Writer, error) {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxBytes
@@ -61,7 +61,7 @@ func (w *Writer) open() error {
 	return nil
 }
 
-// rotate 把 name → name.1 → … → name.(keep-1)，最老的丢掉。调用方持有锁。
+// rotate shifts name -> name.1 -> ... -> name.(keep-1), dropping the oldest. The caller holds the lock.
 func (w *Writer) rotate() error {
 	w.f.Close()
 	os.Remove(fmt.Sprintf("%s.%d", w.path, w.keep-1))
@@ -92,7 +92,7 @@ func (w *Writer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Close 关闭文件。
+// Close closes the file.
 func (w *Writer) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -105,23 +105,25 @@ func (w *Writer) Close() error {
 }
 
 var (
-	// StartSession 的返回内容里的 token（plugin 的命令行参数就是这段 JSON）。
-	// slog 的文本格式会把引号转义成 \"，两种写法都要匹配。
+	// The token in the StartSession response (the plugin's command-line argument is this JSON).
+	// slog's text format escapes quotes as \", so both forms must match.
 	reTokenJSON = regexp.MustCompile(`(\\?"TokenValue\\?"\s*:\s*\\?")[^"\\]*(\\?")`)
-	// 很长的 base64 串：会话 token、STS 的 SessionToken 都是几百个字符。正常日志里不会出现这么长的串。
+	// Very long base64 strings: session tokens and STS SessionTokens are hundreds of characters. Normal
+	// log lines never contain strings this long.
 	reLongB64 = regexp.MustCompile(`[A-Za-z0-9+/]{120,}={0,2}`)
-	// 临时凭证的 Access Key ID。
+	// Access Key ID of temporary credentials.
 	reAccessKey = regexp.MustCompile(`\b(ASIA|AKIA)[A-Z0-9]{16}\b`)
 )
 
-// Redact 去掉日志里不该出现的凭证。我们自己的日志本来就不该带 token，这一层是兜底。
+// Redact removes credentials that must not appear in logs. Our own logs should never carry tokens;
+// this layer is a safety net.
 func Redact(p []byte) []byte {
 	out := reTokenJSON.ReplaceAll(p, []byte(`${1}<REDACTED>${2}`))
 	out = reLongB64.ReplaceAll(out, []byte("<REDACTED>"))
 	return reAccessKey.ReplaceAll(out, []byte("${1}<REDACTED>"))
 }
 
-// Logger 返回写到 w 的 slog.Logger（文本格式，带时间）。w 为 nil 时丢弃。
+// Logger returns a slog.Logger writing to w (text format, with timestamps). A nil w discards output.
 func Logger(w io.Writer) *slog.Logger {
 	if w == nil {
 		return slog.New(slog.DiscardHandler)

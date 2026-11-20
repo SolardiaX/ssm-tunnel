@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// pipeClient 是测试里扮演界面的一端。
+// pipeClient is the end that plays the UI in tests.
 type pipeClient struct {
 	w   io.WriteCloser
 	r   *bufio.Scanner
@@ -37,7 +37,7 @@ func (c *pipeClient) send(t *testing.T, s string) {
 func (c *pipeClient) recv(t *testing.T) map[string]any {
 	t.Helper()
 	if !c.r.Scan() {
-		t.Fatal("没有收到消息")
+		t.Fatal("no message received")
 	}
 	var m map[string]any
 	if err := json.Unmarshal(c.r.Bytes(), &m); err != nil {
@@ -57,7 +57,7 @@ func TestRequestResponse(t *testing.T) {
 		}
 		return map[string]string{"msg": v.Msg}, nil
 	})
-	c.srv.Handle("fail", func(context.Context, json.RawMessage) (any, error) { return nil, errors.New("出错了") })
+	c.srv.Handle("fail", func(context.Context, json.RawMessage) (any, error) { return nil, errors.New("something went wrong") })
 	go c.srv.Serve(context.Background())
 
 	c.send(t, `{"jsonrpc":"2.0","id":1,"method":"echo","params":{"msg":"hi"}}`)
@@ -66,14 +66,14 @@ func TestRequestResponse(t *testing.T) {
 	}
 	c.send(t, `{"jsonrpc":"2.0","id":2,"method":"echo","params":{"msg":"hi","evil":true}}`)
 	if m := c.recv(t); m["error"].(map[string]any)["code"].(float64) != CodeInvalidParams {
-		t.Fatalf("不认识的参数字段要拒绝：%v", m)
+		t.Fatalf("unknown param fields must be rejected: %v", m)
 	}
 	c.send(t, `{"jsonrpc":"2.0","id":3,"method":"nope"}`)
 	if m := c.recv(t); m["error"].(map[string]any)["code"].(float64) != CodeMethodNotFound {
 		t.Fatalf("%v", m)
 	}
 	c.send(t, `{"jsonrpc":"2.0","id":"x","method":"fail"}`)
-	if m := c.recv(t); m["error"].(map[string]any)["message"] != "出错了" || m["id"] != "x" {
+	if m := c.recv(t); m["error"].(map[string]any)["message"] != "something went wrong" || m["id"] != "x" {
 		t.Fatalf("%v", m)
 	}
 	c.send(t, `not json`)
@@ -89,7 +89,7 @@ func TestGate(t *testing.T) {
 	c.srv.Handle("state.get", func(context.Context, json.RawMessage) (any, error) { return "state", nil })
 	c.srv.Gate = func(m string) error {
 		if m != "hello" && !ready {
-			return &Error{Code: CodeNeedsHello, Message: "先 hello"}
+			return &Error{Code: CodeNeedsHello, Message: "hello first"}
 		}
 		return nil
 	}
@@ -110,9 +110,9 @@ func TestNotifyAndCall(t *testing.T) {
 	c := newPair(t)
 	go c.srv.Serve(context.Background())
 
-	go c.srv.Notify("notify", map[string]string{"title": "配置已重新加载"})
+	go c.srv.Notify("notify", map[string]string{"title": "config reloaded"})
 	if m := c.recv(t); m["method"] != "notify" || m["id"] != nil {
-		t.Fatalf("通知没有 id：%v", m)
+		t.Fatalf("a notification has no id: %v", m)
 	}
 
 	done := make(chan bool, 1)
@@ -120,7 +120,7 @@ func TestNotifyAndCall(t *testing.T) {
 		var res struct {
 			OK bool `json:"ok"`
 		}
-		err := c.srv.Call(context.Background(), "confirm.request", map[string]string{"title": "确认"}, &res)
+		err := c.srv.Call(context.Background(), "confirm.request", map[string]string{"title": "confirm"}, &res)
 		done <- err == nil && res.OK
 	}()
 	m := c.recv(t)
@@ -132,10 +132,10 @@ func TestNotifyAndCall(t *testing.T) {
 	select {
 	case ok := <-done:
 		if !ok {
-			t.Fatal("界面的回复没有送达")
+			t.Fatal("the UI reply was not delivered")
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("超时")
+		t.Fatal("timed out")
 	}
 }
 
@@ -144,7 +144,7 @@ func TestServeReturnsOnEOF(t *testing.T) {
 	if err := srv.Serve(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	// 管道关闭时，等待中的 Call 要返回错误，而不是永远挂住。
+	// When the pipe closes, a pending Call must return an error instead of hanging forever.
 	r, w := io.Pipe()
 	srv = NewConn(r, io.Discard, nil)
 	errc := make(chan error, 1)
@@ -155,14 +155,15 @@ func TestServeReturnsOnEOF(t *testing.T) {
 	select {
 	case err := <-errc:
 		if err == nil {
-			t.Fatal("应返回错误")
+			t.Fatal("expected an error")
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("Call 挂住了")
+		t.Fatal("Call hung")
 	}
 }
 
-// 管道关闭时，进行中的请求要被取消（比如等浏览器授权的 SSO 登录），Serve 不能一直等它们自己超时。
+// When the pipe closes, in-flight requests (such as an SSO sign-in waiting for browser approval) must
+// be canceled; Serve must not wait for them to time out on their own.
 func TestServeCancelsInFlightOnEOF(t *testing.T) {
 	r, w := io.Pipe()
 	srv := NewConn(r, io.Discard, nil)
@@ -173,7 +174,7 @@ func TestServeCancelsInFlightOnEOF(t *testing.T) {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-time.After(time.Minute):
-			return nil, errors.New("没有被取消")
+			return nil, errors.New("was not canceled")
 		}
 	})
 	done := make(chan error, 1)
@@ -184,6 +185,6 @@ func TestServeCancelsInFlightOnEOF(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):
-		t.Fatal("管道关闭后 Serve 还在等进行中的请求")
+		t.Fatal("Serve is still waiting for in-flight requests after the pipe closed")
 	}
 }

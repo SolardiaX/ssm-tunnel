@@ -11,19 +11,19 @@ import (
 func TestSelf(t *testing.T) {
 	pid := os.Getpid()
 	if !Alive(pid) {
-		t.Fatal("自己应存活")
+		t.Fatal("self should be alive")
 	}
 	exe, _ := os.Executable()
 	name, err := ExeName(pid)
 	if err != nil || name != baseName(exe) {
-		t.Fatalf("ExeName = %q, %v；期望 %q", name, err, baseName(exe))
+		t.Fatalf("ExeName = %q, %v; want %q", name, err, baseName(exe))
 	}
 	if !Is(pid, baseName(exe)) || Is(pid, "session-manager-plugin") {
-		t.Fatal("Is 判断不对")
+		t.Fatal("Is returned the wrong result")
 	}
 	if runtime.GOOS != "windows" {
 		if pp, err := Parent(pid); err != nil || pp != os.Getppid() {
-			t.Fatalf("Parent = %d, %v；期望 %d", pp, err, os.Getppid())
+			t.Fatalf("Parent = %d, %v; want %d", pp, err, os.Getppid())
 		}
 	}
 }
@@ -34,14 +34,14 @@ func TestDeadProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	if Alive(cmd.Process.Pid) || Is(cmd.Process.Pid, baseName(os.Args[0])) {
-		t.Fatal("已退出的进程不应判为存活")
+		t.Fatal("exited process should not be alive")
 	}
 	if Is(0, "x") || Is(-1, "x") {
-		t.Fatal("非法 pid")
+		t.Fatal("invalid pid")
 	}
 }
 
-// 名字超过 16 个字符的可执行文件也要拿到完整名字（macOS 的 p_comm 会截断）。
+// Executables with names longer than 16 characters must still yield the full name (macOS p_comm truncates).
 func TestLongName(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip()
@@ -63,17 +63,17 @@ func TestLongName(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	n, err := ExeName(cmd.Process.Pid)
-	t.Fatalf("应识别为 session-manager-plugin：%q %v", n, err)
+	t.Fatalf("should be identified as session-manager-plugin: %q %v", n, err)
 }
 
 func TestSleepHelper(t *testing.T) {
 	if os.Getenv("PROC_SLEEP_HELPER") == "" {
-		t.Skip("只在子进程里运行")
+		t.Skip("runs only in the child process")
 	}
 	time.Sleep(10 * time.Second)
 }
 
-// 已经退出、但还没被回收的子进程（僵尸）不算存活。
+// A child that has exited but not been reaped (zombie) is not alive.
 func TestZombieIsNotAlive(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip()
@@ -82,12 +82,12 @@ func TestZombieIsNotAlive(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer cmd.Wait() // 测试结束时才回收
+	defer cmd.Wait() // reaped only at the end of the test
 	deadline := time.Now().Add(5 * time.Second)
 	for Alive(cmd.Process.Pid) && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if Alive(cmd.Process.Pid) {
-		t.Fatal("子进程已退出（僵尸），不应判为存活")
+		t.Fatal("child has exited (zombie), should not be alive")
 	}
 }

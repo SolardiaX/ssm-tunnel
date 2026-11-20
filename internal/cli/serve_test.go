@@ -36,11 +36,11 @@ func (c *rpcClient) call(id int, method string, params any) map[string]any {
 			return m
 		}
 	}
-	c.t.Fatalf("没有收到 %s 的回复", method)
+	c.t.Fatalf("no reply to %s", method)
 	return nil
 }
 
-// 配置里还没有隧道时，快照里的列表必须是 [] 而不是 null（界面按数组解码，null 会让整份快照解码失败）。
+// With no tunnels in the config, the lists in the snapshot must be [] rather than null (the UI decodes them as arrays; a null would make the whole snapshot fail to decode).
 func TestSnapshotEmptyListsAreArrays(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -49,15 +49,15 @@ func TestSnapshotEmptyListsAreArrays(t *testing.T) {
 	raw, _ := json.Marshal(m.Snapshot())
 	for _, field := range []string{`"accounts":[]`, `"tunnels":[]`, `"groups":[]`} {
 		if !strings.Contains(string(raw), field) {
-			t.Errorf("快照里应有 %s：%s", field, raw)
+			t.Errorf("snapshot should contain %s: %s", field, raw)
 		}
 	}
 	if strings.Contains(string(raw), "null") {
-		t.Errorf("快照里不应有 null：%s", raw)
+		t.Errorf("snapshot should not contain null: %s", raw)
 	}
 }
 
-// 账号区只显示 config.yaml 里用到的 profile：快照里要标出 inConfig。
+// The accounts section only shows profiles used in config.yaml: the snapshot must mark inConfig.
 func TestSnapshotMarksProfilesInConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -75,7 +75,7 @@ func TestSnapshotMarksProfilesInConfig(t *testing.T) {
 	}
 }
 
-// 命令行用 AWS_CONFIG_FILE 指定了别的文件时，界面版（读默认路径）的自检要提示。
+// When the command line points AWS_CONFIG_FILE at another file, the UI's self-check (which reads the default path) must warn.
 func TestSelfCheckWarnsOnAWSFilesMismatch(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -83,32 +83,32 @@ func TestSelfCheckWarnsOnAWSFilesMismatch(t *testing.T) {
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", "")
 	stateDir := filepath.Join(home, "Library", "Application Support", "ssm-tunnel")
 	if runtime.GOOS != "darwin" {
-		t.Skip("状态目录路径按 macOS 写")
+		t.Skip("state directory path is macOS-specific")
 	}
 	env := &core.Env{StateDir: stateDir, PluginPath: "/nonexistent", Secrets: &core.Secrets{}}
 	m := core.NewManager(env, filepath.Join(home, "missing.yaml"), core.Hooks{})
 	hasWarning := func() bool {
 		for _, w := range m.Check(context.Background()).Warnings {
-			if strings.Contains(w, "界面版读的是") {
+			if strings.Contains(w, filepath.Join("work", "aws-config")) { // the warning names the command line's config file
 				return true
 			}
 		}
 		return false
 	}
 
-	noteAWSFiles() // 没设环境变量：什么都不记
+	noteAWSFiles() // no environment variable set: record nothing
 	if hasWarning() {
-		t.Fatal("没设环境变量时不应提示")
+		t.Fatal("should not warn when no environment variable is set")
 	}
 	t.Setenv("AWS_CONFIG_FILE", filepath.Join(home, "work", "aws-config"))
-	noteAWSFiles() // 命令行设了：记下来
+	noteAWSFiles() // set on the command line: record it
 	t.Setenv("AWS_CONFIG_FILE", "")
 	if !hasWarning() {
-		t.Fatal("命令行和界面读的 AWS 配置不一致时应提示")
+		t.Fatal("should warn when the command line and the UI read different AWS configs")
 	}
-	noteAWSFiles() // 命令行又不设了：清掉记录
+	noteAWSFiles() // unset on the command line again: clear the record
 	if hasWarning() {
-		t.Fatal("记录清掉后不应再提示")
+		t.Fatal("should not warn after the record is cleared")
 	}
 }
 
@@ -133,10 +133,10 @@ func TestServeMethods(t *testing.T) {
 	c := &rpcClient{t: t, w: inW, r: bufio.NewScanner(outR)}
 
 	if r := c.call(1, "state.get", nil); r["error"].(map[string]any)["code"].(float64) != rpc.CodeNeedsHello {
-		t.Fatalf("握手之前应拒绝：%v", r)
+		t.Fatalf("should reject before hello: %v", r)
 	}
 	if r := c.call(2, "hello", map[string]any{"protocol": 99}); r["error"].(map[string]any)["code"].(float64) != rpc.CodeVersion {
-		t.Fatalf("协议版本不一致应拒绝：%v", r)
+		t.Fatalf("should reject a protocol version mismatch: %v", r)
 	}
 	if r := c.call(3, "hello", map[string]any{"protocol": rpc.ProtocolVersion, "client": "test"}); r["error"] != nil {
 		t.Fatal(r)
@@ -153,7 +153,7 @@ func TestServeMethods(t *testing.T) {
 	raw, _ := json.Marshal(st)
 	for _, secret := range []string{"TokenValue", "password", "Password"} {
 		if strings.Contains(string(raw), secret) {
-			t.Fatalf("状态快照里不能有凭证：%s", raw)
+			t.Fatalf("state snapshot must not contain credentials: %s", raw)
 		}
 	}
 
@@ -163,13 +163,13 @@ func TestServeMethods(t *testing.T) {
 		t.Fatalf("%v", info)
 	}
 	if r := c.call(6, "tunnel.info", map[string]any{"id": "global/ap-northeast-1/i-0000000000000000f:22"}); r["error"] == nil {
-		t.Fatal("只接受配置里已有隧道的标识")
+		t.Fatal("only IDs of tunnels already in the config are accepted")
 	}
 	if r := c.call(7, "tunnel.connect", map[string]any{"id": id, "evil": true}); r["error"] == nil {
-		t.Fatal("不认识的参数字段要拒绝")
+		t.Fatal("unknown parameter fields must be rejected")
 	}
 	if r := c.call(8, "tunnel.copySecret", map[string]any{"id": id}); r["error"] == nil {
-		t.Fatal("没有密码时 copySecret 应报错")
+		t.Fatal("copySecret should fail when there is no password")
 	}
 	if r := c.call(9, "config.path", nil); r["result"].(map[string]any)["path"] != cfgPath {
 		t.Fatal(r)
@@ -178,13 +178,13 @@ func TestServeMethods(t *testing.T) {
 		t.Fatal(r)
 	}
 	if r := c.call(11, "settings.set", map[string]any{"key": "evil", "value": "x"}); r["error"] == nil {
-		t.Fatal("未知的设置应拒绝")
+		t.Fatal("unknown setting should be rejected")
 	}
 	if c.call(12, "state.get", nil)["result"].(map[string]any)["state"].(map[string]any)["autoLogin"] != true {
-		t.Fatal("autoLogin 应已保存")
+		t.Fatal("autoLogin should have been saved")
 	}
 
-	// known_hosts 预览和清理：只认配置里的实例 ID，配置之外的条目原样保留。
+	// known_hosts preview and cleanup: only instance IDs from the config count; entries outside the config are kept as is.
 	os.MkdirAll(filepath.Join(home, ".ssh"), 0o700)
 	kh := filepath.Join(home, ".ssh", "known_hosts")
 	os.WriteFile(kh, []byte("github.com ssh-ed25519 AAAAa\ni-0a1b2c3d4e5f67890 ssh-ed25519 AAAAb\ni-0fff0000aaaa11112 ssh-ed25519 AAAAc\n"), 0o600)
@@ -193,23 +193,23 @@ func TestServeMethods(t *testing.T) {
 		t.Fatalf("%v", prev)
 	}
 	if got, _ := os.ReadFile(kh); strings.Count(string(got), "\n") != 3 {
-		t.Fatal("预览不能改文件")
+		t.Fatal("preview must not modify the file")
 	}
 	done := c.call(14, "hostkey.forget", map[string]any{"scope": "tunnel", "id": id})["result"].(map[string]any)
 	if len(done["entries"].([]any)) != 1 || done["backup"] == "" {
 		t.Fatalf("%v", done)
 	}
 	if got, _ := os.ReadFile(kh); string(got) != "github.com ssh-ed25519 AAAAa\ni-0fff0000aaaa11112 ssh-ed25519 AAAAc\n" {
-		t.Fatalf("配置之外的条目必须保留：%q", got)
+		t.Fatalf("entries outside the config must be kept: %q", got)
 	}
 	if r := c.call(15, "hostkey.forget", map[string]any{"scope": "everything"}); r["error"] == nil {
-		t.Fatal("未知的范围应拒绝")
+		t.Fatal("unknown scope should be rejected")
 	}
 	if r := c.call(16, "rdp.list", map[string]any{"id": id}); r["error"] == nil {
-		t.Fatal("Linux 隧道没有 RDP 账号可列")
+		t.Fatal("a Linux tunnel has no RDP accounts to list")
 	}
 	r := c.call(17, "rdp.forget", map[string]any{"id": "global/ap-northeast-1/i-05c3e9a7b1d2f4e68:3389", "users": []string{"Administrator"}})
 	if e, _ := r["error"].(map[string]any); e == nil || !strings.Contains(e["message"].(string), "ssmt-") {
-		t.Fatalf("只删 ssmt- 前缀的账号，在连接实例之前就要拒绝：%v", r)
+		t.Fatalf("only ssmt- prefixed accounts may be deleted, and others must be rejected before connecting to the instance: %v", r)
 	}
 }

@@ -33,7 +33,7 @@ const addedText = `      - name: db-1
         local_port: 23006
 `
 
-// 设计文档 4.1 的示例：注释、对齐、空行全部保持原样，新隧道接在最后一条隧道之后。
+// The design doc 4.1 example: comments, alignment and blank lines are all preserved, and the new tunnels follow the last tunnel.
 func TestAppend_DesignExamplePreservesEverything(t *testing.T) {
 	data, _ := os.ReadFile("testdata/design-4.1.yaml")
 	out, err := AppendTunnels(data, "global", addDB)
@@ -41,10 +41,10 @@ func TestAppend_DesignExamplePreservesEverything(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(string(out), string(data)) {
-		t.Fatalf("原有内容必须逐字节保留：\n%s", out)
+		t.Fatalf("existing content must be preserved byte-for-byte:\n%s", out)
 	}
 	if got := string(out[len(data):]); got != addedText {
-		t.Fatalf("追加的文本不对：\n%s", got)
+		t.Fatalf("wrong appended text:\n%s", got)
 	}
 }
 
@@ -54,17 +54,17 @@ func TestAppend_Layouts(t *testing.T) {
 		name, in, profile, want string
 	}{
 		{
-			name:    "tunnels: [] 带注释",
+			name:    "tunnels: [] with comment",
 			profile: "corp-sandbox",
 			in: `profiles:
-  - profile: corp-sandbox   # 企业凭证工具
+  - profile: corp-sandbox   # corporate credential tool
     regions: [us-east-1]
-    tunnels: []   # 还没有隧道
+    tunnels: []   # no tunnels yet
 `,
 			want: `profiles:
-  - profile: corp-sandbox   # 企业凭证工具
+  - profile: corp-sandbox   # corporate credential tool
     regions: [us-east-1]
-    tunnels: # 还没有隧道
+    tunnels: # no tunnels yet
       - name: a
         region: us-east-1
         target: i-0123456789abcdef0
@@ -75,13 +75,13 @@ func TestAppend_Layouts(t *testing.T) {
 `,
 		},
 		{
-			name:    "没有 tunnels 键，后面还有别的 profile 和属于它的注释",
+			name:    "no tunnels key, followed by another profile and its comment",
 			profile: "p1",
 			in: `profiles:
   - profile: p1
     regions: [us-east-1]
 
-  # 第二个账号
+  # second account
   - profile: p2
 `,
 			want: `profiles:
@@ -96,17 +96,17 @@ func TestAppend_Layouts(t *testing.T) {
         ssh:
           os_user: ubuntu
 
-  # 第二个账号
+  # second account
   - profile: p2
 `,
 		},
 		{
-			name:    "新 profile 追加到列表末尾",
+			name:    "new profile appended to end of list",
 			profile: "p2",
 			in: `profiles:
 - profile: p1
   tunnels: []
-# 结尾注释
+# trailing comment
 `,
 			want: `profiles:
 - profile: p1
@@ -120,11 +120,11 @@ func TestAppend_Layouts(t *testing.T) {
       local_port: 23001
       ssh:
         os_user: ubuntu
-# 结尾注释
+# trailing comment
 `,
 		},
 		{
-			name:    "没有 profiles",
+			name:    "no profiles",
 			profile: "p",
 			in:      "defaults:\n  port_base: 23000\n",
 			want: `defaults:
@@ -142,7 +142,7 @@ profiles:
 `,
 		},
 		{
-			name:    "空文件",
+			name:    "empty file",
 			profile: "p",
 			in:      "",
 			want: `profiles:
@@ -158,7 +158,7 @@ profiles:
 `,
 		},
 		{
-			name:    "profiles: 空值",
+			name:    "profiles: empty value",
 			profile: "p",
 			in:      "profiles:\n",
 			want: `profiles:
@@ -174,7 +174,7 @@ profiles:
 `,
 		},
 		{
-			name:    "已有隧道后面跟着下一个 profile",
+			name:    "existing tunnels followed by next profile",
 			profile: "p1",
 			in: `profiles:
   - profile: p1
@@ -184,7 +184,7 @@ profiles:
         target: i-0123456789abcdef9
         remote_port: 22
         local_port: 23009
-        # x 的备注
+        # note for x
   - profile: p2
 `,
 			want: `profiles:
@@ -195,7 +195,7 @@ profiles:
         target: i-0123456789abcdef9
         remote_port: 22
         local_port: 23009
-        # x 的备注
+        # note for x
       - name: a
         region: us-east-1
         target: i-0123456789abcdef0
@@ -214,7 +214,7 @@ profiles:
 				t.Fatal(err)
 			}
 			if string(out) != tc.want {
-				t.Fatalf("结果不对：\n%s\n--- 期望 ---\n%s", out, tc.want)
+				t.Fatalf("wrong result:\n%s\n--- want ---\n%s", out, tc.want)
 			}
 		})
 	}
@@ -227,26 +227,26 @@ func TestAppend_CRLF(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Count(string(out), "\n") != strings.Count(string(out), "\r\n") {
-		t.Fatalf("应保持 CRLF 换行：%q", out)
+		t.Fatalf("CRLF line endings should be kept: %q", out)
 	}
 }
 
 func TestAppend_Rejects(t *testing.T) {
 	base := "profiles:\n  - profile: p\n    tunnels:\n      - {name: x, region: us-east-1, target: i-0123456789abcdef9, remote_port: 22, local_port: 23001}\n"
 	dupPort := []NewTunnel{{Name: "a", Region: "us-east-1", Target: "i-0123456789abcdef0", RemotePort: 22, LocalPort: 23001}}
-	if _, err := AppendTunnels([]byte(base), "p", dupPort); err == nil || !strings.Contains(err.Error(), "校验失败") {
-		t.Fatalf("端口冲突应在追加后的校验里被拦下：%v", err)
+	if _, err := AppendTunnels([]byte(base), "p", dupPort); err == nil || !strings.Contains(err.Error(), "validation failed") {
+		t.Fatalf("port conflict should be caught by post-append validation: %v", err)
 	}
 
 	flow := "profiles: [{profile: p, tunnels: []}]\n"
 	ok := []NewTunnel{{Name: "a", Region: "us-east-1", Target: "i-0123456789abcdef0", RemotePort: 22, LocalPort: 23002}}
 	if _, err := AppendTunnels([]byte(flow), "p", ok); !errors.Is(err, ErrUnsupportedLayout) {
-		t.Fatalf("flow 写法应拒绝：%v", err)
+		t.Fatalf("flow layout should be rejected: %v", err)
 	}
 
 	bad := "profiles:\n  - profile: p\n    tunnels:\n      - {name: i-x}\n"
-	if _, err := AppendTunnels([]byte(bad), "p", ok); err == nil || !strings.Contains(err.Error(), "先修正") {
-		t.Fatalf("现有配置有错时应拒绝追加：%v", err)
+	if _, err := AppendTunnels([]byte(bad), "p", ok); err == nil || !strings.Contains(err.Error(), "fix them before appending") {
+		t.Fatalf("append should be rejected when the existing config has errors: %v", err)
 	}
 }
 
@@ -260,10 +260,10 @@ func TestAppend_NullTunnels(t *testing.T) {
 	} {
 		out, err := AppendTunnels([]byte(in), "p", one)
 		if err != nil {
-			t.Fatalf("%q：%v", in, err)
+			t.Fatalf("%q: %v", in, err)
 		}
 		if string(out) != want {
-			t.Fatalf("%q 的结果不对：\n%s", in, out)
+			t.Fatalf("wrong result for %q:\n%s", in, out)
 		}
 	}
 }

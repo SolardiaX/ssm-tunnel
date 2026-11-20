@@ -16,26 +16,28 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 )
 
-// 每个外部调用都要有独立 deadline（4.9）。只读查询给短预算；aws sso login 要等用户在浏览器里点，给长预算。
+// Every external call gets its own deadline (4.9). Read-only queries get a short budget;
+// aws sso login waits for the user to click through in the browser, so it gets a long one.
 const (
 	IdentityTimeout = 30 * time.Second
 	SSOLoginTimeout = 5 * time.Minute
 )
 
-// ErrEnvCredentials 表示环境变量里有 AWS 密钥。SDK 会优先使用它们而不是指定的 profile，
-// 等于绕过了"不允许静态密钥"（4.2），所以直接拒绝。
-var ErrEnvCredentials = errors.New("环境变量里设置了 AWS_ACCESS_KEY_ID，ssmt 不使用这类凭证；请 unset AWS_ACCESS_KEY_ID、AWS_SECRET_ACCESS_KEY、AWS_SESSION_TOKEN 后再运行")
+// ErrEnvCredentials means AWS keys are set in the environment. The SDK would prefer them over the
+// chosen profile, bypassing the "no static keys" rule (4.2), so they are rejected outright.
+var ErrEnvCredentials = errors.New("AWS_ACCESS_KEY_ID is set in the environment and ssmt does not use such credentials; unset AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN and try again")
 
-// LoadConfig 为 profile 和 region 加载 SDK 配置。
+// LoadConfig loads the SDK config for profile and region.
 //
-// region 必须显式给出：不能依赖 AWS_DEFAULT_REGION 或 profile 的默认 region（第 6 节实测踩过的坑）。
-// SDK 自带的 retryer 收紧为最多 2 次尝试，避免和我们自己的重试叠乘放大限流（4.5、4.9）。
+// region must be given explicitly: do not rely on AWS_DEFAULT_REGION or the profile's default
+// region (a pitfall hit in testing, section 6). The SDK's built-in retryer is limited to 2 attempts
+// so it does not multiply with our own retries and amplify throttling (4.5, 4.9).
 func LoadConfig(ctx context.Context, profile, region string) (aws.Config, error) {
 	if os.Getenv("AWS_ACCESS_KEY_ID") != "" {
 		return aws.Config{}, ErrEnvCredentials
 	}
 	if region == "" {
-		return aws.Config{}, errors.New("必须显式指定 region")
+		return aws.Config{}, errors.New("region must be specified explicitly")
 	}
 	return config.LoadDefaultConfig(ctx,
 		config.WithSharedConfigProfile(profile),
@@ -49,32 +51,35 @@ func LoadConfig(ctx context.Context, profile, region string) (aws.Config, error)
 	)
 }
 
-// Identity 是登录后的调用者身份。
+// Identity is the caller identity after sign-in.
 type Identity struct {
 	Profile string
 	Account string
 	Arn     string
 	UserID  string
-	// SessionName 是 ARN 的最后一段（角色会话名），RDP 账号名按它派生（4.11）。
+	// SessionName is the last segment of the ARN (the role session name); the RDP
+	// account name is derived from it (4.11).
 	SessionName string
-	// Expires 是凭证的过期时间；CanExpire 为 false 时无意义。
+	// Expires is the credential expiry time; meaningless when CanExpire is false.
 	Expires   time.Time
 	CanExpire bool
 }
 
-// staticSources 是 SDK 凭证来源里属于静态密钥的那些。分类阶段已经拦过一次，这里是纵深防御。
+// isStaticSource reports whether an SDK credential source is a static key. Classification already
+// rejects these; this is defense in depth.
 func isStaticSource(src string) bool {
 	return strings.HasPrefix(src, "SharedConfigCredentials") || src == "EnvConfigCredentials" || src == "StaticCredentials"
 }
 
-// CheckIdentity 取得凭证并调用 sts:GetCallerIdentity。凭证无效时返回的错误交给 Classify 判断类别。
+// CheckIdentity retrieves credentials and calls sts:GetCallerIdentity. When credentials are invalid,
+// the returned error is categorized by Classify.
 func CheckIdentity(ctx context.Context, p Profile) (*Identity, error) {
 	if !p.Allowed {
-		return nil, fmt.Errorf("profile %q 不可用：%s", p.Name, p.Reason)
+		return nil, fmt.Errorf("profile %q is unavailable: %s", p.Name, p.Reason)
 	}
 	region := p.Region
 	if region == "" {
-		region = "us-east-1" // STS 是全局服务，profile 没写 region 时用一个固定的
+		region = "us-east-1" // STS is global; use a fixed region when the profile has none
 	}
 	ctx, cancel := context.WithTimeout(ctx, IdentityTimeout)
 	defer cancel()
@@ -88,7 +93,7 @@ func CheckIdentity(ctx context.Context, p Profile) (*Identity, error) {
 		return nil, err
 	}
 	if isStaticSource(creds.Source) {
-		return nil, fmt.Errorf("profile %q 最终用到的是静态密钥（%s），不受支持", p.Name, creds.Source)
+		return nil, fmt.Errorf("profile %q resolves to static keys (%s), which are not supported", p.Name, creds.Source)
 	}
 	out, err := sts.NewFromConfig(cfg).GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
 	if err != nil {
@@ -108,16 +113,17 @@ func CheckIdentity(ctx context.Context, p Profile) (*Identity, error) {
 	return id, nil
 }
 
-// SSOLogin 调用 `aws sso login --profile <name>` 在浏览器里授权（MVP，4.2）。
-// 只在用户明确要求登录时调用，绝不在启动或静默续期时自动打开浏览器。参数用数组传，不经过 shell。
-// out 接收 aws CLI 的输出：serve 模式下 stdout 是 RPC 通道，必须传 stderr。
+// SSOLogin runs `aws sso login --profile <name>` to authorize in the browser (MVP, 4.2).
+// Call it only when the user explicitly asks to sign in; never open a browser at startup or during a
+// silent refresh. Arguments are passed as an array, not through a shell.
+// out receives the aws CLI output: in serve mode stdout is the RPC channel, so pass stderr.
 func SSOLogin(ctx context.Context, p Profile, out io.Writer) error {
 	if p.Kind != KindSSO {
-		return fmt.Errorf("profile %q 不是 SSO 类型", p.Name)
+		return fmt.Errorf("profile %q is not an SSO profile", p.Name)
 	}
 	awsPath, err := exec.LookPath("aws")
 	if err != nil {
-		return errors.New("找不到 aws CLI v2，SSO 登录需要它（以后会改为原生实现）")
+		return errors.New("aws CLI v2 not found; SSO sign-in requires it (a native implementation is planned)")
 	}
 	ctx, cancel := context.WithTimeout(ctx, SSOLoginTimeout)
 	defer cancel()
@@ -125,14 +131,15 @@ func SSOLogin(ctx context.Context, p Profile, out io.Writer) error {
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return fmt.Errorf("等待浏览器授权超时（%v）", SSOLoginTimeout)
+			return fmt.Errorf("timed out waiting for browser authorization (%v)", SSOLoginTimeout)
 		}
-		return fmt.Errorf("aws sso login 失败：%w", err)
+		return fmt.Errorf("aws sso login failed: %w", err)
 	}
 	return nil
 }
 
-// ExpiresIn 是菜单和 CLI 里常显的剩余时间，比如"7h 后过期"。不做定时提醒（4.2）。
+// ExpiresIn is the remaining time always shown in the menu and CLI, e.g. "expires in 7h".
+// There are no scheduled reminders (4.2).
 func (id *Identity) ExpiresIn(now time.Time) string {
 	if !id.CanExpire || id.Expires.IsZero() {
 		return ""
@@ -140,10 +147,10 @@ func (id *Identity) ExpiresIn(now time.Time) string {
 	d := id.Expires.Sub(now)
 	switch {
 	case d <= 0:
-		return "已过期"
+		return "expired"
 	case d < time.Hour:
-		return fmt.Sprintf("%dm 后过期", int(d.Minutes()))
+		return fmt.Sprintf("expires in %dm", int(d.Minutes()))
 	default:
-		return fmt.Sprintf("%dh 后过期", int(d.Hours()))
+		return fmt.Sprintf("expires in %dh", int(d.Hours()))
 	}
 }

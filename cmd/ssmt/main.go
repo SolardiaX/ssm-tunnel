@@ -1,5 +1,5 @@
-// ssmt 是 core 和 CLI 共用的二进制（设计文档 5.2、5.5）。
-// 第一阶段只交付 CLI；`ssmt serve --stdio` 是给各平台界面用的 JSON-RPC 入口。
+// ssmt is the binary shared by the core and the CLI (design doc 5.2, 5.5).
+// Phase one ships only the CLI; `ssmt serve --stdio` is the JSON-RPC entry point for the platform UIs.
 package main
 
 import (

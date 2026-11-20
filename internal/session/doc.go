@@ -1,5 +1,7 @@
-// Package session 处理 AWS 侧的会话清理与归属判定（设计文档 4.5「孤儿会话的归属判据」）。
+// Package session handles AWS-side session cleanup and ownership decisions (design doc 4.5,
+// "ownership criteria for orphan sessions").
 //
-// 活跃：等于某条隧道当前记录的 ID → 不动；孤儿：本地状态里有记录但无活进程 → 可终止；
-// 外来：本地无记录 → 只报告，绝不终止（手动 purge 也不碰）。宽限窗口不能为 0，容错方向是放过。
+// Active: equals the ID currently recorded by a tunnel -> leave it. Orphan: recorded in local state
+// but no live process -> may be terminated. Foreign: no local record -> report only, never terminate
+// (manual purge does not touch it either). The grace window must not be 0; when in doubt, let it be.
 package session

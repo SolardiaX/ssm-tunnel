@@ -15,18 +15,18 @@ import (
 	"ssm-tunnel/internal/rpc"
 )
 
-// Version 是 ssmt 的版本，构建时用 -ldflags 注入。
+// Version is the ssmt version, injected at build time with -ldflags.
 var Version = "dev"
 
 var levelName = map[core.Level]string{core.Info: "info", core.Warn: "warn", core.Error: "error"}
 
-// cmdServe 是给界面用的 JSON-RPC 服务（5.4）：stdin/stdout 每行一条消息，stderr 只用于日志。
-// 不监听任何 socket；管道关闭时断开所有隧道并退出（core 生命周期跟随界面）。
+// cmdServe is the JSON-RPC service for the UI (5.4): one message per line on stdin/stdout; stderr is for logs only.
+// It listens on no socket; when the pipe closes it disconnects all tunnels and exits (the core's lifetime follows the UI).
 func cmdServe(args []string) (int, error) {
 	if len(args) != 1 || args[0] != "--stdio" {
-		return ExitUsage, errors.New("用法：ssmt serve --stdio（给界面用，不面向用户）")
+		return ExitUsage, errors.New("usage: ssmt serve --stdio (for the UI, not meant for users)")
 	}
-	// 日志写进 LogDir/core.log（按大小轮转、脱敏）；stderr 只留给崩溃信息。
+	// Logs go to LogDir/core.log (size-rotated, redacted); stderr is reserved for crash output.
 	log, closeLog := core.OpenLog("core")
 	defer closeLog()
 	cfgPath, err := paths.ConfigFile()
@@ -42,8 +42,8 @@ func cmdServe(args []string) (int, error) {
 		return ExitUsage, err
 	}
 	env.Log = log
-	log.Info("core 启动", "version", Version, "plugin", env.PluginPath, "pid", os.Getpid())
-	defer log.Info("core 退出")
+	log.Info("core started", "version", Version, "plugin", env.PluginPath, "pid", os.Getpid())
+	defer log.Info("core exiting")
 
 	conn := rpc.NewConn(os.Stdin, os.Stdout, log)
 	hooks := core.Hooks{
@@ -64,12 +64,12 @@ func cmdServe(args []string) (int, error) {
 				OK bool `json:"ok"`
 			}
 			if err := conn.Call(ctx, "confirm.request", c, &res); err != nil {
-				log.Warn("确认请求失败", "err", err)
+				log.Warn("confirmation request failed", "err", err)
 				return false
 			}
 			return res.OK
 		},
-		// ShowSecret 留空：RDP 密码只留在 core 的内存里，绝不经过 RPC（5.4）。
+		// ShowSecret is left nil: the RDP password stays in core memory and never goes over RPC (5.4).
 	}
 	m := core.NewManager(env, cfgPath, core.WithLog(hooks, log))
 	registerMethods(conn, m)
@@ -78,16 +78,16 @@ func cmdServe(args []string) (int, error) {
 	defer cancel()
 	go m.Run(ctx)
 	go func() {
-		// 静默续期上次登录过的 profile：失败只通知，不自动打开浏览器（4.2）。
+		// Silently renew the profiles signed in last time: on failure just notify, never open a browser (4.2).
 		for name, err := range m.SilentLogin(ctx) {
-			hooks.Emit(core.Event{Level: core.Warn, Notify: true, Action: "login", Text: fmt.Sprintf("%s 需要重新登录：%v", name, err)})
+			hooks.Emit(core.Event{Level: core.Warn, Notify: true, Action: "login", Text: fmt.Sprintf("%s needs to sign in again: %v", name, err)})
 		}
 	}()
 
 	served := make(chan error, 1)
 	go func() { served <- conn.Serve(ctx) }()
 	select {
-	case err = <-served: // 界面退出，管道关闭
+	case err = <-served: // the UI exited and the pipe closed
 	case <-ctx.Done():
 	}
 	m.Shutdown()
@@ -97,7 +97,7 @@ func cmdServe(args []string) (int, error) {
 	return ExitOK, nil
 }
 
-// rpcError 把 core 的错误转成 RPC 错误码。
+// rpcError converts a core error into an RPC error code.
 func rpcError(err error) error {
 	var ue *core.UsageError
 	if errors.As(err, &ue) {
@@ -114,7 +114,7 @@ func registerMethods(conn *rpc.Conn, m *core.Manager) {
 	var helloed atomic.Bool
 	conn.Gate = func(method string) error {
 		if method != "hello" && !helloed.Load() {
-			return &rpc.Error{Code: rpc.CodeNeedsHello, Message: "先调用 hello 握手"}
+			return &rpc.Error{Code: rpc.CodeNeedsHello, Message: "call hello first"}
 		}
 		return nil
 	}
@@ -141,9 +141,9 @@ func registerMethods(conn *rpc.Conn, m *core.Manager) {
 			return nil, err
 		}
 		if in.Protocol != rpc.ProtocolVersion {
-			// core 和界面打包在一起，正常情况下版本总是一致的；不一致时拒绝工作并提示重新安装。
+			// The core and the UI ship together, so versions normally match; on a mismatch refuse to work and ask for a reinstall.
 			return nil, &rpc.Error{Code: rpc.CodeVersion, Message: fmt.Sprintf(
-				"协议版本不一致（界面 %d，core %d），请重新安装", in.Protocol, rpc.ProtocolVersion)}
+				"protocol version mismatch (UI %d, core %d); please reinstall", in.Protocol, rpc.ProtocolVersion)}
 		}
 		helloed.Store(true)
 		return map[string]any{"protocol": rpc.ProtocolVersion, "version": Version}, nil
@@ -184,7 +184,7 @@ func registerMethods(conn *rpc.Conn, m *core.Manager) {
 		if err := rpc.Decode(p, &in); err != nil {
 			return nil, err
 		}
-		// 扫描要几秒到十几秒（扫全部 region 时）：逐步推送进度，界面立即打开窗口显示（4.3）。
+		// A scan takes several to over ten seconds (when scanning all regions): push progress step by step so the UI can open its window immediately (4.3).
 		progress := func(sp core.ScanProgress) {
 			conn.Notify("scan.progress", struct {
 				Profile string `json:"profile"`
@@ -289,7 +289,7 @@ func registerMethods(conn *rpc.Conn, m *core.Manager) {
 		case core.ScopeTunnel, core.ScopeAll, core.ScopeStale:
 			return sc, nil
 		}
-		return "", &rpc.Error{Code: rpc.CodeInvalidParams, Message: "scope 只能是 tunnel、all 或 stale"}
+		return "", &rpc.Error{Code: rpc.CodeInvalidParams, Message: "scope must be tunnel, all or stale"}
 	}
 	handle("hostkey.preview", func(ctx context.Context, p json.RawMessage) (any, error) {
 		var in byScope

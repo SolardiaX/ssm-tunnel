@@ -34,30 +34,30 @@ func (c *checker) fail(format string, a ...any) {
 	fmt.Printf("  ✗ "+format+"\n", a...)
 }
 
-// cmdDoctor 是启动自检（4.9）：只读检查，不改任何文件。
+// cmdDoctor is the startup self-check (4.9): read-only checks that never modify any file.
 func cmdDoctor(args []string) (int, error) {
 	if len(args) != 0 {
-		return ExitUsage, errors.New("用法：ssmt doctor")
+		return ExitUsage, errors.New("usage: ssmt doctor")
 	}
 	c := &checker{}
 	ctx := context.Background()
 
-	fmt.Println("本地依赖")
+	fmt.Println("Local dependencies")
 	if p, err := plugin.Find(); err != nil {
 		c.fail("%v", err)
 	} else if v, err := plugin.Version(ctx, p); err != nil {
-		c.fail("%s：%v", p, err)
+		c.fail("%s: %v", p, err)
 	} else if v != plugin.TestedVersion {
-		c.warn("%s 版本 %s，直接启动的参数格式只在 %s 上验证过", p, v, plugin.TestedVersion)
+		c.warn("%s version %s; the direct-launch argument format is only verified on %s", p, v, plugin.TestedVersion)
 	} else {
 		c.ok("%s %s", p, v)
 	}
 	if os.Getenv("AWS_ACCESS_KEY_ID") != "" {
-		c.fail("环境变量里设置了 AWS_ACCESS_KEY_ID，ssmt 会拒绝运行；请 unset")
+		c.fail("AWS_ACCESS_KEY_ID is set in the environment and ssmt will refuse to run; unset it")
 	}
 	for _, env := range []string{"AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"} {
 		if v := os.Getenv(env); v != "" {
-			c.warn("设置了 %s=%s：从 Finder 或登录项启动的界面版不继承这个变量，读的是默认路径，两边看到的 profile 可能不一样", env, v)
+			c.warn("%s=%s is set: the UI, launched from Finder or as a login item, does not inherit this variable and reads the default path, so the two may see different profiles", env, v)
 		}
 	}
 
@@ -66,7 +66,7 @@ func cmdDoctor(args []string) (int, error) {
 	profiles, err := auth.LoadProfiles(files)
 	hasSSO := false
 	if err != nil {
-		c.fail("读取 %s：%v", files.Config, err)
+		c.fail("read %s: %v", files.Config, err)
 	}
 	for _, p := range profiles {
 		if p.Kind == auth.KindSSO && p.Allowed {
@@ -80,32 +80,32 @@ func cmdDoctor(args []string) (int, error) {
 		}
 	}
 	if usable == 0 {
-		c.fail("%s 里没有可用的 profile（SSO、credential_process，或以它们为源的 AssumeRole）", files.Config)
+		c.fail("no usable profile in %s (SSO, credential_process, or an AssumeRole sourced from them)", files.Config)
 	} else {
-		c.ok("%d 个可用的 profile（ssmt login 查看详情）", usable)
+		c.ok("%d usable profiles (run ssmt login for details)", usable)
 	}
 	if hasSSO {
 		out, err := exec.CommandContext(ctx, "aws", "--version").CombinedOutput()
 		switch {
 		case err != nil:
-			c.fail("找不到 aws CLI：SSO 登录需要 AWS CLI v2")
+			c.fail("aws CLI not found: SSO sign-in requires AWS CLI v2")
 		case !strings.Contains(string(out), "aws-cli/2."):
-			c.fail("aws CLI 不是 v2：%s", strings.TrimSpace(string(out)))
+			c.fail("aws CLI is not v2: %s", strings.TrimSpace(string(out)))
 		default:
 			c.ok("%s", strings.Fields(string(out))[0])
 		}
 	}
 
-	fmt.Println("配置")
+	fmt.Println("Config")
 	cfgPath, _ := paths.ConfigFile()
 	cfg, err := loadConfig()
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		c.warn("配置文件 %s 不存在；可以用 ssmt scan <profile> --apply 生成", cfgPath)
+		c.warn("config file %s does not exist; generate it with ssmt scan <profile> --apply", cfgPath)
 	case err != nil:
 		c.fail("%v", err)
 	default:
-		c.ok("%s：%d 条隧道", cfgPath, len(cfg.Tunnels()))
+		c.ok("%s: %d tunnels", cfgPath, len(cfg.Tunnels()))
 	}
 
 	stateDir, _ := paths.StateDir()
@@ -113,13 +113,13 @@ func cmdDoctor(args []string) (int, error) {
 		for _, r := range tunnelRows(cfg, stateDir) {
 			t, _ := cfg.TunnelByName(r.Name)
 			if r.Status == "connected" {
-				continue // 端口被自己的 ssmt up 占着
+				continue // the port is held by our own ssmt up
 			}
 			if !tunnel.PortFree(t.LocalPort) {
-				c.fail("%s 的本地端口 %d 被别的进程占用（127.0.0.1 或 ::1）；同一台机器上多个用户都用默认 port_base 时会这样", t.Name, t.LocalPort)
+				c.fail("%s: local port %d is in use by another process (127.0.0.1 or ::1); this happens when several users on the same machine all use the default port_base", t.Name, t.LocalPort)
 			}
 			if t.SSH != nil && t.SSH.OSUser == "" {
-				c.warn("%s 没有配置 ssh.os_user", t.Name)
+				c.warn("%s has no ssh.os_user configured", t.Name)
 			}
 		}
 	}
@@ -127,9 +127,9 @@ func cmdDoctor(args []string) (int, error) {
 	fmt.Println("SSH")
 	if store, err := core.KeyStore(); err == nil {
 		if k, err := store.Load(); err == nil {
-			c.ok("app 管理的密钥 %s（%s）", paths.ManagedKeyDisplay, k.Fingerprint)
+			c.ok("app-managed key %s (%s)", paths.ManagedKeyDisplay, k.Fingerprint)
 		} else if errors.Is(err, fs.ErrNotExist) {
-			c.ok("还没有 app 管理的密钥（第一次 ssmt up SSH 隧道时自动生成）")
+			c.ok("no app-managed key yet (generated automatically on the first ssmt up of an SSH tunnel)")
 		} else {
 			c.fail("%v", err)
 		}
@@ -137,27 +137,27 @@ func cmdDoctor(args []string) (int, error) {
 	checkInclude(c)
 
 	if st, err := state.Load(stateDir); err != nil {
-		c.warn("状态文件损坏，按空状态处理：%v", err)
+		c.warn("state file is corrupt, treating it as empty: %v", err)
 	} else if len(st.AccessDenied) > 0 {
-		fmt.Println("记住的 AccessDenied")
+		fmt.Println("Remembered AccessDenied")
 		keys := make([]string, 0, len(st.AccessDenied))
 		for k := range st.AccessDenied {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			c.warn("%s（%s）", k, st.AccessDenied[k].Local().Format(time.DateTime))
+			c.warn("%s (%s)", k, st.AccessDenied[k].Local().Format(time.DateTime))
 		}
 	}
 
-	fmt.Printf("\n%d 个错误，%d 个提醒\n", c.failed, c.warned)
+	fmt.Printf("\n%d errors, %d warnings\n", c.failed, c.warned)
 	if c.failed > 0 {
 		return ExitUsage, nil
 	}
 	return ExitOK, nil
 }
 
-// checkInclude 检查 ~/.ssh/config 是否 Include 了生成的片段，并且放在第一个 Host 块之前（4.10.2）。
+// checkInclude checks that ~/.ssh/config Includes the generated snippet before the first Host block (4.10.2).
 func checkInclude(c *checker) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -165,7 +165,7 @@ func checkInclude(c *checker) {
 	}
 	f, err := os.Open(filepath.Join(home, ".ssh", "config"))
 	if err != nil {
-		c.warn("没有 ~/.ssh/config；要用 ssh <别名> 连接，在里面加一行：%s", sshconfig.IncludeLine)
+		c.warn("no ~/.ssh/config; to connect with ssh <alias>, add this line to it: %s", sshconfig.IncludeLine)
 		return
 	}
 	defer f.Close()
@@ -183,14 +183,14 @@ func checkInclude(c *checker) {
 			for _, arg := range fields[1:] {
 				if strings.Contains(arg, "ssm-tunnel/ssh_config") {
 					if sawHost {
-						c.warn("~/.ssh/config 里的 Include 在某个 Host 块之后，会被那个块吞掉；请移到文件开头")
+						c.warn("the Include in ~/.ssh/config comes after a Host block and is swallowed by it; move it to the top of the file")
 					} else {
-						c.ok("~/.ssh/config 已 Include 生成的 ssh_config")
+						c.ok("~/.ssh/config Includes the generated ssh_config")
 					}
 					return
 				}
 			}
 		}
 	}
-	c.warn("~/.ssh/config 没有 Include 生成的片段；要用 ssh <别名> 连接，在文件开头加一行：%s", sshconfig.IncludeLine)
+	c.warn("~/.ssh/config does not Include the generated snippet; to connect with ssh <alias>, add this line at the top of the file: %s", sshconfig.IncludeLine)
 }

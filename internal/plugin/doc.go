@@ -1,9 +1,10 @@
-// Package plugin 启动和管理 session-manager-plugin 子进程（设计文档 4.5）。
+// Package plugin starts and manages the session-manager-plugin child process (design doc 4.5).
 //
-// argv：响应 JSON · region · "StartSession" · profile · 请求 JSON · endpoint（已在 1.2.835.0 实测）。
-// 不经过 shell、不经过 aws CLI。macOS/Linux 用 Setpgid，Windows 用 Job Object + KILL_ON_JOB_CLOSE。
-// cmd.Wait() 只由一个 reaper goroutine 调用，结果通过 close(reaped) 广播。
-// stdout/stderr 的 tee writer 必须加锁并按行缓冲扫描：端口行和
-// "Starting session with SessionId:" banner（session ID 会变，必须持续更新）。
-// 杀进程：SIGTERM → 3 秒 → SIGKILL；杀前验证进程身份。启动清理按端口查 PID，不 grep 命令行。
+// argv: response JSON, region, "StartSession", profile, request JSON, endpoint (verified against
+// 1.2.835.0). No shell and no aws CLI in between. macOS/Linux use Setpgid; Windows uses a Job Object
+// with KILL_ON_JOB_CLOSE. cmd.Wait() is called only by a single reaper goroutine, and the result is
+// broadcast via close(reaped). The stdout/stderr tee writer must be locked and scanned line by line
+// for the port line and the "Starting session with SessionId:" banner (the session ID changes and
+// must be tracked continuously). Killing: SIGTERM -> 3 seconds -> SIGKILL, verifying process identity
+// first. Startup cleanup finds PIDs by port, never by grepping command lines.
 package plugin

@@ -1,5 +1,6 @@
-// Package state 读写 state.json 和 pids/（设计文档 4.1、4.9）。
+// Package state reads and writes state.json and pids/ (design doc 4.1, 4.9).
 //
-// 只保存运行状态，不保存任何 token、密码或私钥，权限 0600。
-// 不纳入共享状态锁，按 last-write-wins；每次写都用临时文件 + rename。丢失只会退化，不影响功能。
+// It stores runtime state only, never tokens, passwords or private keys; files are mode 0600.
+// It is not covered by the shared state lock and is last-write-wins; every write uses a temp file +
+// rename. Losing it only degrades behavior and never breaks functionality.
 package state

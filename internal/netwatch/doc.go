@@ -1,6 +1,8 @@
-// Package netwatch 检测睡眠唤醒与网络变化（设计文档 4.12）。
+// Package netwatch detects wake from sleep and network changes (design doc 4.12).
 //
-// 不用原始网络变化做触发器：地址集变化后需连续 3 次稳定且有可路由地址才上报；
-// 另有墙钟跳变检测覆盖"醒来地址不变"的情形。两路信号合流并单航班。
-// 轮询间隔、稳定阈值、读地址集函数都做成可注入字段，便于逐 tick 单元测试。
+// Raw network changes are not used as triggers: after the address set changes, it must be stable
+// for 3 consecutive ticks and contain a routable address before it is reported. A separate
+// wall-clock jump check covers "woke up with the same addresses". Both signals merge into one
+// single-flight entry point. The poll interval, stability threshold, and address-reading function are
+// injectable fields so each tick can be unit tested.
 package netwatch

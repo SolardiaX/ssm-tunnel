@@ -18,7 +18,7 @@ type fakeEC2 struct{ states map[string]string }
 
 func (f fakeEC2) DescribeInstances(_ context.Context, in *ec2.DescribeInstancesInput, _ ...func(*ec2.Options)) (*ec2.DescribeInstancesOutput, error) {
 	if len(in.InstanceIds) > 0 || len(in.Filters) != 1 || aws.ToString(in.Filters[0].Name) != "instance-id" {
-		panic("必须用 instance-id 过滤，不能直接给 InstanceIds（查不到时整体报 NotFound）")
+		panic("must filter by instance-id, not pass InstanceIds directly (a missing one fails the whole call with NotFound)")
 	}
 	var insts []ec2types.Instance
 	for _, id := range in.Filters[0].Values {
@@ -52,15 +52,15 @@ func TestFetchInstances(t *testing.T) {
 	check := func(id string, ok bool, what string) {
 		t.Helper()
 		if !ok {
-			t.Errorf("%s：%s（%+v）", id, what, got[id])
+			t.Errorf("%s: %s (%+v)", id, what, got[id])
 		}
 	}
-	check("i-0a", got["i-0a"].Registered && got["i-0a"].PingStatus == "Online" && !got["i-0a"].OldAgent && got["i-0a"].Platform == "Ubuntu 24.04", "在线")
-	check("i-0b", got["i-0b"].State == "stopped" && !got["i-0b"].Registered && !got["i-0b"].Gone, "已停止")
-	check("i-0c", got["i-0c"].PingStatus == "ConnectionLost" && got["i-0c"].OldAgent, "离线、旧版 agent")
-	check("i-0d", got["i-0d"].Gone, "已终止算已不存在")
-	check("i-0e", got["i-0e"].Gone, "EC2 里查不到算已不存在")
-	check("i-0f", !got["i-0f"].Registered && !got["i-0f"].Gone, "运行中但未注册到 SSM")
+	check("i-0a", got["i-0a"].Registered && got["i-0a"].PingStatus == "Online" && !got["i-0a"].OldAgent && got["i-0a"].Platform == "Ubuntu 24.04", "online")
+	check("i-0b", got["i-0b"].State == "stopped" && !got["i-0b"].Registered && !got["i-0b"].Gone, "stopped")
+	check("i-0c", got["i-0c"].PingStatus == "ConnectionLost" && got["i-0c"].OldAgent, "offline, old agent")
+	check("i-0d", got["i-0d"].Gone, "terminated counts as gone")
+	check("i-0e", got["i-0e"].Gone, "missing from EC2 counts as gone")
+	check("i-0f", !got["i-0f"].Registered && !got["i-0f"].Gone, "running but not registered with SSM")
 }
 
 type fakeEC2Detail struct{}
@@ -77,7 +77,7 @@ func (fakeEC2Detail) DescribeInstances(context.Context, *ec2.DescribeInstancesIn
 	}}}}}, nil
 }
 
-// 详情要的字段来自同样两次调用；Name 标签原样保存（只用于显示，界面按文字渲染）。
+// The detail fields come from the same two calls; the Name tag is kept verbatim (display only, the UI renders it as text).
 func TestFetchInstancesDetail(t *testing.T) {
 	ping := time.Date(2026, 11, 20, 1, 2, 3, 0, time.UTC)
 	got, err := FetchInstances(context.Background(), InstanceAPIs{EC2: fakeEC2Detail{},
@@ -92,6 +92,6 @@ func TestFetchInstancesDetail(t *testing.T) {
 		t.Fatalf("%+v", d)
 	}
 	if b, _ := json.Marshal(got["i-0a"]); strings.Contains(string(b), "t4g.small") {
-		t.Fatal("详情不能进快照（每次状态变化都推送）")
+		t.Fatal("details must not go into the snapshot (it is pushed on every state change)")
 	}
 }

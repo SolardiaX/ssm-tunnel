@@ -11,12 +11,12 @@ import (
 	"strings"
 )
 
-// KeyPair 是一次性的 RSA 密钥：只在内存里，不落盘（4.11）。
+// KeyPair is a one-time RSA key: memory only, never written to disk (4.11).
 type KeyPair struct {
 	priv *rsa.PrivateKey
 }
 
-// NewKeyPair 生成一对 2048 位的一次性密钥。
+// NewKeyPair generates a one-time 2048-bit key pair.
 func NewKeyPair() (*KeyPair, error) {
 	k, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -25,9 +25,9 @@ func NewKeyPair() (*KeyPair, error) {
 	return &KeyPair{priv: k}, nil
 }
 
-// PublicXML 返回 .NET 的 RSAKeyValue XML。Windows PowerShell 5.1（.NET Framework）没有
-// ImportSubjectPublicKeyInfo，只能用 RSACryptoServiceProvider.FromXmlString 导入（第 10 节）。
-// 内容只有 base64 字符，可以安全地放进单引号字符串。
+// PublicXML returns the .NET RSAKeyValue XML. Windows PowerShell 5.1 (.NET Framework) lacks
+// ImportSubjectPublicKeyInfo, so the key can only be imported with RSACryptoServiceProvider.FromXmlString
+// (section 10). The content is base64 characters only, so it is safe inside a single-quoted string.
 func (k *KeyPair) PublicXML() string {
 	pub := k.priv.PublicKey
 	e := big.NewInt(int64(pub.E)).Bytes()
@@ -35,27 +35,27 @@ func (k *KeyPair) PublicXML() string {
 		"</Modulus><Exponent>" + base64.StdEncoding.EncodeToString(e) + "</Exponent></RSAKeyValue>"
 }
 
-// Decrypt 解开实例返回的密文。填充是 OAEP-SHA1：PS 5.1 的 RSACryptoServiceProvider.Encrypt($bytes, $true)
-// 用的就是它（第 10 节"RSA 填充方式"）。
+// Decrypt decrypts the ciphertext returned by the instance. The padding is OAEP-SHA1, which is what
+// RSACryptoServiceProvider.Encrypt($bytes, $true) uses in PS 5.1 (section 10, "RSA padding").
 func (k *KeyPair) Decrypt(b64 string) (string, error) {
 	ct, err := base64.StdEncoding.DecodeString(strings.TrimSpace(b64))
 	if err != nil {
-		return "", fmt.Errorf("密文不是合法的 base64：%w", err)
+		return "", fmt.Errorf("ciphertext is not valid base64: %w", err)
 	}
 	pt, err := rsa.DecryptOAEP(sha1.New(), nil, k.priv, ct, nil)
 	if err != nil {
-		return "", fmt.Errorf("解密失败：%w", err)
+		return "", fmt.Errorf("decrypt: %w", err)
 	}
 	return string(pt), nil
 }
 
-// Forget 丢弃私钥。用完立即调用。
+// Forget discards the private key. Call it right after use.
 func (k *KeyPair) Forget() { k.priv = nil }
 
-// Marker 是脚本输出密文那一行的前缀。
+// Marker prefixes the line on which the script prints the ciphertext.
 const Marker = "SSMT-CIPHERTEXT:"
 
-// ParseOutput 从会话输出里找出密文那一行。plugin 会混入 "Starting session ..." 之类的行。
+// ParseOutput finds the ciphertext line in the session output. The plugin mixes in lines such as "Starting session ...".
 func ParseOutput(out string) (string, error) {
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
@@ -63,5 +63,5 @@ func ParseOutput(out string) (string, error) {
 			return strings.TrimPrefix(line, Marker), nil
 		}
 	}
-	return "", errors.New("实例没有返回密文")
+	return "", errors.New("instance returned no ciphertext")
 }

@@ -11,13 +11,13 @@ var (
 	wifi    = []string{"127.0.0.1", "::1", "192.168.1.10", "fe80::1"}
 	wifi2   = []string{"127.0.0.1", "::1", "10.0.0.5", "fe80::2"}
 	vpn     = []string{"127.0.0.1", "::1", "192.168.1.10", "fe80::1", "10.8.0.2"}
-	asleep  = []string{"127.0.0.1", "::1", "fe80::1"} // 睡前接口被拆，只剩回环和链路本地
+	asleep  = []string{"127.0.0.1", "::1", "fe80::1"} // interfaces torn down before sleep; only loopback and link-local remain
 	dhcpGap = []string{"127.0.0.1", "::1", "169.254.3.4"}
 )
 
 type step struct {
 	addrs []string
-	gap   time.Duration // 距上一个 tick 的墙钟时间，默认 2 秒
+	gap   time.Duration // wall-clock time since the previous tick; defaults to 2 seconds
 	want  []Kind
 }
 
@@ -36,7 +36,7 @@ func play(t *testing.T, steps []step) {
 			got = nil
 		}
 		if !reflect.DeepEqual(got, s.want) {
-			t.Fatalf("第 %d 个 tick：得到 %v，期望 %v", i, got, s.want)
+			t.Fatalf("tick %d: got %v, want %v", i, got, s.want)
 		}
 	}
 }
@@ -45,14 +45,16 @@ func TestSteadyStateIsNotAChange(t *testing.T) {
 	play(t, []step{{addrs: wifi}, {addrs: wifi}, {addrs: wifi}, {addrs: wifi}})
 }
 
-// 睡眠：睡前接口被拆（不上报），睡了一小时，醒来时网络还没回来（不上报），
-// 地址回来并稳定 3 次后只报一次——"睡前拆除"和"醒后回来"合成一次、且只在醒后触发的检查。
+// Sleep: interfaces are torn down before sleep (not reported), the machine sleeps for an hour, the
+// network is not back on wake (not reported), and once the addresses return and are stable for 3
+// ticks it reports exactly once: "torn down before sleep" and "back after wake" merge into one
+// check that fires only after waking.
 func TestSleepWake(t *testing.T) {
 	play(t, []step{
 		{addrs: wifi},
-		{addrs: asleep},                 // 拆掉了：挂起，不上报
-		{addrs: asleep, gap: time.Hour}, // 醒了，但还没有网络：绝不上报
-		{addrs: wifi},                   // 地址回来：重开去抖窗口
+		{addrs: asleep},                 // torn down: pending, not reported
+		{addrs: asleep, gap: time.Hour}, // awake but no network yet: never report
+		{addrs: wifi},                   // addresses back: restart the debounce window
 		{addrs: wifi},
 		{addrs: wifi},
 		{addrs: wifi, want: []Kind{NetworkChanged}},
@@ -60,7 +62,8 @@ func TestSleepWake(t *testing.T) {
 	})
 }
 
-// 绝不在没有可路由地址的时刻上报——那会在完全没有网络时把健康的隧道拆掉。
+// Never report while there is no routable address; that would tear down healthy tunnels while there
+// is no network at all.
 func TestNoRoutableNeverReports(t *testing.T) {
 	steps := []step{{addrs: wifi}, {addrs: asleep}}
 	for range 10 {
@@ -70,7 +73,7 @@ func TestNoRoutableNeverReports(t *testing.T) {
 	play(t, steps)
 }
 
-// WiFi 切换：地址集抖动几次，稳定 3 次后只报一次。
+// WiFi switch: the address set flaps a few times and is reported once after 3 stable ticks.
 func TestWifiSwitchDebounced(t *testing.T) {
 	play(t, []step{
 		{addrs: wifi},
@@ -84,14 +87,15 @@ func TestWifiSwitchDebounced(t *testing.T) {
 	})
 }
 
-// VPN 连上：多了一个地址，稳定后报一次。
+// VPN connects: one extra address, reported once after it stabilizes.
 func TestVPN(t *testing.T) {
 	play(t, []step{
 		{addrs: wifi}, {addrs: vpn}, {addrs: vpn}, {addrs: vpn}, {addrs: vpn, want: []Kind{NetworkChanged}},
 	})
 }
 
-// 短睡后回到同一个 WiFi、续上同一个租约：地址集不变，只能靠墙钟跳变发现。
+// Short sleep, back on the same WiFi with the same lease: the address set is unchanged, so only the
+// wall-clock jump can detect it.
 func TestShortSleepSameLease(t *testing.T) {
 	play(t, []step{
 		{addrs: wifi}, {addrs: wifi},
@@ -100,7 +104,7 @@ func TestShortSleepSameLease(t *testing.T) {
 	})
 }
 
-// 网络变化和墙钟跳变同时到达时只报一次（单航班）。
+// A network change and a wall-clock jump arriving together are reported once (single flight).
 func TestSimultaneousSignalsMerged(t *testing.T) {
 	play(t, []step{
 		{addrs: wifi}, {addrs: wifi2}, {addrs: wifi2}, {addrs: wifi2},
@@ -127,7 +131,7 @@ func TestRunCallsTrigger(t *testing.T) {
 			t.Fatal(k)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("没有触发")
+		t.Fatal("not triggered")
 	}
 }
 

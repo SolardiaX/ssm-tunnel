@@ -12,7 +12,7 @@ import (
 
 func cmdKey(args []string) (int, error) {
 	if len(args) != 1 {
-		return ExitUsage, errors.New("用法：ssmt key show|rotate")
+		return ExitUsage, errors.New("usage: ssmt key show|rotate")
 	}
 	store, err := core.KeyStore()
 	if err != nil {
@@ -22,19 +22,19 @@ func cmdKey(args []string) (int, error) {
 	case "show":
 		k, err := store.Load()
 		if errors.Is(err, fs.ErrNotExist) {
-			fmt.Println("还没有 app 管理的密钥；第一次 ssmt up 一条 SSH 隧道时会自动生成")
+			fmt.Println("No app-managed key yet; it is generated automatically on the first ssmt up of an SSH tunnel")
 			return ExitOK, nil
 		}
 		if err != nil {
 			return ExitUsage, err
 		}
-		fmt.Printf("私钥      %s\n", paths.ManagedKeyDisplay)
-		fmt.Printf("公钥      %s.pub\n", paths.ManagedKeyDisplay)
-		fmt.Printf("指纹      %s\n", k.Fingerprint)
+		fmt.Printf("Private key  %s\n", paths.ManagedKeyDisplay)
+		fmt.Printf("Public key   %s.pub\n", paths.ManagedKeyDisplay)
+		fmt.Printf("Fingerprint  %s\n", k.Fingerprint)
 		if age, err := store.Age(time.Now()); err == nil {
-			fmt.Printf("生成于    %d 天前\n", int(age.Hours()/24))
+			fmt.Printf("Created      %d days ago\n", int(age.Hours()/24))
 		}
-		fmt.Printf("公钥内容  %s\n", k.Authorized)
+		fmt.Printf("Public key   %s\n", k.Authorized)
 		return ExitOK, nil
 	case "rotate":
 		stateDir, err := paths.StateDir()
@@ -45,10 +45,10 @@ func cmdKey(args []string) (int, error) {
 		if err != nil {
 			return ExitUsage, err
 		}
-		fmt.Printf("已轮换，新指纹 %s\n", k.Fingerprint)
-		fmt.Println("实例上不保存公钥，不需要去实例上做任何事；已建立的 SSH 连接不受影响。")
-		fmt.Println("注意：Termius 这类把私钥导入自己密钥库的工具，需要重新导入 " + paths.ManagedKeyDisplay)
+		fmt.Printf("Rotated, new fingerprint %s\n", k.Fingerprint)
+		fmt.Println("Instances do not store the public key, so nothing needs to be done on them; existing SSH connections are not affected.")
+		fmt.Println("Note: tools such as Termius that import the private key into their own keychain need to re-import " + paths.ManagedKeyDisplay)
 		return ExitOK, nil
 	}
-	return ExitUsage, fmt.Errorf("未知的子命令 %q", args[0])
+	return ExitUsage, fmt.Errorf("unknown subcommand %q", args[0])
 }

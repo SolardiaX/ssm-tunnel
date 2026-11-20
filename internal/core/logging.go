@@ -11,9 +11,9 @@ import (
 
 var reLogName = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 
-// OpenLog 打开 core 的日志文件（在 paths.LogDir 下，按大小轮转）。serve 用 "core"，
-// 每个 ssmt up 用 "up-<隧道名>"：多个 ssmt up 可以并存，各写各的文件，轮转时不会互相冲突。
-// 打不开时返回丢弃日志的 Logger，不影响运行。
+// OpenLog opens the core log file (under paths.LogDir, rotated by size). serve uses "core",
+// each ssmt up uses "up-<tunnel name>": several ssmt up can run side by side, each writing its own file, so rotations never collide.
+// If the file cannot be opened it returns a Logger that discards output, without affecting operation.
 func OpenLog(name string) (*slog.Logger, func()) {
 	dir, err := paths.LogDir()
 	if err != nil {
@@ -26,15 +26,15 @@ func OpenLog(name string) (*slog.Logger, func()) {
 	return logfile.Logger(w), func() { w.Close() }
 }
 
-// WithLog 让 core 发出的所有事件同时写进日志：隧道启停和原因、每次推送的公钥指纹（4.6：可以和 CloudTrail 里的
-// SendSSHPublicKey 记录对照）、各种错误。日志经过 logfile 的脱敏，不会留下 token。
+// WithLog also writes every event core emits to the log: tunnel start/stop and reasons, the fingerprint of every pushed key (4.6: can be
+// matched against SendSSHPublicKey records in CloudTrail), and errors. The log is redacted by logfile, so no tokens are kept.
 func WithLog(h Hooks, log *slog.Logger) Hooks {
 	next := h.Emit
 	h.Emit = func(e Event) {
 		switch {
 		case e.Status != nil:
 			s := e.Status
-			log.Info("隧道状态", "tunnel", s.Name, "state", s.State, "active", s.Active, "reason", s.Reason, "error", s.LastError)
+			log.Info("tunnel status", "tunnel", s.Name, "state", s.State, "active", s.Active, "reason", s.Reason, "error", s.LastError)
 		case e.AccountsChanged:
 		default:
 			lv := slog.LevelInfo

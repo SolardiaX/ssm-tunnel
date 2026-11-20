@@ -1,5 +1,5 @@
-// Package proc 查询本机进程的信息：是否存活、可执行文件名、父进程。
-// 启动清理和 ssmt ls 用它判断 pids/ 里的记录是否还有主人（4.5）。
+// Package proc queries local process info: liveness, executable name and parent process.
+// Startup cleanup and ssmt ls use it to decide whether records in pids/ still have an owner (4.5).
 package proc
 
 import (
@@ -8,11 +8,12 @@ import (
 	"strings"
 )
 
-// ErrUnsupported 表示当前平台拿不到这项信息。
-var ErrUnsupported = errors.New("当前平台不支持")
+// ErrUnsupported means the information is not available on this platform.
+var ErrUnsupported = errors.New("not supported on this platform")
 
-// Is 判断 pid 对应的进程是否存活且可执行文件名是 name（不区分 .exe 后缀）。
-// 用来防 pid 复用：杀进程之前必须确认身份，否则会杀掉恰好复用了这个 pid 的无关程序（4.5）。
+// Is reports whether the process pid is alive and its executable name is name (ignoring a .exe suffix).
+// It guards against pid reuse: identity must be confirmed before killing, or an unrelated program that
+// happens to reuse the pid would be killed (4.5).
 func Is(pid int, name string) bool {
 	if pid <= 0 || !Alive(pid) {
 		return false

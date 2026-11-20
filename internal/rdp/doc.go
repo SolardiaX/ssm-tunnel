@@ -1,6 +1,8 @@
-// Package rdp 实现 Windows RDP 凭据下发（设计文档 4.11，默认关闭，按隧道显式开启）。
+// Package rdp implements Windows RDP account provisioning (design doc 4.11; off by default, enabled
+// explicitly per tunnel).
 //
-// 只管理 ssmt- 前缀的 app 专用账号；账号名派生超长时用 ssmt-<前缀>-<4 位哈希>。
-// 内存里生成一次性 RSA 密钥，经 AWS-StartNonInteractiveCommand 会话加密往返取回密码；
-// 密码不落盘、不进日志、不进 RPC。剪贴板由 core 用原生 API 写入，60 秒后核对后清除。
+// It only manages app-specific accounts with the ssmt- prefix; a derived name that is too long becomes
+// ssmt-<prefix>-<4-hex hash>. A one-time RSA key is generated in memory and the password is fetched via an
+// encrypted round trip over an AWS-StartNonInteractiveCommand session; the password never touches disk, logs
+// or RPC. The core writes the clipboard via the native API and clears it after 60 seconds if unchanged.
 package rdp

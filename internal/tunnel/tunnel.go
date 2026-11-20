@@ -13,15 +13,15 @@ import (
 	"ssm-tunnel/internal/relay"
 )
 
-// 时间预算。
+// Time budgets.
 const (
-	ReadyTimeout   = 30 * time.Second // 等 plugin 就绪
-	DialTimeout    = 5 * time.Second  // 连接 plugin 的端口：要短，失败立刻关客户端（4.5）
-	TerminateAfter = 15 * time.Second // 后台 TerminateSession 的预算
-	maxDialFails   = 3                // 连续拨号失败多少次就把隧道置为出错（4.6）
+	ReadyTimeout   = 30 * time.Second // wait for the plugin to be ready
+	DialTimeout    = 5 * time.Second  // dial the plugin's port: keep it short, close the client right away on failure (4.5)
+	TerminateAfter = 15 * time.Second // budget for the background TerminateSession
+	maxDialFails   = 3                // consecutive dial failures before the tunnel is marked failed (4.6)
 )
 
-// State 是隧道状态。
+// State is the tunnel state.
 type State int
 
 const (
@@ -31,15 +31,15 @@ const (
 	StateDraining
 )
 
-// Session 是 StartSession 的结果。
+// Session is the result of StartSession.
 type Session struct {
 	ID       string
-	Response []byte // 交给 plugin 的响应 JSON，含 token，不能进日志
+	Response []byte // response JSON handed to the plugin; contains the token, never log it
 	Request  []byte
 	Endpoint string
 }
 
-// Proc 是运行中的 plugin（plugin.Process 实现了它；测试里用假的）。
+// Proc is a running plugin (implemented by plugin.Process; tests use a fake).
 type Proc interface {
 	WaitReady(ctx context.Context, timeout time.Duration) (int, error)
 	SessionID() string
@@ -50,31 +50,33 @@ type Proc interface {
 	Tail() []string
 }
 
-// Deps 是隧道用到的外部能力，全部可注入。
+// Deps are the external capabilities a tunnel uses; all of them can be injected.
 type Deps struct {
 	StartSession     func(ctx context.Context) (*Session, error)
 	StartPlugin      func(s *Session) (Proc, error)
 	TerminateSession func(ctx context.Context, sessionID string) error
-	// PushKey 为 SSH 隧道在每个连接到达时推送公钥；nil 表示不推送（RDP 等）。
+	// PushKey pushes the public key for SSH tunnels each time a connection arrives; nil means no push
+	// (RDP etc.).
 	PushKey func(ctx context.Context) (fingerprint string, err error)
-	// OnEvent 接收状态变化和需要通知的事件，不要阻塞。
+	// OnEvent receives state changes and events that need a notification; it must not block.
 	OnEvent func(Event)
-	// OnSessionID 在会话 ID 变化时调用（写 pids/ 记录）；空串表示会话已结束。
+	// OnSessionID is called when the session ID changes (to write the pids/ record); an empty string
+	// means the session has ended.
 	OnSessionID func(id string)
 	Log         *slog.Logger
 	Now         func() time.Time
 	Listen      listenFunc
 }
 
-// Options 是隧道的时间参数（来自配置的生效值）。
+// Options are the tunnel's timing parameters (effective values from the config).
 type Options struct {
 	LocalPort         int
-	IdleTimeout       time.Duration // 0 表示 app 不自动断开
+	IdleTimeout       time.Duration // 0 means the app never disconnects automatically
 	StartupGrace      time.Duration
 	IdleSessionWindow time.Duration
 }
 
-// EventKind 是事件类型。
+// EventKind is the event type.
 type EventKind int
 
 const (
@@ -88,7 +90,7 @@ const (
 	EventSessionChanged
 )
 
-// Event 是隧道发出的事件。
+// Event is an event emitted by a tunnel.
 type Event struct {
 	Kind        EventKind
 	Reason      Reason
@@ -99,7 +101,7 @@ type Event struct {
 	PluginPort  int
 }
 
-// Tunnel 是一条运行中的隧道。一个 Tunnel 只用一次：Stop 之后要重新创建。
+// Tunnel is a running tunnel. A Tunnel is used only once: create a new one after Stop.
 type Tunnel struct {
 	opts Options
 	deps Deps
@@ -122,7 +124,7 @@ type Tunnel struct {
 	bg        sync.WaitGroup
 }
 
-// New 创建一条隧道，不建立连接。
+// New creates a tunnel without connecting it.
 func New(opts Options, deps Deps) *Tunnel {
 	if deps.Now == nil {
 		deps.Now = time.Now
@@ -136,42 +138,43 @@ func New(opts Options, deps Deps) *Tunnel {
 	return &Tunnel{opts: opts, deps: deps, done: make(chan struct{})}
 }
 
-// Done 在隧道结束（任何原因）后关闭。
+// Done is closed once the tunnel has ended (for any reason).
 func (t *Tunnel) Done() <-chan struct{} { return t.done }
 
-// Result 返回结束原因和错误（只有算错误的原因才有错误）。
+// Result returns the termination reason and error (only error reasons carry an error).
 func (t *Tunnel) Result() (Reason, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.reason, t.lastErr
 }
 
-// PluginPort 返回 plugin 当前监听的端口（还没连上时为 0）。
+// PluginPort returns the port the plugin is listening on (0 until connected).
 func (t *Tunnel) PluginPort() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.pluginPort
 }
 
-// Status 返回当前状态和活跃连接数。
+// Status returns the current state and the number of active connections.
 func (t *Tunnel) Status() (State, int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.state, t.active
 }
 
-// Connect 建立隧道（4.5 的第 3–5、7 步）。任何一步失败都完整回滚：
-// 不能留下一个在监听但无法转发的端口，否则客户端会连上来然后挂住。
+// Connect establishes the tunnel (steps 3-5 and 7 of 4.5). A failure at any step rolls back
+// completely: never leave a port that listens but cannot forward, or clients would connect and hang.
 func (t *Tunnel) Connect(ctx context.Context) error {
 	t.mu.Lock()
 	if t.state != StateStopped || t.reason != ReasonNone {
 		t.mu.Unlock()
-		return errors.New("隧道已经建立过；断开后要重新创建")
+		return errors.New("tunnel was already connected; create a new one after it stops")
 	}
 	t.state = StateConnecting
 	t.mu.Unlock()
 
-	// fail 回滚并记录结束原因。r 为 ReasonNone 时按 SDK 错误类型分类。
+	// fail rolls back and records the termination reason. When r is ReasonNone it is classified from
+	// the SDK error type.
 	fail := func(err error, r Reason, cleanup func()) error {
 		if cleanup != nil {
 			cleanup()
@@ -182,7 +185,7 @@ func (t *Tunnel) Connect(ctx context.Context) error {
 		t.mu.Lock()
 		t.state, t.reason = StateStopped, r
 		if r.IsError() {
-			t.lastErr = err // 只有算错误的原因才写入 lastError（4.5）
+			t.lastErr = err // only error reasons are written to lastError (4.5)
 		}
 		t.mu.Unlock()
 		close(t.done)
@@ -190,12 +193,12 @@ func (t *Tunnel) Connect(ctx context.Context) error {
 		return err
 	}
 
-	// 第 3 步：直接 bind 两个栈，不要先查空闲再 bind（TOCTOU）。
+	// Step 3: bind both stacks directly; do not check for a free port first and then bind (TOCTOU).
 	ls, err := listenLoopback(t.opts.LocalPort, t.deps.Listen)
 	if err != nil {
 		return fail(err, ReasonNone, nil)
 	}
-	// 第 4 步：StartSession。
+	// Step 4: StartSession.
 	sess, err := t.deps.StartSession(ctx)
 	if err != nil {
 		return fail(err, ReasonNone, func() { ls.Close() })
@@ -207,19 +210,19 @@ func (t *Tunnel) Connect(ctx context.Context) error {
 		tctx, cancel := context.WithTimeout(context.Background(), TerminateAfter)
 		defer cancel()
 		if err := t.deps.TerminateSession(tctx, id); err != nil {
-			t.deps.Log.Warn("TerminateSession 失败，留给下次启动清理", "session", id, "err", err)
+			t.deps.Log.Warn("TerminateSession failed; leaving it for cleanup at next startup", "session", id, "err", err)
 		}
 	}
 	t.setSessionID(sess.ID)
 
-	// 第 5 步：启动 plugin 并等它真的能连上。
+	// Step 5: start the plugin and wait until it actually accepts connections.
 	proc, err := t.deps.StartPlugin(sess)
 	if err != nil {
 		return fail(err, ReasonNone, func() { ls.Close(); terminate(sess.ID); t.setSessionID("") })
 	}
 	proc.OnSessionChange(func(id string) {
 		if id == t.currentSessionID() {
-			return // plugin 打印的第一个 banner 就是 StartSession 返回的那个 ID，不算变化
+			return // the plugin's first banner is the ID StartSession returned; not a change
 		}
 		t.setSessionID(id)
 		t.deps.OnEvent(Event{Kind: EventSessionChanged, SessionID: id})
@@ -228,10 +231,10 @@ func (t *Tunnel) Connect(ctx context.Context) error {
 	if err != nil {
 		r := classifyPluginOutput(proc.Tail())
 		if r != ReasonPluginDied {
-			err = fmt.Errorf("%s：%w", r, err)
+			err = fmt.Errorf("%s: %w", r, err)
 		}
 		if ctx.Err() != nil {
-			r = ReasonUserStop // 等待就绪期间用户按了 Ctrl-C
+			r = ReasonUserStop // the user pressed Ctrl-C while waiting for readiness
 		}
 		return fail(err, r, func() {
 			ls.Close()
@@ -245,7 +248,8 @@ func (t *Tunnel) Connect(ctx context.Context) error {
 	t.listeners, t.proc, t.pluginPort, t.cancel = ls, proc, port, cancel
 	t.state = StateConnected
 	t.lastActive = t.deps.Now()
-	// 启动宽限期：建立后 startup_grace 内一直没有连接，就自动断开。
+	// Startup grace: if no connection arrives within startup_grace after connecting, disconnect
+	// automatically.
 	if t.opts.StartupGrace > 0 {
 		t.idleTimer = time.AfterFunc(t.opts.StartupGrace, t.idleFire)
 	}
@@ -281,7 +285,8 @@ func (t *Tunnel) currentSessionID() string {
 	return t.sessionID
 }
 
-// takeSessionID 在锁内取出并清空记录的会话 ID：否则后台清理会看到一个还"活着"的 ID 指向已死会话（4.5）。
+// takeSessionID takes and clears the recorded session ID under the lock; otherwise background cleanup
+// would see a "live" ID pointing at a dead session (4.5).
 func (t *Tunnel) takeSessionID() string {
 	t.mu.Lock()
 	id := t.sessionID
@@ -293,14 +298,15 @@ func (t *Tunnel) takeSessionID() string {
 	return id
 }
 
-// watchPlugin 在 plugin 自己退出时结束隧道，并区分服务端空闲超时和真正的故障。
+// watchPlugin ends the tunnel when the plugin exits on its own, telling a server-side idle timeout
+// apart from a real failure.
 func (t *Tunnel) watchPlugin(p Proc) {
 	<-p.Reaped()
 	if p.Stopped() {
-		return // 我们主动结束的，Stop 会处理
+		return // we ended it ourselves; Stop handles it
 	}
 	t.mu.Lock()
-	idleFor := t.deps.Now().Sub(t.lastActive) // 墙钟差值，不数计时器（4.12）
+	idleFor := t.deps.Now().Sub(t.lastActive) // wall-clock difference, not counting timer ticks (4.12)
 	noConns := t.active == 0
 	t.mu.Unlock()
 	r := classifyPluginOutput(p.Tail())
@@ -310,12 +316,14 @@ func (t *Tunnel) watchPlugin(p Proc) {
 	t.stop(r, false)
 }
 
-// Stop 断开隧道。可以重复调用：空闲计时器、plugin 退出、用户操作、界面断开都可能触发它，
-// 第一次调用决定结束原因，后续调用直接返回。
+// Stop disconnects the tunnel. It may be called repeatedly: the idle timer, plugin exit, user action,
+// or the UI disconnecting can all trigger it. The first call decides the reason; later calls return
+// immediately.
 func (t *Tunnel) Stop(r Reason) { t.stop(r, false) }
 
-// idleFire 是空闲计时器的回调。检查和状态切换在同一个临界区里完成：
-// 否则"判定 0 连接 → 解锁 → 新连接被 accept → 继续拆隧道"会打断用户刚建立的连接（4.7）。
+// idleFire is the idle timer callback. The check and the state transition happen in one critical
+// section; otherwise "see 0 connections -> unlock -> a new connection is accepted -> keep tearing
+// down" would cut off a connection the user just opened (4.7).
 func (t *Tunnel) idleFire() { t.stop(ReasonIdle, true) }
 
 func (t *Tunnel) stop(r Reason, onlyIfIdle bool) {
@@ -328,7 +336,7 @@ func (t *Tunnel) stop(r Reason, onlyIfIdle bool) {
 		t.mu.Unlock()
 		return
 	}
-	t.state = StateDraining // accept 路径看到这个状态就拒绝新连接
+	t.state = StateDraining // the accept path rejects new connections in this state
 	t.reason = r
 	if r.IsError() {
 		t.lastErr = errors.New(r.String())
@@ -339,10 +347,11 @@ func (t *Tunnel) stop(r Reason, onlyIfIdle bool) {
 	ls, proc, cancel := t.listeners, t.proc, t.cancel
 	t.mu.Unlock()
 
-	// 终止顺序固定（4.5）：取出并清空会话 ID → 杀进程组 → 等回收 → 后台 TerminateSession。
+	// Fixed termination order (4.5): take and clear the session ID -> kill the process group -> wait
+	// for it to be reaped -> TerminateSession in the background.
 	id := t.takeSessionID()
 	cancel()
-	ls.Close() // 立即关闭本地监听：客户端再连会立刻得到 Connection refused，而不是挂住
+	ls.Close() // close the local listeners now: new client connections get Connection refused instead of hanging
 	proc.Stop()
 	t.bg.Add(1)
 	go func() {
@@ -353,7 +362,7 @@ func (t *Tunnel) stop(r Reason, onlyIfIdle bool) {
 		tctx, c := context.WithTimeout(context.Background(), TerminateAfter)
 		defer c()
 		if err := t.deps.TerminateSession(tctx, id); err != nil {
-			t.deps.Log.Warn("TerminateSession 失败，留给下次启动清理", "session", id, "err", err)
+			t.deps.Log.Warn("TerminateSession failed; leaving it for cleanup at next startup", "session", id, "err", err)
 		}
 	}()
 
@@ -365,7 +374,8 @@ func (t *Tunnel) stop(r Reason, onlyIfIdle bool) {
 	t.deps.OnEvent(Event{Kind: EventStopped, Reason: r, Err: err})
 }
 
-// Wait 等后台工作（accept 循环、TerminateSession）全部结束。优雅退出时调用，带超时。
+// Wait waits for all background work (accept loops, TerminateSession) to finish. Called with a
+// timeout during graceful shutdown.
 func (t *Tunnel) Wait(timeout time.Duration) bool {
 	ch := make(chan struct{})
 	go func() { t.bg.Wait(); close(ch) }()
@@ -377,7 +387,8 @@ func (t *Tunnel) Wait(timeout time.Duration) bool {
 	}
 }
 
-// connOpened 返回 false 表示隧道已经在断开，调用方要直接关掉这个客户端连接（4.7）。
+// connOpened returns false if the tunnel is already disconnecting; the caller must close the client
+// connection right away (4.7).
 func (t *Tunnel) connOpened() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -386,7 +397,7 @@ func (t *Tunnel) connOpened() bool {
 	}
 	t.active++
 	if t.idleTimer != nil {
-		t.idleTimer.Stop() // 即使计时已触发也没关系：回调要拿同一把锁，并且会检查 active
+		t.idleTimer.Stop() // fine even if the timer already fired: the callback takes the same lock and checks active
 	}
 	return true
 }
@@ -397,7 +408,7 @@ func (t *Tunnel) connClosed() {
 	t.active--
 	t.lastActive = t.deps.Now()
 	if t.state != StateConnected {
-		return // 隧道已经在断开，不要再激活计时器
+		return // tunnel is already disconnecting; do not re-arm the timer
 	}
 	if t.active == 0 && t.opts.IdleTimeout > 0 {
 		if t.idleTimer == nil {
@@ -424,11 +435,12 @@ func (t *Tunnel) handle(client net.Conn) {
 		t.deps.OnEvent(Event{Kind: EventConnClosed, Active: n})
 	}()
 
-	// 不读客户端的任何字节：推送由"连接到达"触发，不依赖内容（4.6）。
+	// Read no bytes from the client: the push is triggered by the connection arriving, not by its
+	// content (4.6).
 	if t.deps.PushKey != nil {
 		fp, err := t.deps.PushKey(context.Background())
 		if err != nil {
-			// SSH 协议里没法给客户端回错误文本：快速关闭 + 写清原因（4.6）。
+			// SSH gives us no way to send error text to the client: close fast and log the reason clearly (4.6).
 			t.deps.OnEvent(Event{Kind: EventKeyPushFailed, Err: err})
 			return
 		}
@@ -446,8 +458,9 @@ func (t *Tunnel) handle(client net.Conn) {
 	relay.Pipe(client, upstream, 0)
 }
 
-// dialFailed：plugin 卡住或变成僵尸时进程还在、监听也还在，正是"监听着但转发不了"。
-// 连续失败 maxDialFails 次就把隧道置为出错并断开，而不是一个个静默关掉客户端连接（4.6）。
+// dialFailed: when the plugin hangs or becomes a zombie, the process and its listener are still
+// there, which is exactly "listening but cannot forward". After maxDialFails consecutive failures,
+// mark the tunnel failed and disconnect instead of silently closing client connections one by one (4.6).
 func (t *Tunnel) dialFailed(err error) {
 	t.mu.Lock()
 	t.dialFails++

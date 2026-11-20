@@ -9,18 +9,20 @@ import (
 	"time"
 )
 
-// DefaultLinger 是一个方向结束后，等另一个方向自然结束的上限。
+// DefaultLinger is how long to wait, after one direction ends, for the other to end on its own.
 const DefaultLinger = 30 * time.Second
 
 type closeWriter interface{ CloseWrite() error }
 
-// Pipe 在 a 和 b 之间双向搬运字节，直到两个方向都结束才返回，返回前关闭两端。
+// Pipe copies bytes between a and b in both directions and returns only after both directions have
+// ended, closing both ends before it returns.
 //
-// 一个方向读到 EOF 时，只对目标端做半关闭（CloseWrite），另一个方向继续搬运——
-// 否则会截断 SSH 的半关闭（`ssh host 'cat > f' < bigfile` 这类命令）。
-// 另一个方向在 linger 内仍未结束就强制关闭两端，防止一方永不 EOF。linger <= 0 表示用 DefaultLinger。
+// When one direction reads EOF, only the destination is half-closed (CloseWrite) and the other
+// direction keeps copying; otherwise SSH half-close would be truncated (commands such as
+// `ssh host 'cat > f' < bigfile`). If the other direction has not ended within linger, both ends are
+// closed forcibly so a side that never sends EOF cannot hang us. linger <= 0 means DefaultLinger.
 //
-// 返回值是 a→b 和 b→a 各自搬运的字节数。
+// It returns the number of bytes copied a->b and b->a.
 func Pipe(a, b net.Conn, linger time.Duration) (aToB, bToA int64) {
 	if linger <= 0 {
 		linger = DefaultLinger
@@ -29,7 +31,8 @@ func Pipe(a, b net.Conn, linger time.Duration) (aToB, bToA int64) {
 		dir int
 		n   int64
 	}
-	// 容量必须等于生产者数量：提前返回时，落后的 goroutine 还要 send，无缓冲会让它永久阻塞。
+	// Capacity must equal the number of producers: after an early return the lagging goroutine still
+	// sends, and an unbuffered channel would block it forever.
 	done := make(chan result, 2)
 	cp := func(dir int, dst, src net.Conn) {
 		n, _ := io.Copy(dst, src)
@@ -63,10 +66,11 @@ func Pipe(a, b net.Conn, linger time.Duration) (aToB, bToA int64) {
 	return n[0], n[1]
 }
 
-// Serve 在 l 上循环 accept，每个连接交给 handle 在独立的 goroutine 里处理。
+// Serve accepts on l in a loop and hands each connection to handle in its own goroutine.
 //
-// 只有监听被关闭（net.ErrClosed）或 ctx 取消时才返回。其余错误（如瞬时的 EMFILE）
-// 打日志后带退避继续——否则进程还活着、端口还占着，却永远不再接受连接。
+// It returns only when the listener is closed (net.ErrClosed) or ctx is canceled. Other errors (such
+// as a transient EMFILE) are logged and retried with backoff; otherwise the process would stay alive
+// holding the port but never accept another connection.
 func Serve(ctx context.Context, l net.Listener, handle func(net.Conn), log *slog.Logger) error {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -94,7 +98,7 @@ func Serve(ctx context.Context, l net.Listener, handle func(net.Conn), log *slog
 		} else {
 			backoff = min(backoff*2, maxBackoff)
 		}
-		log.Warn("accept 失败，稍后重试", "addr", l.Addr().String(), "err", err, "backoff", backoff)
+		log.Warn("accept failed; retrying", "addr", l.Addr().String(), "err", err, "backoff", backoff)
 		select {
 		case <-time.After(backoff):
 		case <-ctx.Done():

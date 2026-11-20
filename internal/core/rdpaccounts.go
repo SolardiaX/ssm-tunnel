@@ -11,10 +11,10 @@ import (
 	"ssm-tunnel/internal/rdp"
 )
 
-// RDPRunner 为一条 Windows 隧道准备在实例上跑脚本的 Runner（4.11）。
+// RDPRunner prepares a Runner that runs scripts on the instance for a Windows tunnel (4.11).
 func RDPRunner(ctx context.Context, env *Env, t *config.Tunnel) (rdp.Runner, error) {
 	if t.RemotePort != 3389 && t.RDP == nil {
-		return nil, &UsageError{fmt.Errorf("%s 不是 Windows 隧道", t.Name)}
+		return nil, &UsageError{fmt.Errorf("%s is not a Windows tunnel", t.Name)}
 	}
 	awsCfg, err := auth.LoadConfig(ctx, t.Profile, t.Region)
 	if err != nil {

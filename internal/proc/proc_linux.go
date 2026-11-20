@@ -8,8 +8,8 @@ import (
 	"syscall"
 )
 
-// Alive 判断进程是否存活。僵尸进程（状态 Z）不算：否则主人已经退出、但没被回收的 ssmt
-// 会被当成还活着，它的进程记录永远不会被清理。
+// Alive reports whether the process is alive. Zombies (state Z) do not count: otherwise an ssmt owner
+// that has exited but not been reaped would look alive and its process records would never be cleaned up.
 func Alive(pid int) bool {
 	err := syscall.Kill(pid, 0)
 	if err != nil && !errors.Is(err, syscall.EPERM) {
@@ -21,17 +21,17 @@ func Alive(pid int) bool {
 	return true
 }
 
-// stat 返回 /proc/<pid>/stat 里 (comm) 之后的字段：第 0 个是状态，第 1 个是父进程。
+// stat returns the fields after (comm) in /proc/<pid>/stat: field 0 is the state, field 1 the parent.
 func stat(pid int) ([]string, error) {
 	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
 		return nil, err
 	}
-	// 第 2 个字段是 (comm)，可能含空格和括号；从最后一个 ')' 之后开始数。
+	// Field 2 is (comm), which may contain spaces and parentheses; start counting after the last ')'.
 	s := string(data)
 	i := strings.LastIndexByte(s, ')')
 	if i < 0 {
-		return nil, errors.New("无法解析 /proc/pid/stat")
+		return nil, errors.New("cannot parse /proc/pid/stat")
 	}
 	return strings.Fields(s[i+1:]), nil
 }
@@ -50,7 +50,7 @@ func Parent(pid int) (int, error) {
 		return 0, err
 	}
 	if len(f) < 2 {
-		return 0, errors.New("无法解析 /proc/pid/stat")
+		return 0, errors.New("cannot parse /proc/pid/stat")
 	}
 	return strconv.Atoi(f[1])
 }

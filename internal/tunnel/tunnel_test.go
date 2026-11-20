@@ -20,7 +20,7 @@ type fakeProc struct {
 	onChange func(string)
 	tail     []string
 	readyErr error
-	block    bool // WaitReady 一直等到 ctx 取消
+	block    bool // WaitReady blocks until ctx is canceled
 	reaped   chan struct{}
 	stopped  bool
 	once     sync.Once
@@ -98,7 +98,7 @@ func freeTestPort(t *testing.T) int {
 			return p
 		}
 	}
-	t.Fatal("找不到空闲端口")
+	t.Fatal("no free port found")
 	return 0
 }
 
@@ -138,7 +138,7 @@ func (h *harness) waitDone(within time.Duration) Reason {
 	select {
 	case <-h.tn.Done():
 	case <-time.After(within):
-		h.t.Fatal("隧道没有结束")
+		h.t.Fatal("tunnel did not end")
 	}
 	h.tn.Wait(5 * time.Second)
 	r, _ := h.tn.Result()
@@ -149,7 +149,7 @@ func (h *harness) dial(addr string) net.Conn {
 	h.t.Helper()
 	c, err := net.Dial("tcp", net.JoinHostPort(addr, strconv.Itoa(h.port)))
 	if err != nil {
-		h.t.Fatalf("连接 %s 失败：%v", addr, err)
+		h.t.Fatalf("dial %s failed: %v", addr, err)
 	}
 	return c
 }
@@ -160,14 +160,14 @@ func echo(t *testing.T, c net.Conn) {
 	c.Write([]byte("ping"))
 	buf := make([]byte, 4)
 	if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "ping" {
-		t.Fatalf("转发不通：%q %v", buf, err)
+		t.Fatalf("forwarding failed: %q %v", buf, err)
 	}
 }
 
 func (h *harness) assertPortFree() {
 	h.t.Helper()
 	if !PortFree(h.port) {
-		h.t.Fatal("本地端口应已释放")
+		h.t.Fatal("local port should have been released")
 	}
 }
 
@@ -192,16 +192,16 @@ func TestConnectRelayAndUserStop(t *testing.T) {
 	}
 	h.tn.Stop(ReasonUserStop)
 	if r := h.waitDone(time.Second); r != ReasonUserStop {
-		t.Fatalf("结束原因 %v", r)
+		t.Fatalf("reason %v", r)
 	}
 	if _, err := h.tn.Result(); err != nil {
-		t.Fatalf("用户断开不算错误：%v", err)
+		t.Fatalf("a user stop is not an error: %v", err)
 	}
 	if ids := h.terminatedIDs(); len(ids) != 1 || ids[0] != "alice-0aaa" {
-		t.Fatalf("杀进程不等于结束会话，必须 TerminateSession：%v", ids)
+		t.Fatalf("killing the process does not end the session; TerminateSession is required: %v", ids)
 	}
 	if !h.proc.Stopped() {
-		t.Fatal("plugin 应被结束")
+		t.Fatal("plugin should have been stopped")
 	}
 	h.assertPortFree()
 }
@@ -210,7 +210,7 @@ func TestStartupGrace(t *testing.T) {
 	h := newHarness(t, Options{StartupGrace: 100 * time.Millisecond, IdleTimeout: time.Hour}, nil)
 	h.tn.Connect(context.Background())
 	if r := h.waitDone(2 * time.Second); r != ReasonIdle {
-		t.Fatalf("宽限期内没有连接应空闲断开：%v", r)
+		t.Fatalf("no connection during the grace period should disconnect as idle: %v", r)
 	}
 	h.assertPortFree()
 }
@@ -220,9 +220,9 @@ func TestIdleAfterLastConnection(t *testing.T) {
 	h.tn.Connect(context.Background())
 	c := h.dial("127.0.0.1")
 	echo(t, c)
-	time.Sleep(400 * time.Millisecond) // 连接一直开着：宽限期和空闲超时都不触发
+	time.Sleep(400 * time.Millisecond) // the connection stays open: neither the grace period nor the idle timeout fires
 	if s, n := h.tn.Status(); s != StateConnected || n != 1 {
-		t.Fatalf("有活跃连接时不应断开：state=%v active=%d", s, n)
+		t.Fatalf("should not disconnect while a connection is active: state=%v active=%d", s, n)
 	}
 	c.Close()
 	if r := h.waitDone(2 * time.Second); r != ReasonIdle {
@@ -237,11 +237,12 @@ func TestIdleTimeoutZeroKeepsTunnel(t *testing.T) {
 	c.Close()
 	time.Sleep(300 * time.Millisecond)
 	if s, _ := h.tn.Status(); s != StateConnected {
-		t.Fatal("idle_timeout 为 0 时 app 不自动断开")
+		t.Fatal("with idle_timeout 0 the app must not disconnect automatically")
 	}
 }
 
-// 空闲计时器触发时如果已经有新连接，不能断开（检查和切换在同一个临界区里）。
+// If a new connection exists when the idle timer fires, do not disconnect (the check and the
+// transition share one critical section).
 func TestIdleFireWithActiveConnection(t *testing.T) {
 	h := newHarness(t, Options{}, nil)
 	h.tn.Connect(context.Background())
@@ -249,7 +250,7 @@ func TestIdleFireWithActiveConnection(t *testing.T) {
 	echo(t, c)
 	h.tn.idleFire()
 	if s, _ := h.tn.Status(); s != StateConnected {
-		t.Fatal("有活跃连接时空闲计时器的回调必须放弃")
+		t.Fatal("the idle timer callback must give up while a connection is active")
 	}
 	c.Close()
 }
@@ -261,46 +262,46 @@ func TestRollbackOnStartSessionFailure(t *testing.T) {
 		d.StartSession = func(context.Context) (*Session, error) { return nil, apiErr("AccessDeniedException") }
 	})
 	if err := h.tn.Connect(context.Background()); err == nil {
-		t.Fatal("应失败")
+		t.Fatal("expected failure")
 	}
 	if r, err := h.tn.Result(); r != ReasonAccessDenied || err == nil {
-		t.Fatalf("应分类为无权连接：%v %v", r, err)
+		t.Fatalf("should be classified as access denied: %v %v", r, err)
 	}
 	h.assertPortFree()
 }
 
 func TestRollbackOnPluginNotReady(t *testing.T) {
 	h := newHarness(t, Options{}, nil)
-	h.proc.readyErr = errors.New("plugin 提前退出")
+	h.proc.readyErr = errors.New("plugin exited early")
 	h.proc.tail = []string{"An error occurred (ExpiredTokenException)"}
 	if err := h.tn.Connect(context.Background()); err == nil {
-		t.Fatal("应失败")
+		t.Fatal("expected failure")
 	}
 	if r, _ := h.tn.Result(); r != ReasonCredentials {
-		t.Fatalf("应按 plugin 输出分类为凭证问题：%v", r)
+		t.Fatalf("should be classified from plugin output as a credentials problem: %v", r)
 	}
 	if ids := h.terminatedIDs(); len(ids) != 1 {
-		t.Fatalf("回滚时要 TerminateSession：%v", ids)
+		t.Fatalf("rollback must call TerminateSession: %v", ids)
 	}
 	h.assertPortFree()
 }
 
 func TestPortInUseOnV6NoSessionStarted(t *testing.T) {
 	if !hasIPv6() {
-		t.Skip("没有 IPv6")
+		t.Skip("no IPv6")
 	}
 	port := freeTestPort(t)
 	squat, _ := net.Listen("tcp6", net.JoinHostPort("::1", strconv.Itoa(port)))
 	defer squat.Close()
 	h := newHarness(t, Options{LocalPort: port}, nil)
 	if err := h.tn.Connect(context.Background()); err == nil {
-		t.Fatal("应失败")
+		t.Fatal("expected failure")
 	}
 	if r, _ := h.tn.Result(); r != ReasonPortInUse {
 		t.Fatalf("%v", r)
 	}
 	if h.started != 0 {
-		t.Fatal("端口被占时不应调用 StartSession")
+		t.Fatal("StartSession must not be called when the port is taken")
 	}
 }
 
@@ -313,10 +314,10 @@ func TestPluginDiesClassification(t *testing.T) {
 		want     Reason
 		errorful bool
 	}{
-		{"凭证过期", []string{"ExpiredTokenException"}, false, 0, ReasonCredentials, true},
-		{"无连接且超过空闲窗口：服务端空闲超时", nil, false, 2 * time.Minute, ReasonServerIdle, false},
-		{"有活跃连接：异常退出", nil, true, 2 * time.Minute, ReasonPluginDied, true},
-		{"刚有过连接：异常退出", nil, false, 10 * time.Second, ReasonPluginDied, true},
+		{"credentials expired", []string{"ExpiredTokenException"}, false, 0, ReasonCredentials, true},
+		{"no connection and past the idle window: server-side idle timeout", nil, false, 2 * time.Minute, ReasonServerIdle, false},
+		{"active connection: unexpected exit", nil, true, 2 * time.Minute, ReasonPluginDied, true},
+		{"recent connection: unexpected exit", nil, false, 10 * time.Second, ReasonPluginDied, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -338,7 +339,7 @@ func TestPluginDiesClassification(t *testing.T) {
 			r := h.waitDone(2 * time.Second)
 			_, err := h.tn.Result()
 			if r != tc.want || (err != nil) != tc.errorful {
-				t.Fatalf("结束原因 %v err=%v，期望 %v", r, err, tc.want)
+				t.Fatalf("reason %v err=%v, want %v", r, err, tc.want)
 			}
 		})
 	}
@@ -351,12 +352,12 @@ func TestSessionIDTrackedAndTerminated(t *testing.T) {
 	h.tn.Stop(ReasonUserStop)
 	h.waitDone(time.Second)
 	if ids := h.terminatedIDs(); len(ids) != 1 || ids[0] != "alice-0bbb" {
-		t.Fatalf("应终止当前的会话 ID，而不是初始值：%v", ids)
+		t.Fatalf("should terminate the current session ID, not the initial one: %v", ids)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if last := h.sessionIDs[len(h.sessionIDs)-1]; last != "" {
-		t.Fatalf("结束后记录应被清空：%v", h.sessionIDs)
+		t.Fatalf("record should be cleared after the end: %v", h.sessionIDs)
 	}
 }
 
@@ -370,7 +371,7 @@ func TestKeyPush(t *testing.T) {
 			defer mu.Unlock()
 			pushes++
 			if fail {
-				return "", errors.New("实例没有安装 ec2-instance-connect")
+				return "", errors.New("ec2-instance-connect is not installed on the instance")
 			}
 			return "SHA256:abc", nil
 		}
@@ -386,21 +387,22 @@ func TestKeyPush(t *testing.T) {
 	c = h.dial("127.0.0.1")
 	c.SetReadDeadline(time.Now().Add(2 * time.Second))
 	if _, err := c.Read(make([]byte, 1)); err != io.EOF {
-		t.Fatalf("推送失败时应立刻关闭客户端连接：%v", err)
+		t.Fatalf("client connection should close immediately when the push fails: %v", err)
 	}
 	c.Close()
 	mu.Lock()
 	defer mu.Unlock()
 	if pushes != 2 {
-		t.Fatalf("每个连接到达时都要推送：%d", pushes)
+		t.Fatalf("should push on every arriving connection: %d", pushes)
 	}
 }
 
-// plugin 进程还在、但端口不通（卡住或僵尸）：连续失败后把隧道置为出错。
+// The plugin process is alive but its port does not answer (hung or zombie): mark the tunnel
+// failed after consecutive failures.
 func TestDialFailuresStopTunnel(t *testing.T) {
 	h := newHarness(t, Options{}, nil)
 	h.tn.Connect(context.Background())
-	h.proc.l.Close() // 端口不通，进程"还活着"
+	h.proc.l.Close() // port unreachable while the process is "still alive"
 	for range maxDialFails {
 		c := h.dial("127.0.0.1")
 		c.SetReadDeadline(time.Now().Add(2 * time.Second))
@@ -420,30 +422,30 @@ func TestStopIdempotent(t *testing.T) {
 	h.tn.Stop(ReasonIdle)
 	h.waitDone(time.Second)
 	if r, _ := h.tn.Result(); r != ReasonUserStop {
-		t.Fatalf("第一次调用决定结束原因：%v", r)
+		t.Fatalf("the first call decides the reason: %v", r)
 	}
 	if len(h.terminatedIDs()) != 1 {
-		t.Fatal("只终止一次")
+		t.Fatal("should terminate only once")
 	}
 	if err := h.tn.Connect(context.Background()); err == nil {
-		t.Fatal("结束后不能再次 Connect")
+		t.Fatal("Connect must fail after the tunnel ended")
 	}
 }
 
-// 等待 plugin 就绪期间按 Ctrl-C：完整回滚，算用户主动断开，不算错误。
+// Ctrl-C while waiting for the plugin to be ready: full rollback, counts as a user stop, not an error.
 func TestCancelWhileWaitingReady(t *testing.T) {
 	h := newHarness(t, Options{}, nil)
 	h.proc.block = true
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
 	if err := h.tn.Connect(ctx); err == nil {
-		t.Fatal("应返回错误")
+		t.Fatal("expected an error")
 	}
 	if r, err := h.tn.Result(); r != ReasonUserStop || err != nil {
-		t.Fatalf("应为用户断开且不算错误：%v %v", r, err)
+		t.Fatalf("should be a user stop and not an error: %v %v", r, err)
 	}
 	if !h.proc.Stopped() || len(h.terminatedIDs()) != 1 {
-		t.Fatal("回滚要结束 plugin 并 TerminateSession")
+		t.Fatal("rollback must stop the plugin and call TerminateSession")
 	}
 	h.assertPortFree()
 }

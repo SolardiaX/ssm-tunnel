@@ -1,5 +1,5 @@
-// Package atomicfile 用"同目录临时文件 + rename"原子替换文件。
-// 读者要么看到旧内容，要么看到新内容，不会看到写了一半的文件。
+// Package atomicfile atomically replaces files using a temp file in the same directory + rename.
+// Readers see either the old content or the new content, never a half-written file.
 package atomicfile
 
 import (
@@ -9,13 +9,14 @@ import (
 	"path/filepath"
 )
 
-// Write 原子地把 data 写到 path，权限为 perm。
+// Write atomically writes data to path with mode perm.
 func Write(path string, data []byte, perm fs.FileMode) error {
 	return write(path, data, perm, nil)
 }
 
-// WritePreserving 原子地替换一个已存在的文件，保持它原有的权限和属主。
-// 文件不存在时按 defaultPerm 创建。属主无法保持（比如文件属于别的用户）时报错，不写入。
+// WritePreserving atomically replaces an existing file, keeping its original mode and owner.
+// A missing file is created with defaultPerm. If the owner cannot be preserved (e.g. the file belongs
+// to another user) it returns an error without writing.
 func WritePreserving(path string, data []byte, defaultPerm fs.FileMode) error {
 	fi, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -25,13 +26,13 @@ func WritePreserving(path string, data []byte, defaultPerm fs.FileMode) error {
 		return err
 	}
 	if !fi.Mode().IsRegular() {
-		return &fs.PathError{Op: "write", Path: path, Err: errors.New("不是普通文件")}
+		return &fs.PathError{Op: "write", Path: path, Err: errors.New("not a regular file")}
 	}
 	return write(path, data, fi.Mode().Perm(), fi)
 }
 
 func write(path string, data []byte, perm fs.FileMode, keepOwnerOf fs.FileInfo) (err error) {
-	// 跟随符号链接，替换的是链接指向的文件，而不是把链接本身换成普通文件。
+	// Follow symlinks: replace the link target rather than turning the link itself into a regular file.
 	if real, e := filepath.EvalSymlinks(path); e == nil {
 		path = real
 	}

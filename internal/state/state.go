@@ -13,62 +13,66 @@ import (
 	"ssm-tunnel/internal/atomicfile"
 )
 
-// FileName 是状态文件在状态目录下的名字。
+// FileName is the name of the state file in the state directory.
 const FileName = "state.json"
 
-// State 是 state.json 的内容。**不能放任何 token、密码或私钥**（4.1）。
+// State is the content of state.json. **It must never hold tokens, passwords or private keys** (4.1).
 type State struct {
-	// LoggedInProfiles 是上次登录过的 profile，自动登录时按它静默续期。
+	// LoggedInProfiles are the profiles signed in last time; auto sign-in silently renews them.
 	LoggedInProfiles []string `json:"logged_in_profiles,omitempty"`
 	AutoLogin        bool     `json:"auto_login,omitempty"`
 
-	// SSHKey 是 app 管理的密钥的指纹和生成时间（4.6）。
+	// SSHKey is the fingerprint and creation time of the app-managed key (4.6).
 	SSHKey *SSHKey `json:"ssh_key,omitempty"`
 
-	// NameSeq 是实例发现自动取名 ssm-<N> 的顺序号水位，保证不复用已删掉的号码（4.3）。
+	// NameSeq is the high-water mark for auto-generated ssm-<N> names from instance discovery, so
+	// deleted numbers are never reused (4.3).
 	NameSeq int `json:"name_seq,omitempty"`
 
-	// RDPConfirmed 记录用户确认过的 RDP 凭据下发，键是隧道唯一标识（4.11）。
-	// 账号名或组变了就要重新确认。
+	// RDPConfirmed records RDP credential provisioning the user has confirmed, keyed by tunnel ID (4.11).
+	// A change in account name or groups requires reconfirmation.
 	RDPConfirmed map[string]RDPConfirmation `json:"rdp_confirmed,omitempty"`
 
-	// AccessDenied 记住各个 API 返回过的 AccessDenied，键由调用方定，比如
-	// "start-session/<隧道标识>"、"rdp/<profile>"（第 6 节、4.5）。
+	// AccessDenied remembers AccessDenied responses from each API. Keys are chosen by the caller, e.g.
+	// "start-session/<tunnel-id>", "rdp/<profile>" (section 6, 4.5).
 	AccessDenied map[string]time.Time `json:"access_denied,omitempty"`
 
-	// Shown 是各种"只提示一次"的标记（4.5）。
+	// Shown holds the various "show only once" flags (4.5).
 	Shown map[string]time.Time `json:"shown,omitempty"`
 
-	// Prefs 是界面偏好（窗口、菜单），core 不解释其内容。
+	// Prefs are UI preferences (windows, menus); the core does not interpret them.
 	Prefs map[string]string `json:"prefs,omitempty"`
 
-	// CLIAWSFiles 是命令行里通过 AWS_CONFIG_FILE / AWS_SHARED_CREDENTIALS_FILE 指定的 AWS 配置文件。
-	// 从 Finder 或登录项启动的界面版不继承 shell 的环境变量，读的是默认路径；记下来，界面版自检时比对，
-	// 不一致就提示——否则两边看到的 profile 不一样。没有设置这两个变量时为 nil。
+	// CLIAWSFiles are the AWS config files given on the command line via AWS_CONFIG_FILE /
+	// AWS_SHARED_CREDENTIALS_FILE.
+	// The UI launched from Finder or a login item does not inherit the shell environment and reads the
+	// default paths; recording them lets the UI self-check compare and warn on mismatch, since otherwise
+	// the two sides would see different profiles. Nil when neither variable is set.
 	CLIAWSFiles *AWSFiles `json:"cli_aws_files,omitempty"`
 }
 
-// AWSFiles 是一组 AWS 共享配置文件的路径。
+// AWSFiles is a set of AWS shared config file paths.
 type AWSFiles struct {
 	Config      string    `json:"config"`
 	Credentials string    `json:"credentials"`
 	SeenAt      time.Time `json:"seen_at"`
 }
 
-// SSHKey 是 app 管理的密钥的元数据。
+// SSHKey is metadata for the app-managed key.
 type SSHKey struct {
 	Fingerprint string    `json:"fingerprint"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-// RDPConfirmation 是一次凭据下发确认的内容。
+// RDPConfirmation is the content of one credential provisioning confirmation.
 type RDPConfirmation struct {
 	OSUser string   `json:"os_user"`
 	Groups []string `json:"groups"`
 }
 
-// Load 读取状态文件。文件不存在时返回空状态；文件损坏时**仍返回可用的空状态**和一个错误，
-// 调用方记日志后继续——状态丢了只会退化成"再提示一次"，不影响功能。
+// Load reads the state file. A missing file yields an empty state; a corrupt file **still yields a
+// usable empty state** plus an error, which the caller logs before continuing: lost state only
+// degrades to "show it again" and never breaks functionality.
 func Load(dir string) (*State, error) {
 	data, err := os.ReadFile(filepath.Join(dir, FileName))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -79,12 +83,12 @@ func Load(dir string) (*State, error) {
 	}
 	var st State
 	if err := json.Unmarshal(data, &st); err != nil {
-		return &State{}, fmt.Errorf("状态文件损坏，按空状态处理：%w", err)
+		return &State{}, fmt.Errorf("state file corrupt, treating as empty: %w", err)
 	}
 	return &st, nil
 }
 
-// Save 原子写入状态文件，权限 0600。多个进程并发写时按 last-write-wins（4.9）。
+// Save atomically writes the state file with mode 0600. Concurrent writers are last-write-wins (4.9).
 func (st *State) Save(dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -96,7 +100,7 @@ func (st *State) Save(dir string) error {
 	return atomicfile.Write(filepath.Join(dir, FileName), append(data, '\n'), 0o600)
 }
 
-// MarkShown 记下一个"只提示一次"的标记，返回这次是否是第一次。
+// MarkShown records a "show only once" flag and reports whether this is the first time.
 func (st *State) MarkShown(key string, now time.Time) (first bool) {
 	if _, ok := st.Shown[key]; ok {
 		return false
@@ -108,13 +112,13 @@ func (st *State) MarkShown(key string, now time.Time) (first bool) {
 	return true
 }
 
-// RDPNeedsConfirm 判断这条隧道的凭据下发是否需要（重新）确认。
+// RDPNeedsConfirm reports whether credential provisioning for this tunnel needs (re)confirmation.
 func (st *State) RDPNeedsConfirm(tunnelID, osUser string, groups []string) bool {
 	c, ok := st.RDPConfirmed[tunnelID]
 	return !ok || c.OSUser != osUser || !sameSet(c.Groups, groups)
 }
 
-// ConfirmRDP 记下用户的确认。
+// ConfirmRDP records the user's confirmation.
 func (st *State) ConfirmRDP(tunnelID, osUser string, groups []string) {
 	if st.RDPConfirmed == nil {
 		st.RDPConfirmed = map[string]RDPConfirmation{}

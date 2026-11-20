@@ -1,7 +1,7 @@
-// 生成 macOS app 图标 ui/macos/Resources/AppIcon.icns。
-// 用法：swift tools/gen-icon.swift ui/macos/Resources/AppIcon.icns   （PREVIEW=/tmp/icon.png 另存一张 1024 预览图）
-// 图案自己用 CoreGraphics 画（SF Symbols 的授权不允许用在 app 图标里）：
-// 深蓝圆角方块里一个隧道口，一条连线穿过隧道，右端是本地端口。
+// Generates the macOS app icon ui/macos/Resources/AppIcon.icns.
+// Usage: swift tools/gen-icon.swift ui/macos/Resources/AppIcon.icns   (PREVIEW=/tmp/icon.png also saves a 1024 preview)
+// The artwork is drawn with CoreGraphics (the SF Symbols license does not allow use in app icons):
+// a tunnel mouth in a dark blue rounded square, with a line running through the tunnel to a local port on the right.
 import AppKit
 
 func draw(_ px: Int) -> Data {
@@ -12,9 +12,9 @@ func draw(_ px: Int) -> Data {
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     let g = NSGraphicsContext.current!.cgContext
-    let u = s / 1024 // 按 1024 的网格设计
+    let u = s / 1024 // designed on a 1024 grid
 
-    // macOS 图标网格：824×824 的主体，四周留 100，圆角约 185。
+    // macOS icon grid: 824x824 body, 100 margin on each side, corner radius about 185.
     let body = CGRect(x: 100 * u, y: 100 * u, width: 824 * u, height: 824 * u)
     let shape = CGPath(roundedRect: body, cornerWidth: 185 * u, cornerHeight: 185 * u, transform: nil)
     g.saveGState()
@@ -29,7 +29,7 @@ func draw(_ px: Int) -> Data {
                         locations: [0, 1])!
     g.drawLinearGradient(bg, start: CGPoint(x: 0, y: body.maxY), end: CGPoint(x: 0, y: body.minY), options: [])
 
-    // 隧道口：两道直墙加半圆拱顶，下面一条地面线。
+    // Tunnel mouth: two straight walls with a semicircular arch and a ground line below.
     let cx = 430 * u, ground = 300 * u, wall = 200 * u, r = 200 * u
     let arch = CGMutablePath()
     arch.move(to: CGPoint(x: cx - r, y: ground))
@@ -44,7 +44,7 @@ func draw(_ px: Int) -> Data {
     g.move(to: CGPoint(x: 190 * u, y: ground)); g.addLine(to: CGPoint(x: 834 * u, y: ground))
     g.setLineWidth(30 * u); g.strokePath()
 
-    // 从隧道深处出来的连线，右端是本地端口。
+    // The line coming out of the tunnel, ending in the local port on the right.
     let y = 470 * u
     let amber = NSColor(srgbRed: 1, green: 0.74, blue: 0.24, alpha: 1).cgColor
     g.setStrokeColor(amber); g.setLineWidth(36 * u); g.setLineCap(.round)

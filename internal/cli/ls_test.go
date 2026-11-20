@@ -18,7 +18,7 @@ func TestTunnelRows(t *testing.T) {
 	dir := t.TempDir()
 	tunnels := cfg.Tunnels()
 
-	// 一个已经退出的进程的 pid，模拟主人已死的残留记录。
+	// The pid of a process that has already exited, simulating a stale record whose owner is dead.
 	dead := exec.Command(os.Args[0], "-test.run=^$")
 	dead.Run()
 
@@ -30,9 +30,9 @@ func TestTunnelRows(t *testing.T) {
 		t.Fatalf("%+v", rows)
 	}
 	if rows[0].Status != "connected" || rows[0].OwnerPID != os.Getpid() || rows[0].Kind != "ssh" {
-		t.Errorf("主人还活着应显示已连接：%+v", rows[0])
+		t.Errorf("a live owner should show connected: %+v", rows[0])
 	}
 	if rows[1].Status != "stale" || rows[1].Kind != "rdp" {
-		t.Errorf("主人已退出应显示残留记录：%+v", rows[1])
+		t.Errorf("an exited owner should show a stale record: %+v", rows[1])
 	}
 }

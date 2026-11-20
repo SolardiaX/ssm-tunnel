@@ -11,23 +11,24 @@ import (
 )
 
 const (
-	// ReuseWindow：推送过的公钥在实例上有效 60 秒，45 秒内的连接复用同一次推送，
-	// 留出 SSH 握手的时间，也避免触发频率限制（4.6）。
+	// ReuseWindow: a pushed key is valid on the instance for 60 seconds; connections within 45 seconds
+	// reuse the same push, leaving time for the SSH handshake and avoiding rate limits (4.6).
 	ReuseWindow = 45 * time.Second
-	// PushTimeout：推送在连接路径上，必须远小于 60 秒。挂住的推送会同时卡住连接、
-	// 让公钥在重试时已经过期、占着连接计数不放（4.6）。
+	// PushTimeout: the push is on the connection path and must be well under 60 seconds. A hung push
+	// stalls the connection, lets the key expire before a retry, and holds the connection count (4.6).
 	PushTimeout = 10 * time.Second
 )
 
-// API 是推送用到的接口。
+// API is the interface used for pushing.
 type API interface {
 	SendSSHPublicKey(ctx context.Context, in *ec2instanceconnect.SendSSHPublicKeyInput, opts ...func(*ec2instanceconnect.Options)) (*ec2instanceconnect.SendSSHPublicKeyOutput, error)
 }
 
-// KeySource 取得当前公钥并在推送期间保持它不变（app 管理的密钥用 Store.Use）。
+// KeySource obtains the current public key and keeps it unchanged during the push (Store.Use for the
+// app-managed key).
 type KeySource func(use func(*Key) error) error
 
-// Pusher 为一条隧道推送公钥。每条 SSH 隧道一个。
+// Pusher pushes the public key for a tunnel. There is one per SSH tunnel.
 type Pusher struct {
 	API    API
 	Target string
@@ -42,8 +43,9 @@ type Pusher struct {
 	lastErr  error
 }
 
-// Ensure 确保公钥在实例上处于有效期内：ReuseWindow 内推送过同一把公钥就直接返回。
-// 并发调用合并为一次推送。返回本次（或复用的）公钥指纹。
+// Ensure makes sure the public key is valid on the instance: if the same key was pushed within ReuseWindow
+// it returns immediately. Concurrent calls are coalesced into one push. It returns the fingerprint of the key
+// pushed (or reused).
 func (p *Pusher) Ensure(ctx context.Context) (fp string, err error) {
 	err = p.Source(func(key *Key) error {
 		fp, err = p.ensure(ctx, key)
@@ -67,7 +69,7 @@ func (p *Pusher) ensure(ctx context.Context, key *Key) (string, error) {
 			p.mu.Unlock()
 			select {
 			case <-wait:
-				continue // 另一方的推送结束了，重新判断
+				continue // the other push finished; re-check
 			case <-ctx.Done():
 				return "", ctx.Err()
 			}
@@ -101,22 +103,22 @@ func (p *Pusher) send(ctx context.Context, key *Key) error {
 		SSHPublicKey:   aws.String(key.Authorized),
 	})
 	if err != nil {
-		return fmt.Errorf("推送公钥到 %s（%s）失败：%w", p.Target, p.OSUser, err)
+		return fmt.Errorf("push public key to %s (%s): %w", p.Target, p.OSUser, err)
 	}
 	if !out.Success {
-		return fmt.Errorf("推送公钥到 %s（%s）失败：服务端返回 Success=false", p.Target, p.OSUser)
+		return fmt.Errorf("push public key to %s (%s): service returned Success=false", p.Target, p.OSUser)
 	}
 	return nil
 }
 
-// Invalidate 清掉复用记录，下一次连接一定重新推送（比如轮换之后）。
+// Invalidate clears the reuse record so the next connection always pushes again (e.g. after rotation).
 func (p *Pusher) Invalidate() {
 	p.mu.Lock()
 	p.lastAt, p.lastFP = time.Time{}, ""
 	p.mu.Unlock()
 }
 
-// LastError 返回最近一次推送的错误（成功则为 nil），菜单的"详情"里显示（4.4）。
+// LastError returns the error of the most recent push (nil on success), shown in the menu's "Details" (4.4).
 func (p *Pusher) LastError() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()

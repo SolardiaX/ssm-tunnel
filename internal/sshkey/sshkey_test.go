@@ -20,11 +20,11 @@ import (
 func TestEnsureAndRotate(t *testing.T) {
 	s := &Store{Dir: filepath.Join(t.TempDir(), "ssm-tunnel")}
 	if _, err := s.Load(); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("还没有密钥：%v", err)
+		t.Fatalf("expected no key yet: %v", err)
 	}
 	k1, created, err := s.Ensure("ssmt@test")
 	if err != nil || !created {
-		t.Fatalf("应生成新密钥：%v", err)
+		t.Fatalf("should generate a new key: %v", err)
 	}
 	if !strings.HasPrefix(k1.Authorized, "ssh-ed25519 ") || !strings.HasSuffix(k1.Authorized, " ssmt@test") || !strings.HasPrefix(k1.Fingerprint, "SHA256:") {
 		t.Fatalf("%+v", k1)
@@ -32,34 +32,34 @@ func TestEnsureAndRotate(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		for path, want := range map[string]os.FileMode{s.Dir: 0o700, s.privPath(): 0o600, s.pubPath(): 0o644} {
 			if fi, _ := os.Stat(path); fi.Mode().Perm() != want {
-				t.Errorf("%s 权限 %v，期望 %v", path, fi.Mode().Perm(), want)
+				t.Errorf("%s mode %v, want %v", path, fi.Mode().Perm(), want)
 			}
 		}
 	}
-	// 私钥能被 OpenSSH 工具读取，并且和公钥配对。
+	// The private key is readable by OpenSSH tools and matches the public key.
 	privPEM, _ := os.ReadFile(s.privPath())
 	signer, err := ssh.ParsePrivateKey(privPEM)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if ssh.FingerprintSHA256(signer.PublicKey()) != k1.Fingerprint {
-		t.Fatal("私钥和公钥不配对")
+		t.Fatal("private and public keys do not match")
 	}
 
 	k2, created, _ := s.Ensure("ssmt@test")
 	if created || k2.Fingerprint != k1.Fingerprint {
-		t.Fatal("已有密钥时不应重新生成")
+		t.Fatal("should not regenerate when a key exists")
 	}
 	k3, err := s.Rotate("ssmt@test")
 	if err != nil || k3.Fingerprint == k1.Fingerprint {
-		t.Fatalf("轮换应生成新密钥：%v", err)
+		t.Fatalf("rotation should generate a new key: %v", err)
 	}
 	if k, _ := s.Load(); k.Fingerprint != k3.Fingerprint {
-		t.Fatal("轮换后路径不变，读到的是新公钥")
+		t.Fatal("after rotation the path is unchanged and should yield the new public key")
 	}
 	entries, _ := os.ReadDir(s.Dir)
 	if len(entries) != 2 {
-		t.Fatalf("旧密钥不保留，也不残留临时文件：%v", entries)
+		t.Fatalf("old key should not be kept and no temp files should remain: %v", entries)
 	}
 }
 
@@ -67,10 +67,10 @@ func TestEnsureRefusesOrphanPrivateKey(t *testing.T) {
 	s := &Store{Dir: t.TempDir()}
 	os.WriteFile(s.privPath(), []byte("existing"), 0o600)
 	if _, _, err := s.Ensure(""); err == nil {
-		t.Fatal("只有私钥没有公钥时不应覆盖私钥")
+		t.Fatal("should not overwrite the private key when only it exists without a public key")
 	}
 	if b, _ := os.ReadFile(s.privPath()); string(b) != "existing" {
-		t.Fatal("私钥被覆盖了")
+		t.Fatal("private key was overwritten")
 	}
 }
 
@@ -86,7 +86,7 @@ func TestLoadUserKey(t *testing.T) {
 	}
 	os.WriteFile(path, []byte("not a key"), 0o644)
 	if _, _, err := LoadUserKey(path); err == nil {
-		t.Fatal("无效公钥应报错")
+		t.Fatal("invalid public key should fail")
 	}
 }
 
@@ -129,17 +129,17 @@ func TestPushReuseWindow(t *testing.T) {
 	*now = now.Add(30 * time.Second)
 	p.Ensure(ctx)
 	if api.calls.Load() != 1 {
-		t.Fatalf("45 秒内应复用，实际推送 %d 次", api.calls.Load())
+		t.Fatalf("should reuse within 45 seconds, got %d pushes", api.calls.Load())
 	}
 	*now = now.Add(20 * time.Second)
 	p.Ensure(ctx)
 	if api.calls.Load() != 2 {
-		t.Fatal("超过 45 秒应重新推送")
+		t.Fatal("should push again after 45 seconds")
 	}
 	k, _ := s.Rotate("t")
 	p.Ensure(ctx)
 	if api.calls.Load() != 3 || api.lastKey.Load() != k.Authorized {
-		t.Fatal("轮换后应立即推送新公钥，不复用旧的")
+		t.Fatal("should push the new key right after rotation, not reuse the old one")
 	}
 }
 
@@ -153,7 +153,7 @@ func TestPushConcurrentCoalesced(t *testing.T) {
 	}
 	wg.Wait()
 	if api.calls.Load() != 1 {
-		t.Fatalf("并发连接应合并为一次推送，实际 %d 次", api.calls.Load())
+		t.Fatalf("concurrent connections should coalesce into one push, got %d", api.calls.Load())
 	}
 }
 
@@ -161,10 +161,10 @@ func TestPushFailureAndTimeout(t *testing.T) {
 	api := &fakeEIC{fail: errors.New("AccessDenied")}
 	p, _, _ := newPusher(t, api)
 	if _, err := p.Ensure(context.Background()); err == nil || p.LastError() == nil {
-		t.Fatal("推送失败应返回错误")
+		t.Fatal("failed push should return an error")
 	}
 	if _, err := p.Ensure(context.Background()); err == nil || api.calls.Load() != 2 {
-		t.Fatal("失败不应被缓存成成功")
+		t.Fatal("a failure must not be cached as success")
 	}
 
 	slow := &fakeEIC{delay: time.Minute}
@@ -173,11 +173,11 @@ func TestPushFailureAndTimeout(t *testing.T) {
 	defer cancel()
 	begin := time.Now()
 	if _, err := p2.Ensure(ctx); err == nil || time.Since(begin) > 2*time.Second {
-		t.Fatal("挂住的推送必须按超时失败")
+		t.Fatal("a hung push must fail on timeout")
 	}
 }
 
-// 轮换要等正在进行的推送结束，推送也不会读到写了一半的新密钥。
+// Rotation waits for an in-flight push, and a push never reads a half-written new key.
 func TestRotateWaitsForPush(t *testing.T) {
 	api := &fakeEIC{delay: 200 * time.Millisecond}
 	p, s, _ := newPusher(t, api)
@@ -187,9 +187,9 @@ func TestRotateWaitsForPush(t *testing.T) {
 	begin := time.Now()
 	s.Rotate("t")
 	if time.Since(begin) < 100*time.Millisecond {
-		t.Fatal("轮换应等推送结束")
+		t.Fatal("rotation should wait for the push to finish")
 	}
 	if api.lastKey.Load() != before.Authorized {
-		t.Fatal("进行中的推送应使用轮换前的公钥")
+		t.Fatal("in-flight push should use the pre-rotation public key")
 	}
 }

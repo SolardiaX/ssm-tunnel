@@ -1,11 +1,13 @@
-// Package discovery 扫描 profile 下各 region 的实例并生成隧道配置（设计文档 4.3）。
+// Package discovery scans instances in each region of a profile and generates tunnel config (design doc 4.3).
 //
-// 数据来源：ssm:DescribeInstanceInformation + ec2:DescribeInstances（只保留 running / stopped）。
-// 取名规则、端口分配（跳过已用端口和 3389）、agent < 3.0.222 标记都在这里。
-// 每个 SDK 调用都显式带 region，不依赖默认 region（见第 6 节实测）。
-// Name 标签只用于显示，绝不参与命令拼接或实例匹配。
+// Data sources: ssm:DescribeInstanceInformation + ec2:DescribeInstances (running / stopped only).
+// Naming rules, port allocation (skipping ports in use and 3389), and flagging agents < 3.0.222 live here.
+// Every SDK call passes the region explicitly and never relies on a default region (see section 6).
+// The Name tag is for display only and never used to build commands or match instances.
 //
-// 写入规则：只追加新实例；"新"按实例 ID 在整个配置里判断，不分 profile——
-// 同一账号的多个 profile 各扫一遍时，同一台实例只写一次，确认框里标"已在 <profile>/<name> 中"。
-// 这一步同时给出"配置里有、但实例已不存在"的列表，供 hostkey forget --stale 使用（4.6）。
+// Write rules: only new instances are appended. "New" is decided by instance ID across the whole config,
+// not per profile: when several profiles of the same account are scanned, an instance is written once,
+// and the confirmation dialog marks it "already in <profile>/<name>".
+// This step also yields the list of instances that are in the config but no longer exist,
+// for hostkey forget --stale (4.6).
 package discovery

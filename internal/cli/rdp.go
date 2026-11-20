@@ -15,7 +15,7 @@ import (
 
 func cmdRDP(args []string) (int, error) {
 	if len(args) < 2 || args[0] != "forget" {
-		return ExitUsage, errors.New("用法：ssmt rdp forget <name> [--yes]")
+		return ExitUsage, errors.New("usage: ssmt rdp forget <name> [--yes]")
 	}
 	name, yes := "", false
 	for _, a := range args[1:] {
@@ -25,7 +25,7 @@ func cmdRDP(args []string) (int, error) {
 		case name == "" && !strings.HasPrefix(a, "-"):
 			name = a
 		default:
-			return ExitUsage, fmt.Errorf("无法识别的参数 %q", a)
+			return ExitUsage, fmt.Errorf("unrecognized argument %q", a)
 		}
 	}
 	cfg, err := loadConfig()
@@ -34,7 +34,7 @@ func cmdRDP(args []string) (int, error) {
 	}
 	t, ok := cfg.TunnelByName(name)
 	if !ok {
-		return ExitUsage, fmt.Errorf("配置里没有名为 %q 的隧道", name)
+		return ExitUsage, fmt.Errorf("no tunnel named %q in the config", name)
 	}
 	stateDir, err := paths.StateDir()
 	if err != nil {
@@ -51,24 +51,24 @@ func cmdRDP(args []string) (int, error) {
 	}
 	users, err := rdp.List(ctx, run)
 	if err != nil {
-		return exitFor(tunnel.Classify(err)), fmt.Errorf("列出实例上的 ssmt- 账号失败：%w", err)
+		return exitFor(tunnel.Classify(err)), fmt.Errorf("list ssmt- accounts on the instance: %w", err)
 	}
 	if len(users) == 0 {
-		fmt.Printf("%s 上没有 ssmt- 账号\n", t.Target)
+		fmt.Printf("No ssmt- accounts on %s\n", t.Target)
 		return ExitOK, nil
 	}
-	fmt.Printf("将删除 %s 上的以下账号（只删 ssmt- 前缀的账号）：\n", t.Target)
+	fmt.Printf("The following accounts on %s will be deleted (only accounts with the ssmt- prefix):\n", t.Target)
 	for _, u := range users {
 		fmt.Println("  " + u)
 	}
-	// 删除账号是破坏性操作，每次都要确认（4.11）。
+	// Deleting accounts is destructive; always ask for confirmation (4.11).
 	if !yes {
-		ok, err := confirm("确认删除？[y/N] ")
+		ok, err := confirm("Delete? [y/N] ")
 		if err != nil {
 			return ExitUsage, err
 		}
 		if !ok {
-			fmt.Println("已取消")
+			fmt.Println("Cancelled")
 			return ExitOK, nil
 		}
 	}
@@ -76,7 +76,7 @@ func cmdRDP(args []string) (int, error) {
 	if err != nil {
 		return ExitSession, err
 	}
-	fmt.Printf("已删除 %d 个账号\n", len(deleted))
+	fmt.Printf("Deleted %d accounts\n", len(deleted))
 	st, _ := state.Load(stateDir)
 	delete(st.RDPConfirmed, t.ID().String())
 	st.Save(stateDir)

@@ -30,8 +30,8 @@ func TestRefusedIsImmediatelyDead(t *testing.T) {
 	port, stop := listen(t, func(c net.Conn) { c.Close() })
 	stop()
 	p := &Prober{PluginPort: func() int { return port }}
-	if r := p.Check(context.Background()); !r.Dead || !strings.Contains(r.Reason, "拒绝连接") {
-		t.Fatalf("端口拒绝连接是确证，不用等：%+v", r)
+	if r := p.Check(context.Background()); !r.Dead || !strings.Contains(r.Reason, "refused the connection") {
+		t.Fatalf("a refused port is conclusive, no need to wait: %+v", r)
 	}
 }
 
@@ -41,26 +41,26 @@ func TestEndToEndNeedsThreeMisses(t *testing.T) {
 	fail := true
 	p := &Prober{PluginPort: func() int { return port }, EndToEnd: func(context.Context, int) error {
 		if fail {
-			return errors.New("超时")
+			return errors.New("timeout")
 		}
 		return nil
 	}}
 	ctx := context.Background()
 	for i := 1; i < MissesToDead; i++ {
 		if r := p.Check(ctx); r.Dead {
-			t.Fatalf("第 %d 次失败不应判死：%+v", i, r)
+			t.Fatalf("failure %d should not be judged dead: %+v", i, r)
 		}
 	}
 	fail = false
-	if r := p.Check(ctx); r.Dead || r.Reason != "端到端正常" {
-		t.Fatalf("成功要清零并给出原因：%+v", r)
+	if r := p.Check(ctx); r.Dead || r.Reason != "end to end OK" {
+		t.Fatalf("success should reset the count and give a reason: %+v", r)
 	}
 	fail = true
 	for i := 1; i < MissesToDead; i++ {
 		p.Check(ctx)
 	}
 	if r := p.Check(ctx); !r.Dead {
-		t.Fatalf("连续 %d 次才判死：%+v", MissesToDead, r)
+		t.Fatalf("dead only after %d consecutive misses: %+v", MissesToDead, r)
 	}
 }
 
@@ -87,9 +87,9 @@ func TestSSHBanner(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := SSHBanner(ctx, other); err == nil {
-		t.Fatal("不是 SSH 横幅应失败")
+		t.Fatal("a non-SSH banner should fail")
 	}
 	if err := SSHBanner(ctx, silent); err == nil {
-		t.Fatal("没有横幅要按超时失败")
+		t.Fatal("no banner should fail with a timeout")
 	}
 }

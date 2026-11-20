@@ -12,7 +12,7 @@ import (
 	"ssm-tunnel/internal/paths"
 )
 
-// configOptions 返回配置校验用的外部信息：profile 是否存在于 ~/.aws/config 且可用。
+// configOptions returns the external information used for config validation: whether each profile exists in ~/.aws/config and is usable.
 func configOptions() config.Options {
 	opts := config.Options{}
 	if files, err := auth.DefaultFiles(); err == nil {
@@ -33,7 +33,7 @@ func loadConfig() (*config.Config, error) {
 	}
 	cfg, err := config.Load(path, configOptions())
 	if err != nil {
-		return nil, fmt.Errorf("%s：\n%w", path, err)
+		return nil, fmt.Errorf("%s:\n%w", path, err)
 	}
 	return cfg, nil
 }
@@ -48,11 +48,11 @@ func cmdInfo(args []string) (int, error) {
 		case name == "" && len(a) > 0 && a[0] != '-':
 			name = a
 		default:
-			return ExitUsage, fmt.Errorf("无法识别的参数 %q", a)
+			return ExitUsage, fmt.Errorf("unrecognized argument %q", a)
 		}
 	}
 	if name == "" {
-		return ExitUsage, errors.New("用法：ssmt info <name> [--json]")
+		return ExitUsage, errors.New("usage: ssmt info <name> [--json]")
 	}
 	cfg, err := loadConfig()
 	if err != nil {
@@ -60,20 +60,20 @@ func cmdInfo(args []string) (int, error) {
 	}
 	t, ok := cfg.TunnelByName(name)
 	if !ok {
-		return ExitUsage, fmt.Errorf("配置里没有名为 %q 的隧道", name)
+		return ExitUsage, fmt.Errorf("no tunnel named %q in the config", name)
 	}
 
 	rdpUser := ""
 	if t.RDP != nil {
 		rdpUser = t.RDP.OSUser
 		if rdpUser == "" {
-			// TODO: auth 包完成后按 sts:GetCallerIdentity 派生（4.11）。
-			rdpUser = "<连接时按 AWS 身份派生>"
+			// TODO: derive from sts:GetCallerIdentity once the auth package is done (4.11).
+			rdpUser = "<derived from the AWS identity when connecting>"
 		}
 	}
 	info := connectinfo.Build(t, rdpUser)
 	for _, w := range info.Warnings {
-		fmt.Fprintln(os.Stderr, "注意：", w)
+		fmt.Fprintln(os.Stderr, "note:", w)
 	}
 	if asJSON {
 		enc := json.NewEncoder(os.Stdout)

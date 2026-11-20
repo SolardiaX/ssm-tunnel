@@ -14,13 +14,13 @@ var kindLabel = map[auth.Kind]string{
 	auth.KindSSO:        "SSO",
 	auth.KindProcess:    "credential_process",
 	auth.KindAssumeRole: "AssumeRole",
-	auth.KindStatic:     "静态密钥",
-	auth.KindUnknown:    "未知",
+	auth.KindStatic:     "static keys",
+	auth.KindUnknown:    "unknown",
 }
 
 func cmdLogin(args []string) (int, error) {
 	if len(args) > 1 {
-		return ExitUsage, errors.New("用法：ssmt login [<profile>]")
+		return ExitUsage, errors.New("usage: ssmt login [<profile>]")
 	}
 	files, err := auth.DefaultFiles()
 	if err != nil {
@@ -28,18 +28,18 @@ func cmdLogin(args []string) (int, error) {
 	}
 	profiles, err := auth.LoadProfiles(files)
 	if err != nil {
-		return ExitUsage, fmt.Errorf("读取 %s：%w", files.Config, err)
+		return ExitUsage, fmt.Errorf("read %s: %w", files.Config, err)
 	}
 	if len(args) == 0 {
 		if len(profiles) == 0 {
-			fmt.Printf("%s 里没有 profile\n", files.Config)
+			fmt.Printf("No profiles in %s\n", files.Config)
 			return ExitOK, nil
 		}
-		// 不可用的也列出来并写明原因，不要隐藏（4.2）。
+		// List unusable profiles too, with the reason; do not hide them (4.2).
 		for _, p := range profiles {
 			mark, note := "✓", kindLabel[p.Kind]
 			if !p.Allowed {
-				mark, note = "✗", note+"：不可用，"+p.Reason
+				mark, note = "✗", note+": unusable, "+p.Reason
 			}
 			fmt.Printf("  %s %-24s %s\n", mark, p.Name, note)
 		}
@@ -48,16 +48,16 @@ func cmdLogin(args []string) (int, error) {
 
 	p, ok := auth.Find(profiles, args[0])
 	if !ok {
-		return ExitUsage, fmt.Errorf("%s 里没有 profile %q", files.Config, args[0])
+		return ExitUsage, fmt.Errorf("no profile %q in %s", args[0], files.Config)
 	}
 	if !p.Allowed {
-		return ExitCredentials, fmt.Errorf("profile %q 不可用：%s", p.Name, p.Reason)
+		return ExitCredentials, fmt.Errorf("profile %q is unusable: %s", p.Name, p.Reason)
 	}
 
 	ctx := context.Background()
 	id, err := auth.CheckIdentity(ctx, p)
 	if err != nil && p.Kind == auth.KindSSO && !errors.Is(err, auth.ErrEnvCredentials) {
-		fmt.Printf("%s 的 SSO 会话无效，打开浏览器授权……\n", p.Name)
+		fmt.Printf("The SSO session for %s is not valid; opening the browser to authorize...\n", p.Name)
 		if lerr := auth.SSOLogin(ctx, p, os.Stdout); lerr != nil {
 			return ExitCredentials, lerr
 		}
@@ -66,12 +66,12 @@ func cmdLogin(args []string) (int, error) {
 	if err != nil {
 		hint := ""
 		if p.Kind == auth.KindProcess {
-			hint = "\n（credential_process 失败：请按该凭证工具的方式重新认证后再试）"
+			hint = "\n(credential_process failed: re-authenticate the way that credential tool requires, then try again)"
 		}
-		return ExitCredentials, fmt.Errorf("%s 登录失败：%w%s", p.Name, err, hint)
+		return ExitCredentials, fmt.Errorf("%s sign-in failed: %w%s", p.Name, err, hint)
 	}
 	rememberLogin(p.Name, true)
-	line := fmt.Sprintf("✓ %s (%s) 已登录", p.Name, id.Account)
+	line := fmt.Sprintf("✓ %s (%s) signed in", p.Name, id.Account)
 	if s := id.ExpiresIn(time.Now()); s != "" {
 		line += " · " + s
 	}

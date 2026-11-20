@@ -1,5 +1,5 @@
-// Package connectinfo 生成连接信息（设计文档 4.10.1），供 `ssmt info` 和 tunnel.info 使用。
+// Package connectinfo builds connection info (design doc 4.10.1) for `ssmt info` and tunnel.info.
 //
-// 复制的命令必须带 -o HashKnownHosts=no。对外展示的地址统一用 127.0.0.1。
-// 返回值里永远不含 RDP 密码。
+// Copied commands must include -o HashKnownHosts=no. The address shown is always 127.0.0.1.
+// The result never contains the RDP password.
 package connectinfo

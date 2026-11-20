@@ -9,18 +9,19 @@ import (
 	"time"
 )
 
-// FileName 是旁置锁文件的名字，放在状态目录下（paths.StateDir）。
+// FileName is the name of the sidecar lock file in the state directory (paths.StateDir).
 const FileName = "state.lock"
 
-// pollInterval 是锁被占用时重试的间隔。
+// pollInterval is the retry interval while the lock is held by someone else.
 var pollInterval = 50 * time.Millisecond
 
-// Lock 是一把已持有的锁。
+// Lock is a held lock.
 type Lock struct {
 	f *os.File
 }
 
-// TryAcquire 尝试立即获取 path 上的排他锁。锁被别人持有时返回 (nil, false, nil)。
+// TryAcquire tries to take the exclusive lock on path immediately. It returns (nil, false, nil) if
+// someone else holds it.
 func TryAcquire(path string) (*Lock, bool, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, false, err
@@ -35,9 +36,9 @@ func TryAcquire(path string) (*Lock, bool, error) {
 			f.Close()
 			return nil, false, err
 		}
-		// 拿到锁之后，确认锁住的 inode 仍然是 path 当前指向的那个。
-		// 否则（锁文件在我们 open 和 lock 之间被删除或替换）锁在一个孤儿 inode 上，
-		// 另一个进程会在新文件上同样拿到锁，互斥静默失效。
+		// After locking, confirm the locked inode is still the one path points to.
+		// Otherwise (the lock file was deleted or replaced between our open and lock) we hold a lock on an
+		// orphaned inode, another process can lock the new file too, and mutual exclusion silently breaks.
 		if same, err := samePath(f, path); err != nil {
 			f.Close()
 			return nil, false, err
@@ -46,10 +47,10 @@ func TryAcquire(path string) (*Lock, bool, error) {
 		}
 		f.Close()
 	}
-	return nil, false, fmt.Errorf("锁文件 %s 被反复替换，无法加锁", path)
+	return nil, false, fmt.Errorf("lock file %s keeps being replaced, cannot lock", path)
 }
 
-// Acquire 阻塞直到获取锁，或 ctx 结束。
+// Acquire blocks until the lock is acquired or ctx is done.
 func Acquire(ctx context.Context, path string) (*Lock, error) {
 	for {
 		l, ok, err := TryAcquire(path)
@@ -61,18 +62,19 @@ func Acquire(ctx context.Context, path string) (*Lock, error) {
 		}
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("等待共享状态锁 %s：%w", path, ctx.Err())
+			return nil, fmt.Errorf("waiting for shared state lock %s: %w", path, ctx.Err())
 		case <-time.After(pollInterval):
 		}
 	}
 }
 
-// Release 释放锁。锁文件本身不删除：删除会让并发的加锁方锁在不同的 inode 上。
+// Release releases the lock. The lock file itself is not deleted: deleting it would let concurrent
+// lockers lock different inodes.
 func (l *Lock) Release() error {
 	if l == nil || l.f == nil {
-		return errors.New("锁未持有")
+		return errors.New("lock not held")
 	}
-	err := l.f.Close() // 关闭文件即释放 flock / LockFileEx
+	err := l.f.Close() // closing the file releases flock / LockFileEx
 	l.f = nil
 	return err
 }
