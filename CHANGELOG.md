@@ -1,3 +1,9 @@
+## v0.3.0 (2026-11-20)
+
+### Feat
+
+- **auth**: sign in to SSO natively, without the AWS CLI
+
 ## v0.2.0 (2026-11-20)
 
 ### Feat
