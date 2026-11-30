@@ -95,7 +95,7 @@ func TestRDP(t *testing.T) {
 
 func TestPlainTCP(t *testing.T) {
 	info := Build(tunnel(t, "db"), "")
-	if info.Kind != "tcp" || value(info, "address") != "127.0.0.1:23005" {
+	if info.Kind != "tcp" || value(info, "address") != "127.0.0.1:23005" || value(info, "remote_port") != "5432" {
 		t.Fatalf("%+v", info)
 	}
 }

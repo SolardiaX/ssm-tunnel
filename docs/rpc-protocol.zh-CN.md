@@ -105,6 +105,7 @@
   "state": "connected",       // disconnected · connecting · connected · retrying · idle · server_idle · error · no_access
   "active": 2,                // 当前连接数
   "localPort": 23001,
+  "remotePort": 22,           // 实例上的端口
   "pluginPort": 62195,
   "reason": "idle",           // 结束或重试的原因代码：idle · user_stop · shutdown · server_idle · credentials · target_not_connected · throttled · access_denied · port_in_use · plugin_died。界面显示 Msg "reason.<代码>"
   "lastError": {"key":"error","args":{"error":"…"}},   // Msg；只有算错误的原因才有

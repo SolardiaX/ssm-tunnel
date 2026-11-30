@@ -47,6 +47,8 @@ struct TunnelStatus: Decodable {
     var state: String
     var active: Int
     var localPort: Int
+    /// The port on the instance. Optional so an older core without the field still decodes.
+    var remotePort: Int?
     var pluginPort: Int?
     /// Why the last session ended: a stable code such as "idle" or "credentials" (UI key "reason.<code>").
     var reason: String?

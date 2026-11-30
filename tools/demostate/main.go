@@ -67,7 +67,7 @@ func demo(now time.Time) obj {
 	infos := obj{}
 	for _, t := range tunnels {
 		id := fmt.Sprintf("%s/%s/%s:%d", t.profile, t.region, t.instance, t.remote)
-		s := obj{"id": id, "name": t.name, "state": t.state, "active": t.active, "localPort": t.local, "instance": instance(nil)}
+		s := obj{"id": id, "name": t.name, "state": t.state, "active": t.active, "localPort": t.local, "remotePort": t.remote, "instance": instance(nil)}
 		for k, v := range t.extra {
 			s[k] = v
 		}

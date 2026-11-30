@@ -67,6 +67,8 @@ func Build(t *config.Tunnel, rdpUser string) *Info {
 			{Key: "host", Label: "Host", Value: Host},
 			{Key: "port", Label: "Port", Value: port},
 			{Key: "address", Label: "Address", Value: Host + ":" + port},
+			// The instance-side port: for a plain TCP tunnel it is not implied by the kind, unlike SSH (22) or RDP (3389).
+			{Key: "remote_port", Label: "Remote port", Value: strconv.Itoa(t.RemotePort)},
 		}
 	}
 	return info

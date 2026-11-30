@@ -85,7 +85,7 @@ func (e *NeedsForce) Message() msg.M { return e.Msg }
 // non-retryable reason, or ctx is cancelled (ReasonUserStop).
 func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel, opts ConnectOptions, h Hooks) (tunnel.Reason, error) {
 	tid := t.ID().String()
-	status := TunnelStatus{ID: tid, Name: t.Name, LocalPort: t.LocalPort, State: "connecting"}
+	status := TunnelStatus{ID: tid, Name: t.Name, LocalPort: t.LocalPort, RemotePort: t.RemotePort, State: "connecting"}
 	var statusMu sync.Mutex
 	publish := func(mut func(*TunnelStatus)) {
 		statusMu.Lock()

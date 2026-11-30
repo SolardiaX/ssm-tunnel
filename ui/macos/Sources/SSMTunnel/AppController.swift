@@ -538,6 +538,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             (status, UI.small, shown.color),
         ], tabs: tabs)
         var tip = [infos[t.id]?.target, UI.regionLabel(region)].compactMap { $0 }.joined(separator: " · ")
+        // Which local port maps to which port on the instance: several tunnels can share one instance (22, 8080, ...).
+        if let rp = t.remotePort { tip += "\n" + L("tunnel.tip_mapping", ["local": "127.0.0.1:\(t.localPort)", "remote": rp]) }
         tip += "\n" + L(["connected", "connecting", "retrying"].contains(t.state) ? "tunnel.tip_option_disconnect" : "tunnel.tip_option_connect")
         if t.instance?.oldAgent == true { tip += "\n① " + L("tunnel.old_agent") }
         if let err = t.lastError { tip += "\n" + err.full }

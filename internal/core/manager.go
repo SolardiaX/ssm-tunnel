@@ -420,12 +420,12 @@ func (m *Manager) Snapshot() Snapshot {
 		tid := t.ID().String()
 		s, ok := status[tid]
 		if !ok {
-			s = TunnelStatus{ID: tid, Name: t.Name, LocalPort: t.LocalPort, State: "disconnected"}
+			s = TunnelStatus{ID: tid, Name: t.Name, LocalPort: t.LocalPort, RemotePort: t.RemotePort, State: "disconnected"}
 			if _, denied := st.AccessDenied["start-session/"+tid]; denied {
 				s.State = "no_access"
 			}
 		}
-		s.Name, s.LocalPort = t.Name, t.LocalPort
+		s.Name, s.LocalPort, s.RemotePort = t.Name, t.LocalPort, t.RemotePort
 		if info, ok := instances[tid]; ok {
 			s.Instance = &info
 		}

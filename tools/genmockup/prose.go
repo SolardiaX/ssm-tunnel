@@ -16,7 +16,7 @@ type prose struct {
 	HAccounts, LAccounts string
 	Acases               map[string]string // account row cases (section 4)
 
-	HSub, SAccount, SRdp, SRdpOwn, SGone, SSsh, SSshNone, SSettings, SOther, SProblems string
+	HSub, SAccount, SRdp, SRdpOwn, SGone, STCP, SSsh, SSshNone, SSettings, SOther, SProblems string
 
 	HStates2, SStarting, SFailed, SDown, SNew string
 
@@ -80,6 +80,7 @@ var proseByLang = map[string]prose{
 		SRdp:      "RDP tunnel: Copy RDP Password appears only while credentials are ready",
 		SRdpOwn:   "RDP tunnel without provisioning: the remark is a header row",
 		SGone:     "Tunnel whose instance no longer exists",
+		STCP:      "Plain TCP tunnel (e.g. HTTP on 8080): Connection Info includes the remote port",
 		SSsh:      "SSH",
 		SSshNone:  "SSH, before the key exists",
 		SSettings: "Settings ▸ Language",
@@ -156,6 +157,7 @@ var proseByLang = map[string]prose{
 		SRdp:      "RDP 隧道：凭据就绪时才有\"复制 RDP 密码\"",
 		SRdpOwn:   "没开凭据下发的 RDP 隧道：说明是一行小标题",
 		SGone:     "实例已不存在的隧道",
+		STCP:      "普通 TCP 隧道（如 8080 上的 HTTP）：连接信息里带远程端口",
 		SSsh:      "SSH",
 		SSshNone:  "SSH，密钥还没生成时",
 		SSettings: "设置 ▸ 语言",

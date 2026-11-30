@@ -98,14 +98,17 @@ func (p *page) info(t *tunnel) connInfo {
 	port := itoa(t.port)
 	items := []infoItem{{"host", "127.0.0.1", nil}, {"port", port, nil}}
 	var remark *msg
-	if t.kind == "rdp" {
+	switch t.kind {
+	case "tcp":
+		items = append(items, infoItem{"address", "127.0.0.1:" + port, nil}, infoItem{"remote_port", itoa(t.rport), nil})
+	case "rdp":
 		items = append(items, infoItem{"address", "127.0.0.1:" + port, nil})
 		if !t.noProvision {
 			items = append(items, infoItem{"rdp_user", t.user, newMsg("info.note.rdp_user")})
 		} else {
 			remark = newMsg("info.remark.own_accounts")
 		}
-	} else {
+	default:
 		o := "-i ~/.ssh/ssm-tunnel/id_ed25519 -o HostKeyAlias=" + t.target + " -o HashKnownHosts=no"
 		dest := t.user + "@127.0.0.1"
 		items = append(items,
@@ -279,6 +282,7 @@ func (p *page) tunnelItem(t *tunnel, tb []int, hl bool, sid string) item {
 	}
 	cols := []col{{t.name, "bold", pick(dim, "ter", "label")}, {port, "mono", "label"}, {status, "small", color}}
 	tip := t.target + " · " + p.regionLabel(regionFor(t.id))
+	tip += "\n" + p.L("tunnel.tip_mapping", "local", "127.0.0.1:"+itoa(t.port), "remote", t.remote())
 	tip += "\n" + p.L(pick(t.running(), "tunnel.tip_option_disconnect", "tunnel.tip_option_connect"))
 	if old {
 		tip += "\n① " + p.L("tunnel.old_agent")

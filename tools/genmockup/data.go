@@ -50,6 +50,7 @@ type tunnel struct {
 	id, name, state string
 	port, active    int
 	kind, user      string
+	rport           int // remote port; only set for plain TCP tunnels (SSH is 22, RDP 3389)
 	target          string
 	rdpReady        bool
 	noProvision     bool // RDP tunnel without rdpProvision
@@ -69,9 +70,22 @@ func tun(t tunnel) *tunnel {
 	if t.user == "" {
 		t.user = "ec2-user"
 	}
-	last := t.id[len(t.id)-1:]
-	t.target = "i-0123456789abcdef" + string("0123456789ab"[strings.Index("123456789aw", last)])
+	if t.target == "" {
+		last := t.id[len(t.id)-1:]
+		t.target = "i-0123456789abcdef" + string("0123456789ab"[strings.Index("123456789aw", last)])
+	}
 	return &t
+}
+
+// remote is the port on the instance (TunnelStatus.remotePort).
+func (t *tunnel) remote() int {
+	switch t.kind {
+	case "ssh":
+		return 22
+	case "rdp":
+		return 3389
+	}
+	return t.rport
 }
 
 func (t *tunnel) running() bool {
@@ -101,14 +115,17 @@ var (
 		tun(tunnel{id: "ta", name: "old-box", port: 23103, instance: &instance{gone: true}}),
 		// A Windows tunnel without RDP provisioning (shown only in the submenu gallery, not in the menu).
 		tun(tunnel{id: "tw", name: "win-ops", port: 23002, kind: "rdp", user: "Administrator", noProvision: true, instance: online()}),
+		// A plain TCP tunnel to web-1's instance (an HTTP service on 8080; shown only in the submenu gallery).
+		tun(tunnel{id: "th", name: "web-1-http", state: "connected", port: 23010, active: 1, kind: "tcp", rport: 8080,
+			target: "i-0123456789abcdef0", instance: online()}),
 	}
 	groups = []group{
 		{"dev", "ap-northeast-1", []string{"t1", "t2", "t3", "t4"}},
 		{"dev", "us-west-2", []string{"t5", "t6", "t7"}},
 		{"prod", "ap-northeast-1", []string{"t8", "t9", "ta"}},
 	}
-	regionOf  = map[string]string{"tw": "ap-northeast-1"}
-	profileOf = map[string]string{"tw": "dev"}
+	regionOf  = map[string]string{"tw": "ap-northeast-1", "th": "ap-northeast-1"}
+	profileOf = map[string]string{"tw": "dev", "th": "dev"}
 	byID      = map[string]*tunnel{}
 	byName    = map[string]*tunnel{}
 )

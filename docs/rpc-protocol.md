@@ -105,6 +105,7 @@ Requests (core → UI, reply required):
   "state": "connected",       // disconnected · connecting · connected · retrying · idle · server_idle · error · no_access
   "active": 2,                // current number of connections
   "localPort": 23001,
+  "remotePort": 22,           // the port on the instance
   "pluginPort": 62195,
   "reason": "idle",           // why the session ended or is retrying, as a code: idle · user_stop · shutdown · server_idle · credentials · target_not_connected · throttled · access_denied · port_in_use · plugin_died. The UI shows Msg "reason.<code>"
   "lastError": {"key":"error","args":{"error":"…"}},   // Msg; set only for reasons that count as errors

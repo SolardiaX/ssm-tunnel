@@ -81,6 +81,7 @@
 "tunnel.rdp_ready" = "RDP 凭据已就绪";
 "tunnel.tip_option_connect" = "按住 ⌥ 可以直接连接";
 "tunnel.tip_option_disconnect" = "按住 ⌥ 可以直接断开";
+"tunnel.tip_mapping" = "{local} → 实例端口 {remote}";
 "tunnel.old_agent" = "SSM Agent 低于 3.0.222，同时只支持一条连接";
 "tunnel.gone_tip" = "可以在配置里删掉这条隧道";
 "tunnel.details" = "详情…";
@@ -109,6 +110,7 @@
 "info.ssh_command" = "SSH 命令";
 "info.scp_command" = "scp 命令";
 "info.rdp_user" = "RDP 用户名";
+"info.remote_port" = "远程端口";
 "info.copy_ssh_command" = "复制 SSH 命令";
 "info.copy_scp_command" = "复制 scp 命令";
 "info.click_to_copy" = "点击复制";

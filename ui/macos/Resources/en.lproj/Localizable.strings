@@ -81,6 +81,7 @@
 "tunnel.rdp_ready" = "RDP credentials ready";
 "tunnel.tip_option_connect" = "Hold ⌥ to connect directly";
 "tunnel.tip_option_disconnect" = "Hold ⌥ to disconnect directly";
+"tunnel.tip_mapping" = "{local} → instance port {remote}";
 "tunnel.old_agent" = "SSM Agent older than 3.0.222: one connection at a time";
 "tunnel.gone_tip" = "You can delete this tunnel from the config";
 "tunnel.details" = "Details…";
@@ -109,6 +110,7 @@
 "info.ssh_command" = "SSH command";
 "info.scp_command" = "scp command";
 "info.rdp_user" = "RDP user";
+"info.remote_port" = "Remote port";
 "info.copy_ssh_command" = "Copy SSH Command";
 "info.copy_scp_command" = "Copy scp Command";
 "info.click_to_copy" = "Click to copy";

@@ -326,6 +326,8 @@ func (p *page) sSubmenus() string {
 	winOwn := byID["tw"]
 	own := p.cascade(p.tunnelMenu(winOwn, true), []sub{{"info", p.infoMenu(p.info(winOwn))}}, false, "", "")
 	gone := p.cascade(p.tunnelMenu(byName["old-box"], false), nil, false, "", "")
+	tcpT := byID["th"]
+	tcp := p.cascade(p.tunnelMenu(tcpT, true), []sub{{"info", p.infoMenu(p.info(tcpT))}}, false, "", "")
 	ssh := p.cascade(tail(p.mainMenu(withHL(defaultMenu(), "ssh")), 8), []sub{{"ssh", p.sshMenu(true)}}, false, "top", "")
 	sshNone := p.cascade(p.sshMenu(false), nil, false, "", "")
 	settings := p.cascade(tail(p.mainMenu(withHL(defaultMenu(), "settings")), 8),
@@ -337,6 +339,7 @@ func (p *page) sSubmenus() string {
 	return row(fig(esc(pr.SAccount), acctIdle), fig("", acctBusy)) +
 		row(fig(esc(pr.SRdp), rdp)) +
 		row(fig(esc(pr.SRdpOwn), own), fig(esc(pr.SGone), gone)) +
+		row(fig(esc(pr.STCP), tcp)) +
 		row(fig(esc(pr.SSsh), ssh), fig(esc(pr.SSshNone), sshNone)) +
 		row(fig(esc(pr.SSettings), settings)) +
 		row(fig(esc(pr.SOther), other), fig(esc(pr.SProblems), probs))

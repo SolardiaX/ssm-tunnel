@@ -47,6 +47,7 @@ type TunnelStatus struct {
 	State      string `json:"state"` // disconnected / connecting / connected / retrying / idle / server_idle / error / no_access
 	Active     int    `json:"active"`
 	LocalPort  int    `json:"localPort"`
+	RemotePort int    `json:"remotePort"`
 	PluginPort int    `json:"pluginPort,omitempty"`
 	// Reason is the stable code of why the last session ended ("idle", "credentials", ...; see tunnel.Reason.Code).
 	Reason    string `json:"reason,omitempty"`
