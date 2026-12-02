@@ -119,7 +119,7 @@ func TestEnsureRunning(t *testing.T) {
 	f := &startFake{states: []string{"stopped"}}
 	_, r, err := ensureRunning(context.Background(), f, f, testID, false, noop, tell, publish)
 	var ns *NeedsStart
-	if !errors.As(err, &ns) || r != tunnel.ReasonTargetNotConnected || f.started != 0 {
+	if !errors.As(err, &ns) || r != tunnel.ReasonNone || f.started != 0 {
 		t.Fatalf("stopped: r=%v err=%v started=%d", r, err, f.started)
 	}
 
@@ -138,7 +138,7 @@ func TestEnsureRunning(t *testing.T) {
 	// Start denied: its own message, and not ReasonAccessDenied (that would mark StartSession as denied).
 	f = &startFake{states: []string{"stopped"}, startErr: &smithy.GenericAPIError{Code: "UnauthorizedOperation"}}
 	_, r, err = ensureRunning(context.Background(), f, f, testID, true, noop, tell, publish)
-	if msg.From(err).Key != "instance.start_denied" || r == tunnel.ReasonAccessDenied {
+	if msg.From(err).Key != "instance.start_denied" || r != tunnel.ReasonStartFailed {
 		t.Fatalf("start denied: r=%v err=%v", r, err)
 	}
 	if len(starting) < 2 || !starting[0] || starting[len(starting)-1] {
@@ -207,5 +207,37 @@ func TestPower(t *testing.T) {
 	f = &startFake{states: []string{"terminated"}}
 	if _, err := power(f).Start(ctx); msg.From(err).Key != "instance.gone" {
 		t.Fatalf("start a terminated instance: %v", err)
+	}
+}
+
+func TestStartErrMessages(t *testing.T) {
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{&smithy.GenericAPIError{Code: "InsufficientInstanceCapacity", Message: "Insufficient capacity."}, "instance.start_no_capacity"},
+		{&smithy.GenericAPIError{Code: "VcpuLimitExceeded"}, "instance.start_quota"},
+		{&smithy.GenericAPIError{Code: "IncorrectInstanceState"}, "instance.start_wrong_state"},
+		{&stoppedAgain{"Server.InsufficientInstanceCapacity Insufficient capacity."}, "instance.start_no_capacity"},
+		{&stoppedAgain{"Client.InternalError Client.InternalError: Client error on launch"}, "instance.start_kms"},
+		{&smithy.GenericAPIError{Code: "UnauthorizedOperation"}, "instance.start_denied"},
+		{errStartTimeout, "instance.start_timeout"},
+		{errors.New("something else"), "instance.start_failed"},
+	}
+	for _, c := range cases {
+		m := msg.From(startErr(c.err))
+		if m.Key != c.want {
+			t.Errorf("%v: key %q, want %q", c.err, m.Key, c.want)
+		}
+		if c.want != "instance.start_timeout" && m.Args["error"] == nil {
+			t.Errorf("%v: the raw error must stay available as detail", c.err)
+		}
+	}
+	// Through the connect flow the end reason is start_failed, not "agent offline".
+	f := &startFake{states: []string{"stopped"}, startErr: &smithy.GenericAPIError{Code: "InsufficientInstanceCapacity"}}
+	noop := func(Level, string, ...any) {}
+	_, r, err := ensureRunning(context.Background(), f, f, testID, true, noop, func(Level, bool, msg.M) {}, func(func(*TunnelStatus)) {})
+	if r != tunnel.ReasonStartFailed || msg.From(err).Key != "instance.start_no_capacity" {
+		t.Fatalf("r=%v err=%v", r, err)
 	}
 }

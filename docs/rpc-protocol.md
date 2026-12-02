@@ -109,7 +109,7 @@ Requests (core → UI, reply required):
   "remotePort": 22,           // the port on the instance
   "pluginPort": 62195,
   "starting": false,          // with state connecting: waiting for a stopped instance the core started ("Starting instance…")
-  "reason": "idle",           // why the session ended or is retrying, as a code: idle · user_stop · shutdown · server_idle · credentials · target_not_connected · throttled · access_denied · port_in_use · plugin_died. The UI shows Msg "reason.<code>"
+  "reason": "idle",           // why the session ended or is retrying, as a code: idle · user_stop · shutdown · server_idle · credentials · target_not_connected · throttled · access_denied · port_in_use · plugin_died · start_failed. The UI shows Msg "reason.<code>"
   "lastError": {"key":"error","args":{"error":"…"}},   // Msg; set only for reasons that count as errors
   "rdpUser": "ssmt-alice",    // when credential provisioning is on and has succeeded
   "rdpReady": true,           // the menu shows "•••••••• ready"; the UI never sees the plaintext

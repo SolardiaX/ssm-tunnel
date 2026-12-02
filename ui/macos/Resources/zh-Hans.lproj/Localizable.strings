@@ -295,7 +295,11 @@
 "msg.instance.query_failed" = "查询实例状态失败";
 "msg.instance.start_denied" = "无权启动这台实例（需要 ec2:StartInstances；卷加密的实例可能还需要对卷密钥的 kms:CreateGrant）";
 "msg.instance.start_failed" = "启动实例失败";
+"msg.instance.start_kms" = "实例启动后又立即停止，通常是因为它无权使用 EBS 卷的 KMS 密钥（kms:CreateGrant、kms:Decrypt）";
+"msg.instance.start_no_capacity" = "AWS 在这台实例所在的可用区里暂时没有这种实例类型的空余容量；请几分钟后再试，或更换实例类型";
+"msg.instance.start_quota" = "账号里这种实例类型的 vCPU 配额已用完；请停止其他实例，或在 Service Quotas 里申请提高配额";
 "msg.instance.start_timeout" = "实例在 {min} 分钟内没有上线；它可能仍在启动，请稍后再连接";
+"msg.instance.start_wrong_state" = "实例在启动过程中状态发生了变化；请刷新后重试";
 "msg.instance.starting" = "正在启动实例，等待其 SSM Agent 上线";
 "msg.instance.status_denied" = "无权读取 {profile} 的实例状态（需要 ec2:DescribeInstances 和 ssm:DescribeInstanceInformation），菜单无法显示已停止或离线的实例";
 "msg.instance.stop_denied" = "无权停止这台实例（需要 ec2:StopInstances）";
@@ -332,6 +336,7 @@
 "msg.reason.port_in_use" = "本地端口被占用";
 "msg.reason.server_idle" = "服务端空闲超时，已断开（可以在账号的 Session Manager 首选项里调大服务端空闲超时）";
 "msg.reason.shutdown" = "已退出";
+"msg.reason.start_failed" = "实例无法启动";
 "msg.reason.target_not_connected" = "实例的 SSM Agent 不在线；如果实例可能已被销毁重建，请刷新实例列表";
 "msg.reason.throttled" = "请求被限流";
 "msg.reason.user_stop" = "已断开";

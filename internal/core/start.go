@@ -3,12 +3,14 @@ package core
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
+	"github.com/aws/smithy-go"
 
 	"ssm-tunnel/internal/msg"
 	"ssm-tunnel/internal/session"
@@ -59,7 +61,10 @@ func ec2State(ctx context.Context, api ec2.DescribeInstancesAPIClient, id string
 				state = string(in.State.Name)
 			}
 			if in.StateReason != nil {
-				reason = aws.ToString(in.StateReason.Message)
+				reason = aws.ToString(in.StateReason.Code) // e.g. Server.InsufficientInstanceCapacity
+				if m := aws.ToString(in.StateReason.Message); m != "" && m != reason {
+					reason = strings.TrimSpace(reason + " " + m)
+				}
 			}
 			return state, reason, nil
 		}
@@ -101,11 +106,11 @@ func startAndWait(ctx context.Context, ec2api StartAPI, ssmapi session.API, id s
 			seenPending = true
 			continue
 		case st == "stopped" && seenPending:
-			// It went pending -> stopped: the start failed.
+			// It went pending -> stopped: the start failed, and the state reason says why.
 			if why == "" {
 				why = "the instance stopped again"
 			}
-			return errors.New(why)
+			return &stoppedAgain{why}
 		case st != "running":
 			continue
 		}
@@ -140,12 +145,13 @@ func ensureRunning(ctx context.Context, ec2api StartAPI, ssmapi session.API, id 
 	switch st {
 	case "stopped":
 		if !start {
-			return false, tunnel.ReasonTargetNotConnected, &NeedsStart{msg.New("instance.stopped")}
+			// No end reason: nothing failed yet, the user just has to agree to start it (the menu shows "Instance stopped").
+			return false, tunnel.ReasonNone, &NeedsStart{msg.New("instance.stopped")}
 		}
 	case "pending":
 		start = false // already starting: just wait for it
 	case "stopping":
-		return false, tunnel.ReasonTargetNotConnected, msg.Errorf("instance.stopping")
+		return false, tunnel.ReasonStartFailed, msg.Errorf("instance.stopping")
 	default:
 		return false, tunnel.ReasonNone, nil
 	}
@@ -166,9 +172,42 @@ func ensureRunning(ctx context.Context, ec2api StartAPI, ssmapi session.API, id 
 	case tunnel.Classify(err) == tunnel.ReasonCredentials:
 		return false, tunnel.ReasonCredentials, err
 	}
-	// Not ReasonAccessDenied even when denied: that would mark the tunnel "No access" for StartSession (4.5), which
-	// may well be allowed.
-	return false, tunnel.ReasonTargetNotConnected, startErr(err)
+	// Its own reason, not ReasonTargetNotConnected (the agent isn't the problem) and not ReasonAccessDenied even when
+	// denied: that would mark the tunnel "No access" for StartSession (4.5), which may well be allowed.
+	return false, tunnel.ReasonStartFailed, startErr(err)
+}
+
+// stoppedAgain is a start that EC2 accepted but that ended with the instance stopped again; Reason is EC2's state
+// reason (code and message).
+type stoppedAgain struct{ Reason string }
+
+func (e *stoppedAgain) Error() string { return e.Reason }
+
+// startCause maps the EC2 error code, or the state reason of a start that fell back to stopped, to a message key
+// that says what to do. Codes: https://docs.aws.amazon.com/AWSEC2/latest/APIReference/errors-overview.html
+func startCause(err error) string {
+	code := ""
+	var sa *stoppedAgain
+	var api smithy.APIError
+	switch {
+	case errors.As(err, &sa):
+		code = sa.Reason
+	case errors.As(err, &api):
+		code = api.ErrorCode()
+	}
+	switch {
+	case strings.Contains(code, "InsufficientInstanceCapacity"), strings.Contains(code, "InsufficientHostCapacity"),
+		strings.Contains(code, "InsufficientCapacity"):
+		return "instance.start_no_capacity"
+	case strings.Contains(code, "VcpuLimitExceeded"), strings.Contains(code, "InstanceLimitExceeded"):
+		return "instance.start_quota"
+	case strings.Contains(code, "InvalidKMSKey"), strings.Contains(code, "Client.InternalError"):
+		// "Client error on launch" is almost always an EBS volume whose KMS key the instance can't use.
+		return "instance.start_kms"
+	case strings.Contains(code, "IncorrectInstanceState"), strings.Contains(code, "IncorrectState"):
+		return "instance.start_wrong_state"
+	}
+	return ""
 }
 
 // startErr turns a failure to start or bring up an instance into a message.
@@ -182,6 +221,9 @@ func startErr(err error) error {
 		return err
 	case tunnel.Classify(err) == tunnel.ReasonAccessDenied:
 		return msg.Wrap(err, "instance.start_denied")
+	}
+	if key := startCause(err); key != "" {
+		return msg.Wrap(err, key)
 	}
 	return msg.Wrap(err, "instance.start_failed")
 }

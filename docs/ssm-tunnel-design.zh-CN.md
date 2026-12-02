@@ -3,7 +3,7 @@
 # SSM Tunnel 设计文档
 
 > 状态：草案 v6.5 · 日期：2026-12-02
-> v6.5 的变更：扫描时已停止的实例即使在 SSM 里没有记录也能添加；平台取自 EC2，登录用户按 AMI 名称推断（`ec2:DescribeImages`，可选）（4.3、第 6 节）。
+> v6.5 的变更："启动并连接"失败时使用单独的结束原因 `start_failed`，并按原因给出提示（容量不足、vCPU 配额、KMS 密钥），而不是"Agent 不在线"（4.5）；扫描时已停止的实例即使在 SSM 里没有记录也能添加；平台取自 EC2，登录用户按 AMI 名称推断（`ec2:DescribeImages`，可选）（4.3、第 6 节）。
 > v6.4 的变更：`ssmt up` 改名为 `ssmt connect`；新增 `ssmt start` / `ssmt stop` 和菜单项"停止实例…"，用来启动和停止隧道所在的实例，每次都要确认（`ec2:StopInstances`，可选）（4.4、4.5、5.5、第 6 节）。
 > v6.3 的变更：连接已停止的实例时提供"启动并连接"（`ec2:StartInstances`，每次都要确认），并等待其 SSM Agent 上线（4.4、4.5）；权限不足时给出各自的提示，而不是空列表或误导性的"无权连接"（4.3、4.5、第 6 节）；第 6 节列出每个功能需要的权限以及缺少时的表现。
 > v6.2 的变更：配置里没写 `regions` 时扫描账号里所有已启用的 region（需要 `ec2:DescribeRegions`），被 SCP 禁止的 region 静默跳过，写入时把有实例的 region 记进 `regions`，并提供"扫描全部 region"（4.3、第 6 节）；每个可用 profile 都能刷新实例列表，凭证无效时提示先登录（4.4）；凭证来源只用 `~/.aws/`（4.2）。
@@ -346,7 +346,7 @@ ssmmessages ──▶ 实例上的 SSM Agent ──▶ 实例的 22 或 3389 端
    - 第一次因为 `AccessDenied` 连接失败时，把这条隧道标成"**无权连接**"记在状态文件里，之后菜单里直接显示这个状态，不再每次都失败一遍。这和"未注册到 SSM""实例离线"一样是一种正常状态——组织限定了范围就会出现（见附录 9.5）。用户点一下可以强制重试，以防权限刚被授予。
    - 注意 `PingStatus` 是**缓存值**，受 agent 心跳间隔影响：显示 `Online` 的实例也可能已经掉线，显示 `ConnectionLost` 的也可能其实能连。所以这一步只是**提前给出更清楚的提示，不是保证**；提示里要提供"仍然尝试连接"，不能把用户堵死。
    - 这一步只是提示，所以**没有 `ssm:DescribeInstanceInformation` 权限时跳过**，而不是当成失败：缺一个只读权限不能让隧道被标成"无权连接"，`StartSession` 本身可能是允许的。
-   - **已停止的实例。** 实例不是 Online 时，读取它的 EC2 状态（`ec2:DescribeInstances`，按 `instance-id` 过滤）。`stopped` 的实例提示"实例已停止"并提供"**启动并连接**"按钮，而不是"仍然尝试连接"——后者只会以 `TargetNotConnected` 失败。启动会改动 AWS 资源，所以**每次都要确认**（第 7 节第 12 条；CLI 以 `ssmt connect --start` 作为确认）。确认后调用 `ec2:StartInstances`，然后每 5 秒轮询一次，直到实例 `running` 且 agent 报告 `Online`，最多等 5 分钟；期间菜单显示"正在启动实例…"。如果实例退回 `stopped`（容量不足、无权使用的 KMS 密钥），用 EC2 给出的状态原因报错。等待期间断开只会停止等待，不会停止实例。`pending` 的实例直接等待；`stopping` 的提示"等它完全停止后再连接"。**app 从不自行停止实例**（断开、空闲或退出时都不会）：只有用户通过"停止实例…"或 `ssmt stop` 明确要求时才停止（4.4、5.5）。
+   - **已停止的实例。** 实例不是 Online 时，读取它的 EC2 状态（`ec2:DescribeInstances`，按 `instance-id` 过滤）。`stopped` 的实例提示"实例已停止"并提供"**启动并连接**"按钮，而不是"仍然尝试连接"——后者只会以 `TargetNotConnected` 失败。启动会改动 AWS 资源，所以**每次都要确认**（第 7 节第 12 条；CLI 以 `ssmt connect --start` 作为确认）。确认后调用 `ec2:StartInstances`，然后每 5 秒轮询一次，直到实例 `running` 且 agent 报告 `Online`，最多等 5 分钟；期间菜单显示"正在启动实例…"。失败时用单独的结束原因 `start_failed`（"实例无法启动"），并给出说明该怎么办的消息：EC2 错误以及启动后退回 `stopped` 时的状态原因都会映射——`InsufficientInstanceCapacity` →"所在可用区暂时没有空余容量，稍后再试或更换实例类型"，`VcpuLimitExceeded` →"vCPU 配额已用完"，`Client.InvalidKMSKey.*` / `Client.InternalError` →"无权使用 EBS 卷的 KMS 密钥"，`IncorrectInstanceState` →"状态发生了变化，请重试"；其他情况显示原始错误。用户还没同意启动的已停止实例没有结束原因，只显示"实例已停止"。等待期间断开只会停止等待，不会停止实例。`pending` 的实例直接等待；`stopping` 的提示"等它完全停止后再连接"。**app 从不自行停止实例**（断开、空闲或退出时都不会）：只有用户通过"停止实例…"或 `ssmt stop` 明确要求时才停止（4.4、5.5）。
    - `ec2:StartInstances` 被拒绝时用单独的消息说明（"无权启动这台实例"），**不要**标成"无权连接"：那个状态说的是 `StartSession`，而它很可能是允许的。没有 `ec2:DescribeInstances` 权限时跳过已停止检查，按原流程继续。
 3. **直接尝试 bind 两个栈的监听**（见下面的监听地址），不要先查空闲再 bind——那中间有竞态。bind 失败就按上面的规则处理。
 4. 用 SDK 调用 `ssm:StartSession`，文档为 `AWS-StartPortForwardingSession`，参数 `portNumber=<remote_port>`、`localPortNumber=0`，让 plugin 随机选一个本地端口。`localPortNumber` 的默认值本来就是 `0`，文档的说明是 "An open port is chosen at run-time if not provided"，所以不传也可以。
@@ -474,6 +474,7 @@ ssmmessages ──▶ 实例上的 SSM Agent ──▶ 实例的 22 或 3389 端
 | `reasonThrottled` 限流 | SDK 错误类型 `ThrottlingException` / `Rate exceeded` | 是 | **直接进指数退避**，不烧快速重试次数——"我们就是负载"。同时要**收紧 SDK 自带的 retryer**，否则两层重试叠乘会把限流放大 |
 | `reasonAccessDenied` 权限不足 | SDK 错误类型 | 是 | 立刻失败，重试永远不会成功。按附录 9.5 提示检查权限集 |
 | `reasonPluginDied` plugin 异常退出 | 以上都不符合 | 是 | 按递增间隔重试，最多 5 次，**退避要加抖动**（在 `[d, 1.5d)` 区间取随机值）。失败后显示"出错"并通知 |
+| `reasonStartFailed` 实例无法启动 | "启动并连接"失败时由连接流程设置（4.5），从不根据会话错误推断 | 否 | 说明原因：容量不足、vCPU 配额、实例无权使用的 KMS 密钥、无权限、超时；EC2 的原始错误作为详细信息保留。不能显示成"Agent 不在线"，那会把用户引到错误的方向 |
 
 - **只有"算错误"的那几类才写入 `lastError`**，菜单上显示的就是这个字段。
 - **分类之后才补救，不要用一个万能动作应付所有失败**。尤其"凭证过期"必须是**判定出来的类别**，不能当成所有失败的默认解释——否则网络抖动时用户会收到一堆假的"请重新登录"。

@@ -295,7 +295,11 @@
 "msg.instance.query_failed" = "Failed to query the instance status";
 "msg.instance.start_denied" = "Not authorized to start the instance (needs ec2:StartInstances; instances with encrypted volumes may also need kms:CreateGrant on the volume key)";
 "msg.instance.start_failed" = "Failed to start the instance";
+"msg.instance.start_kms" = "The instance stopped again right after starting, usually because it may not use the KMS key of its EBS volumes (kms:CreateGrant, kms:Decrypt)";
+"msg.instance.start_no_capacity" = "AWS has no spare capacity for this instance type in its Availability Zone right now; try again in a few minutes, or change the instance type";
+"msg.instance.start_quota" = "The account's vCPU quota for this instance type is used up; stop other instances or request a quota increase (Service Quotas)";
 "msg.instance.start_timeout" = "The instance did not come online within {min} minutes; it may still be starting, so try connecting again shortly";
+"msg.instance.start_wrong_state" = "The instance changed state while starting; refresh and try again";
 "msg.instance.starting" = "Starting the instance and waiting for its SSM Agent to come online";
 "msg.instance.status_denied" = "Not authorized to read instance status for {profile} (needs ec2:DescribeInstances and ssm:DescribeInstanceInformation); the menu can't show stopped or offline instances";
 "msg.instance.stop_denied" = "Not authorized to stop the instance (needs ec2:StopInstances)";
@@ -332,6 +336,7 @@
 "msg.reason.port_in_use" = "Local port is in use";
 "msg.reason.server_idle" = "Disconnected by the server-side idle timeout (you can raise it in the account's Session Manager preferences)";
 "msg.reason.shutdown" = "Exited";
+"msg.reason.start_failed" = "The instance could not be started";
 "msg.reason.target_not_connected" = "The instance's SSM Agent is offline; if the instance may have been replaced, refresh the instance list";
 "msg.reason.throttled" = "Request throttled";
 "msg.reason.user_stop" = "Disconnected";

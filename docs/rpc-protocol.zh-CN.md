@@ -109,7 +109,7 @@
   "remotePort": 22,           // 实例上的端口
   "pluginPort": 62195,
   "starting": false,          // 与 state connecting 同时出现：正在等待 core 启动的已停止实例（"正在启动实例…"）
-  "reason": "idle",           // 结束或重试的原因代码：idle · user_stop · shutdown · server_idle · credentials · target_not_connected · throttled · access_denied · port_in_use · plugin_died。界面显示 Msg "reason.<代码>"
+  "reason": "idle",           // 结束或重试的原因代码：idle · user_stop · shutdown · server_idle · credentials · target_not_connected · throttled · access_denied · port_in_use · plugin_died · start_failed。界面显示 Msg "reason.<代码>"
   "lastError": {"key":"error","args":{"error":"…"}},   // Msg；只有算错误的原因才有
   "rdpUser": "ssmt-alice",    // 开了凭据下发、已经下发成功时
   "rdpReady": true,           // 菜单显示"•••••••• 已就绪"，界面看不到明文

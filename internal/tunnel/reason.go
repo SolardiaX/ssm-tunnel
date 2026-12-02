@@ -26,6 +26,7 @@ const (
 	ReasonAccessDenied
 	ReasonPortInUse
 	ReasonPluginDied
+	ReasonStartFailed // the stopped instance could not be started (4.5); set by the connect flow, never by Classify
 )
 
 var reasonCode = map[Reason]string{
@@ -40,6 +41,7 @@ var reasonCode = map[Reason]string{
 	ReasonAccessDenied:       "access_denied",
 	ReasonPortInUse:          "port_in_use",
 	ReasonPluginDied:         "plugin_died",
+	ReasonStartFailed:        "start_failed",
 }
 
 // Code is the stable code sent to the UI (TunnelStatus.reason); "" for ReasonNone.

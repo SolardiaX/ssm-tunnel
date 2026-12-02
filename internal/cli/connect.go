@@ -143,7 +143,7 @@ func exitFor(r tunnel.Reason) int {
 		return ExitOK
 	case tunnel.ReasonCredentials, tunnel.ReasonAccessDenied:
 		return ExitCredentials
-	case tunnel.ReasonTargetNotConnected:
+	case tunnel.ReasonTargetNotConnected, tunnel.ReasonStartFailed:
 		return ExitUnreachable
 	case tunnel.ReasonPortInUse:
 		return ExitUsage
