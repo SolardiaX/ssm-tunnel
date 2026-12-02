@@ -1,3 +1,10 @@
+## v0.5.1 (2026-12-02)
+
+### Fix
+
+- **tunnel**: explain why an instance could not be started
+- **discovery**: let scans add stopped instances
+
 ## v0.5.0 (2026-12-02)
 
 ### BREAKING CHANGE
