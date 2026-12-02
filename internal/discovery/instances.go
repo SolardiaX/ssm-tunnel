@@ -33,11 +33,19 @@ type Instance struct {
 	PlatformName string // e.g. Ubuntu, Amazon Linux
 	PlatformVer  string
 	AgentVersion string
+
+	// From EC2, so known even when SSM has no record (a stopped instance): used for the platform and login user.
+	PlatformDetails string // Linux/UNIX, Windows, Red Hat Enterprise Linux, ...
+	ImageID         string
+	ImageName       string // AMI name, best effort (ec2:DescribeImages); "" without permission or for a deleted AMI
 }
 
 // Windows reports whether the instance runs Windows.
 func (i Instance) Windows() bool {
-	return strings.EqualFold(i.PlatformType, "Windows")
+	if i.PlatformType != "" {
+		return strings.EqualFold(i.PlatformType, "Windows")
+	}
+	return strings.Contains(strings.ToLower(i.PlatformDetails), "windows")
 }
 
 // OldAgent reports whether the agent is older than 3.0.222 (no multiplexing; one session
@@ -76,6 +84,9 @@ func (e *ActionError) Unwrap() error { return e.Err }
 type Clients struct {
 	EC2 ec2.DescribeInstancesAPIClient
 	SSM ssm.DescribeInstanceInformationAPIClient
+	// Images, when set, looks up AMI names of instances SSM knows nothing about (stopped ones), to infer the login
+	// user. Optional and best effort: without ec2:DescribeImages the user is just not inferred.
+	Images ec2.DescribeImagesAPIClient
 }
 
 // ScanRegion lists running and stopped instances in a region and fills in SSM registration info.
@@ -101,6 +112,7 @@ func ScanRegion(ctx context.Context, c Clients, region string) ([]Instance, erro
 				if in.State != nil {
 					inst.State = string(in.State.Name)
 				}
+				inst.PlatformDetails, inst.ImageID = aws.ToString(in.PlatformDetails), aws.ToString(in.ImageId)
 				for _, tag := range in.Tags {
 					if aws.ToString(tag.Key) == "Name" {
 						inst.Name = aws.ToString(tag.Value)
@@ -133,10 +145,45 @@ func ScanRegion(ctx context.Context, c Clients, region string) ([]Instance, erro
 		}
 	}
 
+	if c.Images != nil {
+		imageNames(ctx, c.Images, byID)
+	}
+
 	out := make([]Instance, 0, len(byID))
 	for _, inst := range byID {
 		out = append(out, *inst)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
+}
+
+// imageNames fills in the AMI names of instances without an SSM record. Errors are ignored: this only improves the
+// login-user guess. Filtering by image-id keeps a deleted AMI from failing the call.
+func imageNames(ctx context.Context, api ec2.DescribeImagesAPIClient, byID map[string]*Instance) {
+	want := map[string][]*Instance{}
+	for _, inst := range byID {
+		if !inst.Registered && inst.ImageID != "" {
+			want[inst.ImageID] = append(want[inst.ImageID], inst)
+		}
+	}
+	ids := make([]string, 0, len(want))
+	for id := range want {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for len(ids) > 0 {
+		chunk := ids[:min(100, len(ids))]
+		ids = ids[len(chunk):]
+		out, err := api.DescribeImages(ctx, &ec2.DescribeImagesInput{
+			Filters: []ec2types.Filter{{Name: aws.String("image-id"), Values: chunk}},
+		})
+		if err != nil {
+			return
+		}
+		for _, img := range out.Images {
+			for _, inst := range want[aws.ToString(img.ImageId)] {
+				inst.ImageName = aws.ToString(img.Name)
+			}
+		}
+	}
 }

@@ -274,3 +274,40 @@ func TestScanRegionsNamesDeniedActions(t *testing.T) {
 		t.Fatalf("the denied action must be named once: %v", res.Denied)
 	}
 }
+
+// A stopped instance has no SSM record. It must still be addable, with the platform from EC2 and the login user
+// guessed from the AMI name.
+func TestBuildStoppedInstance(t *testing.T) {
+	cfg, err := config.Parse([]byte(cfgYAML), config.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := []Instance{
+		{ID: "i-0d0d0d0d0d0d0d0d1", Region: "ap-northeast-1", Name: "nightly", State: "stopped",
+			PlatformDetails: "Linux/UNIX", ImageName: "ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-20250101"},
+		{ID: "i-0d0d0d0d0d0d0d0d2", Region: "ap-northeast-1", Name: "win-off", State: "stopped", PlatformDetails: "Windows"},
+		{ID: "i-0d0d0d0d0d0d0d0d3", Region: "ap-northeast-1", Name: "al-off", State: "stopped",
+			PlatformDetails: "Linux/UNIX", ImageName: "al2023-ami-2023.6.20250101.0-kernel-6.1-x86_64"},
+		{ID: "i-0d0d0d0d0d0d0d0d4", Region: "ap-northeast-1", Name: "lost", State: "running"},
+	}
+	p, err := Build(cfg, "global", []string{"ap-northeast-1"}, found, 0, func(int) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Candidate{}
+	for _, c := range p.Candidates {
+		got[c.Instance.ID] = c
+	}
+	if c := got["i-0d0d0d0d0d0d0d0d1"]; !c.Writable || c.Tunnel.OSUser != "ubuntu" || !strings.Contains(c.NoteText(), "Stopped") {
+		t.Errorf("stopped Linux: %+v note=%q", c.Tunnel, c.NoteText())
+	}
+	if c := got["i-0d0d0d0d0d0d0d0d2"]; !c.Writable || c.Tunnel.RemotePort != 3389 || c.Tunnel.SSH {
+		t.Errorf("stopped Windows must become an RDP tunnel from EC2's platform: %+v", c.Tunnel)
+	}
+	if c := got["i-0d0d0d0d0d0d0d0d3"]; c.Tunnel.OSUser != "ec2-user" {
+		t.Errorf("AL2023 AMI: user %q", c.Tunnel.OSUser)
+	}
+	if c := got["i-0d0d0d0d0d0d0d0d4"]; c.Writable {
+		t.Errorf("a running instance without an SSM record is still not registered: %+v", c)
+	}
+}

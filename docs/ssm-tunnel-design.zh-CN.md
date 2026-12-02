@@ -2,7 +2,8 @@
 
 # SSM Tunnel 设计文档
 
-> 状态：草案 v6.4 · 日期：2026-12-02
+> 状态：草案 v6.5 · 日期：2026-12-02
+> v6.5 的变更：扫描时已停止的实例即使在 SSM 里没有记录也能添加；平台取自 EC2，登录用户按 AMI 名称推断（`ec2:DescribeImages`，可选）（4.3、第 6 节）。
 > v6.4 的变更：`ssmt up` 改名为 `ssmt connect`；新增 `ssmt start` / `ssmt stop` 和菜单项"停止实例…"，用来启动和停止隧道所在的实例，每次都要确认（`ec2:StopInstances`，可选）（4.4、4.5、5.5、第 6 节）。
 > v6.3 的变更：连接已停止的实例时提供"启动并连接"（`ec2:StartInstances`，每次都要确认），并等待其 SSM Agent 上线（4.4、4.5）；权限不足时给出各自的提示，而不是空列表或误导性的"无权连接"（4.3、4.5、第 6 节）；第 6 节列出每个功能需要的权限以及缺少时的表现。
 > v6.2 的变更：配置里没写 `regions` 时扫描账号里所有已启用的 region（需要 `ec2:DescribeRegions`），被 SCP 禁止的 region 静默跳过，写入时把有实例的 region 记进 `regions`，并提供"扫描全部 region"（4.3、第 6 节）；每个可用 profile 都能刷新实例列表，凭证无效时提示先登录（4.4）；凭证来源只用 `~/.aws/`（4.2）。
@@ -198,6 +199,7 @@ app 读取 `~/.aws/config` 和 `~/.aws/credentials`，判断每个 profile 的�
 **数据来源**（对要扫描的每个 region）：
 1. `ssm:DescribeInstanceInformation`：查出已注册到 SSM 的实例，拿到 `PingStatus`、`PlatformName`、`AgentVersion`。
 2. `ec2:DescribeInstances`：补充 Name 标签和实例状态。在 EC2 里存在、但**没有注册到 SSM** 的实例，也一并列出来，标注"未注册到 SSM"。**只保留 `running` 和 `stopped` 状态的实例**，`terminated` 和 `shutting-down` 的要过滤掉，否则列表里会出现已经销毁的实例。
+3. **已停止的实例在 SSM 里没有记录**（`DescribeInstanceInformation` 不返回它们），所以和未注册的实例分不开。不把它们标成"未注册到 SSM"并禁止添加，而是**允许添加**，标注"已停止：是否注册到 SSM 要等它启动后才能确认"；连接时提供"启动并连接"（4.5），启动后 agent 一直不上线就以超时结束。没有 SSM 的 `PlatformName` 时，平台取自 EC2 的 `PlatformDetails`（`Windows` → RDP 隧道），登录用户通过 `ec2:DescribeImages` 按 AMI 名称推断（尽力而为，按 `image-id` 过滤；没有权限或 AMI 已删除时不推断，这一行会提示设置 `ssh.os_user`）。**运行中**却没有 SSM 记录的实例仍然是"未注册到 SSM"。
 
 **生成的隧道配置**
 
@@ -1034,6 +1036,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 | `ssm:TerminateSession` | 断开时让服务端立即清理会话 | 会话只能等服务端超时 |
 | `ssm:DescribeInstanceInformation`、`ec2:DescribeInstances` | 实例发现（见 4.3）；菜单里的实例状态（4.4）；连接前的预检（4.5） | 扫描时提示"无权列出实例"并写明被拒绝的 action；菜单无法显示已停止或离线的实例（每个 profile 提示一次）；跳过连接前的预检 |
 | `ec2:DescribeRegions` | 配置里没写 `regions` 时列出账号里已启用的 region（见 4.3） | 退回只扫 profile 的默认 region |
+| `ec2:DescribeImages`（可选） | 扫描时按 AMI 名称推断已停止实例的登录用户（见 4.3） | 已停止的 Linux 实例添加时没有登录用户，需要手动设置 `ssh.os_user` |
 | `ec2-instance-connect:SendSSHPublicKey` | SSH 公钥推送（见 4.6） | SSH 隧道连不上（除非实例上已有可用的公钥）；通知里写明这个 action 和 `ec2:osuser` 条件 |
 | `ec2:StartInstances`（可选） | "启动并连接"和 `ssmt start`（见 4.5、5.5） | 只有启动不可用（"无权启动这台实例"），其余照常。EBS 卷用客户托管 KMS 密钥加密的实例，可能还需要对该密钥的 `kms:CreateGrant` |
 | `ec2:StopInstances`（可选） | "停止实例…"和 `ssmt stop`（见 4.4、5.5） | 只有停止不可用（"无权停止这台实例"） |
@@ -1074,7 +1077,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
     {
       "Sid": "Discovery",
       "Effect": "Allow",
-      "Action": ["ssm:DescribeInstanceInformation", "ec2:DescribeInstances", "ec2:DescribeRegions"],
+      "Action": ["ssm:DescribeInstanceInformation", "ec2:DescribeInstances", "ec2:DescribeRegions", "ec2:DescribeImages"],
       "Resource": "*"
     },
     {
@@ -1321,7 +1324,7 @@ net localgroup Administrators devadmin /add
 
 **为什么默认不用标签。** 标签条件是自我指涉的：谁能给实例打标签，谁就能把自己的实例纳入授权范围。很多团队把 `ec2:CreateTags` 开放给开发，这时标签条件看着像一道锁，钥匙却人人都有——这正是第 7 节第 14 条要避免的"把挡不住的东西写成边界"。要用标签，就必须同时收紧 `ec2:CreateTags`，并且清楚它的强度**不会超过**那套权限。
 
-**为什么不能靠"能列出什么就操作什么"。** `ec2:DescribeInstances`、`ssm:DescribeInstanceInformation` 和 `ec2:DescribeRegions` **都不支持资源级权限**，`Resource` 只能写 `*`（上面 Discovery 那条就是这个原因）。所以"能列出的实例"永远是账号加 region 内的全部，它不是一个有意义的子集，没法充当边界。
+**为什么不能靠"能列出什么就操作什么"。** `ec2:DescribeInstances`、`ssm:DescribeInstanceInformation`、`ec2:DescribeRegions` 和 `ec2:DescribeImages` **都不支持资源级权限**，`Resource` 只能写 `*`（上面 Discovery 那条就是这个原因）。所以"能列出的实例"永远是账号加 region 内的全部，它不是一个有意义的子集，没法充当边界。
 
 **真要硬隔离就拆账号。** 生产和非生产分成不同账号，权限集自然分开，比任何条件键都可靠。
 

@@ -139,7 +139,8 @@ func Scan(ctx context.Context, env *Env, cfg *config.Config, profile string, opt
 		if err != nil {
 			return discovery.Clients{}, err
 		}
-		return discovery.Clients{EC2: ec2.NewFromConfig(awsCfg), SSM: ssm.NewFromConfig(awsCfg)}, nil
+		ec2c := ec2.NewFromConfig(awsCfg)
+		return discovery.Clients{EC2: ec2c, SSM: ssm.NewFromConfig(awsCfg), Images: ec2c}, nil
 	}, func(r string) {
 		done++ // ScanRegions is called with the lock held; no extra locking needed
 		opts.report(ScanProgress{Stage: "scan", Done: done, Total: len(regions), Region: r})

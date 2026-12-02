@@ -2,7 +2,8 @@ English | [简体中文](ssm-tunnel-design.zh-CN.md)
 
 # SSM Tunnel Design Document
 
-> Status: Draft v6.4 · Date: 2026-12-02
+> Status: Draft v6.5 · Date: 2026-12-02
+> Changes in v6.5: stopped instances can be added from a scan even though SSM has no record of them; the platform comes from EC2 and the login user from the AMI name (`ec2:DescribeImages`, optional) (4.3, Section 6).
 > Changes in v6.4: `ssmt up` is renamed `ssmt connect`; new `ssmt start` / `ssmt stop` and a "Stop Instance…" menu item start and stop the instance behind a tunnel, confirmed every time (`ec2:StopInstances`, optional) (4.4, 4.5, 5.5, Section 6).
 > Changes in v6.3: connecting to a stopped instance offers "Start and Connect" (`ec2:StartInstances`, confirmed every time) and waits for its SSM Agent (4.4, 4.5); missing permissions get their own messages instead of an empty list or a misleading "No access" (4.3, 4.5, Section 6); Section 6 lists which permission each feature needs and what happens without it.
 > Changes in v6.2: when the config has no `regions`, scan every enabled region in the account (requires `ec2:DescribeRegions`), silently skip regions blocked by SCPs, record regions that have instances into `regions` on write, and offer "Scan All Regions" (4.3, Section 6); every usable profile can refresh its instance list, and invalid credentials prompt the user to sign in first (4.4); credentials come only from `~/.aws/` (4.2).
@@ -198,6 +199,7 @@ The app reads `~/.aws/config` and `~/.aws/credentials` and determines each profi
 **Data sources** (for each region scanned):
 1. `ssm:DescribeInstanceInformation`: finds instances registered with SSM and gets `PingStatus`, `PlatformName`, `AgentVersion`.
 2. `ec2:DescribeInstances`: adds the Name tag and instance state. Instances that exist in EC2 but are **not registered with SSM** are listed too, labeled "Not registered with SSM". **Only instances in the `running` and `stopped` states are kept**; `terminated` and `shutting-down` ones are filtered out, otherwise destroyed instances would appear in the list.
+3. **Stopped instances have no SSM record** (`DescribeInstanceInformation` doesn't return them), so they can't be told apart from unregistered ones. Rather than marking them "Not registered with SSM" and unaddable, they are **addable**, labeled "Stopped: whether it is registered with SSM is checked when it starts"; connecting offers "Start and Connect" (4.5), and a start that never brings the agent online ends with a timeout. Without SSM's `PlatformName`, the platform comes from EC2's `PlatformDetails` (`Windows` → RDP tunnel), and the login user is guessed from the AMI name via `ec2:DescribeImages` (best effort, filtered by `image-id`; without the permission or for a deleted AMI the user isn't inferred and the row says to set `ssh.os_user`). A **running** instance without an SSM record is still "Not registered with SSM".
 
 **Generated tunnel config**
 
@@ -1035,6 +1037,7 @@ These are **hard requirements of the app**: whatever is used must be authorized,
 | `ssm:TerminateSession` | Letting the server clean up the session immediately on disconnect | Sessions can only wait for the server-side timeout |
 | `ssm:DescribeInstanceInformation`, `ec2:DescribeInstances` | Instance discovery (see 4.3); instance status in the menu (4.4); the connect preflight (4.5) | Scanning reports "Not authorized to list instances" and names the denied action; the menu can't show stopped or offline instances (notified once per profile); the connect preflight is skipped |
 | `ec2:DescribeRegions` | Listing the account's enabled regions when the config has no `regions` (see 4.3) | Falls back to scanning only the profile's default region |
+| `ec2:DescribeImages` (optional) | Guessing the login user of a stopped instance from its AMI name when scanning (see 4.3) | Stopped Linux instances are added without a login user; set `ssh.os_user` by hand |
 | `ec2-instance-connect:SendSSHPublicKey` | SSH public key push (see 4.6) | SSH tunnels can't log in (unless the instance already has a usable public key); the notification names the action and the `ec2:osuser` condition |
 | `ec2:StartInstances` (optional) | "Start and Connect" and `ssmt start` (see 4.5, 5.5) | Only starting is unavailable ("Not authorized to start the instance"); everything else works. Instances whose EBS volumes use a customer managed KMS key may also need `kms:CreateGrant` on that key |
 | `ec2:StopInstances` (optional) | "Stop Instance…" and `ssmt stop` (see 4.4, 5.5) | Only stopping is unavailable ("Not authorized to stop the instance") |
@@ -1075,7 +1078,7 @@ The policy below is a ready-to-use template, verified with the IAM policy simula
     {
       "Sid": "Discovery",
       "Effect": "Allow",
-      "Action": ["ssm:DescribeInstanceInformation", "ec2:DescribeInstances", "ec2:DescribeRegions"],
+      "Action": ["ssm:DescribeInstanceInformation", "ec2:DescribeInstances", "ec2:DescribeRegions", "ec2:DescribeImages"],
       "Resource": "*"
     },
     {
@@ -1322,7 +1325,7 @@ Only three things can restrict `ssm:StartSession`, each with its own use:
 
 **Why tags aren't the default.** A tag condition is self-referential: whoever can tag instances can bring their own instances into the authorized scope. Many teams grant `ec2:CreateTags` to developers, in which case the tag condition looks like a lock while everyone has the key — exactly the "writing something that can't stop anything as a boundary" that rule 14 of Section 7 warns against. To use tags, you must also tighten `ec2:CreateTags`, and understand that its strength **never exceeds** that permission.
 
-**Why you can't rely on "operate on whatever you can list".** `ec2:DescribeInstances`, `ssm:DescribeInstanceInformation`, and `ec2:DescribeRegions` **don't support resource-level permissions**; `Resource` can only be `*` (which is why the Discovery statement above is written that way). So "instances you can list" is always everything in the account and region; it isn't a meaningful subset and can't serve as a boundary.
+**Why you can't rely on "operate on whatever you can list".** `ec2:DescribeInstances`, `ssm:DescribeInstanceInformation`, `ec2:DescribeRegions`, and `ec2:DescribeImages` **don't support resource-level permissions**; `Resource` can only be `*` (which is why the Discovery statement above is written that way). So "instances you can list" is always everything in the account and region; it isn't a meaningful subset and can't serve as a boundary.
 
 **For hard isolation, split accounts.** Put production and non-production in different accounts, and the permission sets separate naturally — more reliable than any condition key.
 

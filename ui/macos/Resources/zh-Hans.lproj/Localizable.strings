@@ -342,6 +342,7 @@
 "msg.scan.note.no_user" = "推断不出登录用户名，连接前请在配置里填写 ssh.os_user";
 "msg.scan.note.not_registered" = "未注册到 SSM";
 "msg.scan.note.old_agent" = "SSM Agent 低于 {version}，同时只支持一条连接";
+"msg.scan.note.stopped" = "已停止：是否注册到 SSM 要等它启动后才能确认";
 "msg.scan.note.windows" = "Windows：RDP 登录凭据由实例自己的账号体系提供，或手工开启 rdp.provision_account";
 "msg.scan.region_fallback" = "没有 ec2:DescribeRegions 权限，只扫描了 {regions}；请授予这个操作，或把实例所在的 region 写进配置的 regions";
 "msg.tunnel.key_push_denied" = "无权推送 SSH 公钥：策略需要允许对这台实例、以这个登录用户（ec2:osuser）执行 ec2-instance-connect:SendSSHPublicKey";

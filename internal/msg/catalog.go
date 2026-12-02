@@ -85,6 +85,7 @@ var English = map[string]string{
 	"scan.denied":              "Not authorized to list instances for {profile} in any region (denied: {actions})",
 	"scan.note.existing":       "Already in {where}",
 	"scan.note.not_registered": "Not registered with SSM",
+	"scan.note.stopped":        "Stopped: whether it is registered with SSM is checked when it starts",
 	"scan.note.windows":        "Windows: RDP credentials come from the instance's own accounts, or enable rdp.provision_account",
 	"scan.note.no_user":        "Could not infer the login user name; set ssh.os_user in the config before connecting",
 	"scan.note.old_agent":      "SSM Agent is older than {version}; only one connection at a time",

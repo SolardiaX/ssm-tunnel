@@ -762,7 +762,11 @@ func (m *Manager) Scan(ctx context.Context, profile string, opts ScanOptions) (*
 	}
 	sort.Strings(v.NewRegions)
 	for _, c := range res.Plan.Candidates {
-		cv := CandidateView{InstanceID: c.Instance.ID, Region: c.Instance.Region, Label: c.Instance.Name, Platform: strings.TrimSpace(c.Instance.PlatformName + " " + c.Instance.PlatformVer),
+		platform := strings.TrimSpace(c.Instance.PlatformName + " " + c.Instance.PlatformVer)
+		if platform == "" {
+			platform = c.Instance.PlatformDetails // no SSM record (stopped): EC2's coarser value, e.g. Linux/UNIX
+		}
+		cv := CandidateView{InstanceID: c.Instance.ID, Region: c.Instance.Region, Label: c.Instance.Name, Platform: platform,
 			PingStatus: c.Instance.PingStatus, Writable: c.Writable && c.Existing == nil, Notes: notesExcept(c.Notes, "scan.note.existing")}
 		if c.Existing != nil {
 			cv.Existing = c.Existing.Profile + " / " + c.Existing.Name

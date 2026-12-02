@@ -342,6 +342,7 @@
 "msg.scan.note.no_user" = "Could not infer the login user name; set ssh.os_user in the config before connecting";
 "msg.scan.note.not_registered" = "Not registered with SSM";
 "msg.scan.note.old_agent" = "SSM Agent is older than {version}; only one connection at a time";
+"msg.scan.note.stopped" = "Stopped: whether it is registered with SSM is checked when it starts";
 "msg.scan.note.windows" = "Windows: RDP credentials come from the instance's own accounts, or enable rdp.provision_account";
 "msg.scan.region_fallback" = "No ec2:DescribeRegions permission, so only {regions} was scanned; grant that action or list the instance's region under regions in the config";
 "msg.tunnel.key_push_denied" = "Not authorized to push the SSH public key: the policy must allow ec2-instance-connect:SendSSHPublicKey on this instance for this login user (ec2:osuser)";

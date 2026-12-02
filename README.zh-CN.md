@@ -88,6 +88,7 @@ app 使用你自己的 AWS 凭证，能做的事永远不会超出凭证允许�
 | `ssm:TerminateSession` | 断开时结束 AWS 会话 | 会话要等服务端超时才结束 |
 | `ec2:DescribeInstances`、`ssm:DescribeInstanceInformation` | 实例发现、菜单里的实例状态、连接前的检查 | 扫描时提示"无权列出实例"并写明 action；菜单无法显示已停止或离线的实例（只提示一次）；仍可手写隧道配置 |
 | `ec2:DescribeRegions` | 扫描所有已启用的 region | 只扫描 profile 的默认 region |
+| `ec2:DescribeImages` | 按 AMI 名称推断已停止实例的登录用户 | 已停止的 Linux 实例添加时没有登录用户，需要设置 `ssh.os_user` |
 | `ec2-instance-connect:SendSSHPublicKey` | 每次连接前推送 SSH 公钥 | SSH 登录失败；通知里写明这个 action 和 `ec2:osuser` 条件 |
 | `ec2:StartInstances`（可选） | "启动并连接"、`ssmt start` | 只有启动不可用（"无权启动这台实例"） |
 | `ec2:StopInstances`（可选） | "停止实例…"、`ssmt stop` | 只有停止不可用（"无权停止这台实例"） |
@@ -124,7 +125,7 @@ app 使用你自己的 AWS 凭证，能做的事永远不会超出凭证允许�
     {
       "Sid": "Discovery",
       "Effect": "Allow",
-      "Action": ["ec2:DescribeInstances", "ssm:DescribeInstanceInformation", "ec2:DescribeRegions"],
+      "Action": ["ec2:DescribeInstances", "ssm:DescribeInstanceInformation", "ec2:DescribeRegions", "ec2:DescribeImages"],
       "Resource": "*"
     },
     {

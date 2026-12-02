@@ -95,6 +95,7 @@ The app uses your own AWS credentials and can never do more than they allow. The
 | `ssm:TerminateSession` | Ending the AWS session on disconnect | Sessions linger until the server-side timeout |
 | `ec2:DescribeInstances`, `ssm:DescribeInstanceInformation` | Instance discovery, instance status in the menu, the check before connecting | Scanning says "Not authorized to list instances" and names the action; the menu can't show stopped or offline instances (you're told once); tunnels can still be written by hand |
 | `ec2:DescribeRegions` | Scanning every enabled region | Only the profile's default region is scanned |
+| `ec2:DescribeImages` | Guessing the login user of a stopped instance from its AMI name | Stopped Linux instances are added without a login user; set `ssh.os_user` |
 | `ec2-instance-connect:SendSSHPublicKey` | Pushing the SSH key before each connection | SSH login fails; the notification names the action and the `ec2:osuser` condition |
 | `ec2:StartInstances` (optional) | "Start and Connect", `ssmt start` | Only starting is unavailable ("Not authorized to start the instance") |
 | `ec2:StopInstances` (optional) | "Stop Instance…", `ssmt stop` | Only stopping is unavailable ("Not authorized to stop the instance") |
@@ -131,7 +132,7 @@ the login users of your AMIs under `ec2:osuser`:
     {
       "Sid": "Discovery",
       "Effect": "Allow",
-      "Action": ["ec2:DescribeInstances", "ssm:DescribeInstanceInformation", "ec2:DescribeRegions"],
+      "Action": ["ec2:DescribeInstances", "ssm:DescribeInstanceInformation", "ec2:DescribeRegions", "ec2:DescribeImages"],
       "Resource": "*"
     },
     {

@@ -128,5 +128,8 @@ func platform(i discovery.Instance) string {
 	if s == "" {
 		s = i.PlatformType
 	}
+	if s == "" {
+		s = i.PlatformDetails // no SSM record (stopped)
+	}
 	return s
 }

@@ -100,10 +100,15 @@ func Build(cfg *config.Config, profile string, regions []string, found []Instanc
 			p.Candidates = append(p.Candidates, c)
 			continue
 		}
-		if !inst.Registered {
+		// A stopped instance has no SSM record to check, so it can't be told apart from an unregistered one; it can
+		// still be added, and registration is checked when it starts (4.3, 4.5).
+		if !inst.Registered && inst.State != "stopped" {
 			c.Notes = append(c.Notes, msg.New("scan.note.not_registered"))
 			p.Candidates = append(p.Candidates, c)
 			continue
+		}
+		if !inst.Registered {
+			c.Notes = append(c.Notes, msg.New("scan.note.stopped"))
 		}
 
 		var name string
@@ -124,6 +129,9 @@ func Build(cfg *config.Config, profile string, regions []string, found []Instanc
 			c.Tunnel.RemotePort = 22
 			c.Tunnel.SSH = true
 			c.Tunnel.OSUser = defaultUser(inst.PlatformName)
+			if c.Tunnel.OSUser == "" {
+				c.Tunnel.OSUser = defaultUser(inst.ImageName) // stopped: guess from the AMI name
+			}
 			if c.Tunnel.OSUser == "" {
 				c.Notes = append(c.Notes, msg.New("scan.note.no_user"))
 			}
@@ -212,9 +220,9 @@ func defaultUser(platformName string) string {
 		return "ubuntu"
 	case strings.Contains(p, "debian"):
 		return "admin"
-	case strings.Contains(p, "amazon linux"),
+	case strings.Contains(p, "amazon linux"), strings.HasPrefix(p, "amzn"), strings.HasPrefix(p, "al2023-"),
 		strings.Contains(p, "red hat"), strings.Contains(p, "rhel"),
-		strings.Contains(p, "suse"):
+		strings.Contains(p, "suse"), strings.Contains(p, "sles"):
 		return "ec2-user"
 	}
 	return ""

@@ -81,7 +81,8 @@ struct ScanView_: View {
 
     func statusText(_ c: Candidate) -> String {
         if let e = c.existing { return L("scan.existing", ["where": e]) }
-        return c.writable ? (c.pingStatus ?? "") : (c.notes?.first?.text ?? "")
+        // A stopped instance has no PingStatus: show its note ("Stopped: ...") instead.
+        return c.writable ? (c.pingStatus ?? c.notes?.first?.text ?? "") : (c.notes?.first?.text ?? "")
     }
 
     func statusColor(_ c: Candidate) -> Color {
