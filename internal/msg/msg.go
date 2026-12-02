@@ -14,9 +14,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/aws/smithy-go"
 )
 
 // Args are a message's named arguments. Values are strings, numbers, booleans, string lists or messages.
@@ -26,6 +29,9 @@ type Args map[string]any
 type M struct {
 	Key  string `json:"key"`
 	Args Args   `json:"args,omitempty"`
+	// Full is the complete text of the error behind the "error" argument when that argument was shortened (see
+	// Detail). It goes to the log only, never to the UI.
+	Full string `json:"-"`
 }
 
 // New returns a message. kv are alternating argument names and values.
@@ -41,7 +47,44 @@ func New(key string, kv ...any) M {
 }
 
 // Raw wraps free-form text (usually an error from a dependency) that has no key of its own.
-func Raw(err error) M { return New(KeyError, "error", err.Error()) }
+func Raw(err error) M { return New(KeyError).WithErr(err) }
+
+// Detail is the short form of err for the "error" argument. For an AWS API error it is just "Code: message": the
+// SDK's full text adds the operation, the retry count, the HTTP status and the request ID, which only bury the
+// cause in a menu or notification. Other errors keep their text. The full text stays in M.Full for the log.
+func Detail(err error) string {
+	var api smithy.APIError
+	if errors.As(err, &api) {
+		if m := api.ErrorMessage(); m != "" {
+			return api.ErrorCode() + ": " + m
+		}
+		return api.ErrorCode()
+	}
+	return err.Error()
+}
+
+// WithErr sets the "error" argument to the short form of err and keeps the full text for the log.
+func (m M) WithErr(err error) M {
+	if err == nil {
+		return m
+	}
+	args := make(Args, len(m.Args)+1)
+	maps.Copy(args, m.Args)
+	args["error"] = Detail(err)
+	m.Args = args
+	if full := err.Error(); full != args["error"] {
+		m.Full = full
+	}
+	return m
+}
+
+// LogValue logs the English text plus, when the detail was shortened, the full error (request IDs and so on).
+func (m M) LogValue() slog.Value {
+	if m.Full == "" {
+		return slog.StringValue(m.String())
+	}
+	return slog.GroupValue(slog.String("msg", m.String()), slog.String("full", m.Full))
+}
 
 // KeyError is the generic message: just the untranslated detail.
 const KeyError = "error"
@@ -134,12 +177,7 @@ func Wrap(err error, key string, kv ...any) error {
 	if err == nil {
 		return nil
 	}
-	m := New(key, kv...)
-	if m.Args == nil {
-		m.Args = Args{}
-	}
-	m.Args["error"] = err.Error()
-	return &Error{M: m, Err: err}
+	return &Error{M: New(key, kv...).WithErr(err), Err: err}
 }
 
 // From returns the message carried by err (the outermost Messager in its chain), or the generic message

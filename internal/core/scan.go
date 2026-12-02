@@ -66,7 +66,7 @@ func (e *CredentialsError) Error() string { return e.Message().String() }
 
 // Message implements msg.Messager.
 func (e *CredentialsError) Message() msg.M {
-	return msg.New("profile.credentials_invalid", "profile", e.Profile, "error", e.Err.Error())
+	return msg.New("profile.credentials_invalid", "profile", e.Profile).WithErr(e.Err)
 }
 
 func (e *CredentialsError) Unwrap() error { return e.Err }

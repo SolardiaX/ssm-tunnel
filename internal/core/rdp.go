@@ -77,7 +77,7 @@ func (p *rdpPlan) provision(ctx context.Context, env *Env, tid string, h Hooks, 
 			st.Save(env.StateDir)
 		}
 		// Degrade instead of blocking: the tunnel stays usable (4.11).
-		h.emit(Event{Tunnel: p.tunnel, Level: Warn, Notify: true, Msg: msg.New("rdp.provision_failed", "error", err.Error())})
+		h.emit(Event{Tunnel: p.tunnel, Level: Warn, Notify: true, Msg: msg.New("rdp.provision_failed").WithErr(err)})
 		return
 	}
 	// The log records only "set a password for account X", never the password itself.

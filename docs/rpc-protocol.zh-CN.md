@@ -21,7 +21,7 @@
 
 - 界面在自己的字符串表里查这个 key（`ui/macos/Resources/<语言>.lproj/Localizable.strings`，键名为 `msg.<key>`），填入 `{name}` 占位符；当前语言没有就用英文，英文也没有就显示 key 本身。
 - 英文模板在 `internal/msg/catalog.go`，CLI 输出和英文界面用的都是它。`TestUICatalogs` 检查界面的两种语言都包含所有 key，且占位符一致。
-- `error` 参数是不翻译的详情（AWS SDK 的错误等）。模板里没有 `{error}` 时，界面把它放在消息后面（通知正文，或者 tooltip 里冒号之后）。
+- `error` 参数是不翻译的详情（AWS SDK 的错误等）。模板里没有 `{error}` 时，界面把它放在消息后面（通知正文，或者 tooltip 里冒号之后）。AWS API 错误只保留 `错误码: 消息`（例如 `InsufficientInstanceCapacity: Insufficient capacity.`）；SDK 的完整错误文本（含操作名、重试次数、HTTP 状态码和请求 ID）只写进 core 的日志。
 - 参数值可以是字符串、数字、布尔值、列表（按当前语言的分隔符连接）或嵌套的 `Msg` 对象（原地展开）。
 - 通用 key `error`（模板为 `{error}`）用来包装没有专门 key 的错误。
 - **key 是协议的一部分**：不能改名，也不能挪作他用；需要时新增 key。

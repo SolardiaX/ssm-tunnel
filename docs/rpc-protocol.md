@@ -21,7 +21,7 @@ A `Msg` is a stable key plus named arguments:
 
 - The UI looks the key up in its own catalog (`ui/macos/Resources/<lang>.lproj/Localizable.strings`, as `msg.<key>`), fills the `{name}` placeholders and falls back to English, then to the key itself.
 - The English templates live in `internal/msg/catalog.go`; they are what the CLI prints and what the English UI shows. `TestUICatalogs` checks that both UI languages have every key with the same placeholders.
-- An `error` argument is untranslated detail (an AWS SDK error and so on). When the template doesn't contain `{error}`, the UI shows it after the message (as a notification body, or after ": " in a tooltip).
+- An `error` argument is untranslated detail (an AWS SDK error and so on). When the template doesn't contain `{error}`, the UI shows it after the message (as a notification body, or after ": " in a tooltip). For an AWS API error it is only `Code: message` (e.g. `InsufficientInstanceCapacity: Insufficient capacity.`); the SDK's full text, with the operation, retry count, HTTP status and request ID, goes to the core's log only.
 - Argument values are strings, numbers, booleans, lists (joined with the language's list separator), or nested `Msg` objects (rendered in place).
 - The generic key `error` (template `{error}`) wraps errors that have no key of their own.
 - **Keys are part of the protocol**: never rename or repurpose one; add a new key instead.

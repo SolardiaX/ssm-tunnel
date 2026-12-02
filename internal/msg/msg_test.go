@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"unicode"
+
+	"github.com/aws/smithy-go"
 )
 
 func TestString(t *testing.T) {
@@ -197,5 +199,24 @@ func TestEnglishSources(t *testing.T) {
 			}
 			return nil
 		})
+	}
+}
+
+func TestShortAWSErrorDetail(t *testing.T) {
+	api := &smithy.GenericAPIError{Code: "InsufficientInstanceCapacity", Message: "Insufficient capacity."}
+	full := fmt.Errorf("operation error EC2: StartInstances, exceeded maximum number of attempts, 2, https response error StatusCode: 500, RequestID: 00000000-0000-0000-0000-000000000000, %w", api)
+	m := From(Wrap(full, "instance.start_failed"))
+	if m.Args["error"] != "InsufficientInstanceCapacity: Insufficient capacity." {
+		t.Errorf("UI detail = %q", m.Args["error"])
+	}
+	if !strings.Contains(m.Full, "RequestID") {
+		t.Errorf("the full error must stay for the log: %q", m.Full)
+	}
+	if b, _ := json.Marshal(m); strings.Contains(string(b), "RequestID") {
+		t.Errorf("the full error must not reach the UI: %s", b)
+	}
+	plain := errors.New("dial tcp: i/o timeout")
+	if m := Raw(plain); m.Args["error"] != plain.Error() || m.Full != "" {
+		t.Errorf("non-AWS errors keep their text: %+v", m)
 	}
 }

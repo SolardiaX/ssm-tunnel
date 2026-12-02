@@ -91,7 +91,7 @@ func cmdServe(args []string) (int, error) {
 		// Silently renew the profiles signed in last time: on failure just notify, never open a browser (4.2).
 		for name, err := range m.SilentLogin(ctx) {
 			hooks.Emit(core.Event{Level: core.Warn, Notify: true, Action: "login", Profile: name,
-				Msg: msg.New("profile.sign_in_needed", "profile", name, "error", err.Error())})
+				Msg: msg.New("profile.sign_in_needed", "profile", name).WithErr(err)})
 		}
 	}()
 

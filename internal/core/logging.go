@@ -6,6 +6,7 @@ import (
 	"regexp"
 
 	"ssm-tunnel/internal/logfile"
+	"ssm-tunnel/internal/msg"
 	"ssm-tunnel/internal/paths"
 )
 
@@ -34,7 +35,7 @@ func WithLog(h Hooks, log *slog.Logger) Hooks {
 		switch {
 		case e.Status != nil:
 			s := e.Status
-			log.Info("tunnel status", "tunnel", s.Name, "state", s.State, "active", s.Active, "reason", s.Reason, "error", s.LastError)
+			log.Info("tunnel status", "tunnel", s.Name, "state", s.State, "active", s.Active, "reason", s.Reason, "error", logMsg(s.LastError))
 		case e.AccountsChanged:
 		default:
 			lv := slog.LevelInfo
@@ -44,11 +45,23 @@ func WithLog(h Hooks, log *slog.Logger) Hooks {
 			case Error:
 				lv = slog.LevelError
 			}
-			log.Log(nil, lv, e.Text, "tunnel", e.Tunnel)
+			if e.Text != "" {
+				log.Log(nil, lv, e.Text, "tunnel", e.Tunnel)
+			} else if !e.Msg.IsZero() {
+				log.Log(nil, lv, "message", "tunnel", e.Tunnel, "msg", e.Msg) // with the full error, see msg.M.LogValue
+			}
 		}
 		if next != nil {
 			next(e)
 		}
 	}
 	return h
+}
+
+// logMsg avoids calling LogValue on a nil *msg.M.
+func logMsg(m *msg.M) any {
+	if m == nil {
+		return ""
+	}
+	return *m
 }

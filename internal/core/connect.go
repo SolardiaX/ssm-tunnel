@@ -339,7 +339,7 @@ func endMsg(r tunnel.Reason, err error) msg.M {
 	}
 	m := r.Msg()
 	if err != nil && err.Error() != r.String() {
-		m = msg.New(m.Key, "error", err.Error())
+		m = msg.New(m.Key).WithErr(err)
 	}
 	return m
 }
@@ -374,7 +374,7 @@ func tunnelEvent(e tunnel.Event, say func(Level, string, ...any), tell func(Leve
 		if tunnel.Classify(e.Err) == tunnel.ReasonAccessDenied {
 			key = "tunnel.key_push_denied" // name the missing action and the ec2:osuser condition (Section 6)
 		}
-		tell(Error, true, msg.New(key, "error", e.Err.Error()))
+		tell(Error, true, msg.New(key).WithErr(e.Err))
 	case tunnel.EventConnOpened:
 		publish(func(s *TunnelStatus) { s.Active = e.Active })
 	case tunnel.EventConnClosed:

@@ -146,7 +146,7 @@ func (m *Manager) refreshInstances(ctx context.Context, profile string) {
 				if st.MarkShown("instances-denied/"+profile, time.Now()) {
 					st.Save(m.env.StateDir)
 					m.hooks.emit(Event{Profile: profile, Level: Warn, Notify: true,
-						Msg: msg.New("instance.status_denied", "profile", profile, "error", err.Error())})
+						Msg: msg.New("instance.status_denied", "profile", profile).WithErr(err)})
 				}
 			}
 			continue
