@@ -261,6 +261,14 @@ func registerMethods(conn *rpc.Conn, m *core.Manager) {
 		m.Disconnect("", in.ID)
 		return none{}, nil
 	})
+	handle("instance.stop", func(_ context.Context, p json.RawMessage) (any, error) {
+		var in byID
+		if err := rpc.Decode(p, &in); err != nil {
+			return nil, err
+		}
+		// The UI confirmed (section 7, rule 12); only tunnel IDs from the config are accepted (5.4).
+		return none{}, m.StopInstance(in.ID)
+	})
 	handle("tunnel.disconnectAll", func(_ context.Context, p json.RawMessage) (any, error) {
 		if err := rpc.Decode(p, &none{}); err != nil {
 			return nil, err

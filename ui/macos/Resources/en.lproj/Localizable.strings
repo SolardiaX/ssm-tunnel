@@ -12,6 +12,7 @@
 "button.confirm" = "Confirm";
 "button.connect_anyway" = "Connect Anyway";
 "button.start_and_connect" = "Start and Connect";
+"button.stop_instance" = "Stop Instance";
 "button.copy" = "Copy";
 "button.delete" = "Delete";
 "button.refresh" = "Refresh";
@@ -67,6 +68,7 @@
 "state.disconnected" = "Not connected";
 "state.instance_gone" = "Instance no longer exists";
 "state.instance_stopped" = "Instance stopped";
+"state.instance_stopping" = "Instance stopping";
 "state.not_registered" = "Not registered with SSM";
 "state.instance_offline" = "Instance offline";
 
@@ -76,7 +78,11 @@
 "offline.confirm" = "{why}. Connect anyway?";
 "offline.confirm.body" = "This is the status cached by SSM; the instance may be reachable anyway.";
 "start.confirm" = "{name}: the instance is stopped. Start it and connect?";
-"start.confirm.body" = "This starts the EC2 instance (ec2:StartInstances); it then runs, and is billed, until someone stops it again. Waiting for it to come online usually takes under two minutes.";
+"start.confirm.body" = "This starts the EC2 instance (ec2:StartInstances); it then runs, and is billed, until it is stopped (Stop Instance… in the tunnel's menu, or ssmt stop). Waiting for it to come online usually takes under two minutes.";
+"stop.confirm" = "Stop the instance behind {name}?";
+"stop.confirm.body" = "This stops EC2 instance {instance} ({profile} · {region}) with ec2:StopInstances. Data on instance store volumes is lost; EBS volumes are kept.";
+"stop.confirm.shared" = "Tunnels on this instance: {names}";
+"stop.confirm.running" = "These tunnels will be disconnected: {names}";
 
 "tunnel.connect" = "Connect";
 "tunnel.disconnect" = "Disconnect";
@@ -92,10 +98,12 @@
 "tunnel.connection_info" = "Connection Info";
 "tunnel.copy_rdp_password" = "Copy RDP Password";
 "tunnel.delete_rdp_accounts" = "Delete ssmt-* Accounts on the Instance…";
+"tunnel.stop_instance" = "Stop Instance…";
 
 "alert.copy_failed" = "Copy failed";
 "alert.copied" = "Copied";
 "alert.connect_failed" = "Connect failed";
+"alert.stop_failed" = "Could not stop the instance";
 "alert.sign_in_failed" = "Sign-in to {profile} failed";
 "alert.write_failed" = "Couldn't write the config";
 "alert.needs_sign_in" = "{profile} needs to sign in first";
@@ -281,6 +289,7 @@
 "msg.info.note.rdp_user" = "The password changes on every connection, so don't let your client save it; copy it with \"Copy RDP Password\" in the menu";
 "msg.info.note.ssh_alias" = "Requires {include}";
 "msg.info.remark.own_accounts" = "User name and password come from the instance's own accounts; the app is not involved";
+"msg.instance.gone" = "Instance {instance} no longer exists";
 "msg.instance.not_registered" = "The instance is not registered with SSM (checked only in {region}; a wrong region, an instance role without AmazonSSMManagedInstanceCore, or no route to the SSM endpoints all cause this)";
 "msg.instance.ping_status" = "The instance's SSM Agent status is {status} (a cached value; the instance may be reachable anyway)";
 "msg.instance.query_failed" = "Failed to query the instance status";
@@ -289,6 +298,9 @@
 "msg.instance.start_timeout" = "The instance did not come online within {min} minutes; it may still be starting, so try connecting again shortly";
 "msg.instance.starting" = "Starting the instance and waiting for its SSM Agent to come online";
 "msg.instance.status_denied" = "Not authorized to read instance status for {profile} (needs ec2:DescribeInstances and ssm:DescribeInstanceInformation); the menu can't show stopped or offline instances";
+"msg.instance.stop_denied" = "Not authorized to stop the instance (needs ec2:StopInstances)";
+"msg.instance.stop_failed" = "Failed to stop the instance";
+"msg.instance.stop_timeout" = "The instance did not stop within {min} minutes; check it in the EC2 console";
 "msg.instance.stopped" = "The instance is stopped";
 "msg.instance.stopping" = "The instance is stopping; wait until it has stopped, then connect again to start it";
 "msg.key.auto_rotated" = "The key was {days} days old and has been rotated (new fingerprint {fingerprint}); tools that imported the private key, such as Termius, need to import it again";

@@ -1,4 +1,4 @@
-// Package core is the single implementation of the tunnel connection flow (design doc 4.5, 5.2). Both ssmt up and ssmt serve use it:
+// Package core is the single implementation of the tunnel connection flow (design doc 4.5, 5.2). Both ssmt connect and ssmt serve use it:
 // the former prints events to the terminal, the latter turns them into JSON-RPC notifications. core **never writes stdout**:
 // in serve mode stdout is the RPC channel.
 package core

@@ -46,6 +46,7 @@ If the protocol versions differ, `-32002` is returned and the UI should suggest 
 | `discovery.scan` | `{profile, allRegions?}` | `ScanView` | Read-only; results are held in the core. When the config has no `regions`, scans every enabled region; when `allRegions` is true, scans all even if `regions` is set. Returns `-32004` when credentials are invalid, and the UI prompts the user to sign in first |
 | `discovery.apply` | `{scanId, instanceIds: [...]}` | `{written}` | Appends only the selected new instances, and records the regions that have tunnels under this profile into its `regions`; errors if the scan result has expired |
 | `tunnel.connect` | `{id, force?, startInstance?, noIdleTimeout?}` | `{}` | Returns immediately; progress is pushed via events. `force` is for "Connect Anyway". `startInstance` starts the instance first if it is stopped (`ec2:StartInstances`): send it **only after the user confirmed** "Start and Connect" |
+| `instance.stop` | `{id}` | `{}` | Stops the instance behind the tunnel (`ec2:StopInstances`) after disconnecting this core's tunnels on it. Send it **only after the user confirmed**. Returns once EC2 accepted the stop; the status follows in snapshots |
 | `tunnel.disconnect` | `{id}` | `{}` | Returns only after wind-down completes (up to about 40 seconds) |
 | `tunnel.disconnectAll` | `{}` | `{}` | |
 | `tunnel.info` | `{id}` | `Info` | Connection info, **without the RDP password**; the UI copies it to the clipboard |

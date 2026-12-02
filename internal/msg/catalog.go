@@ -38,6 +38,10 @@ var English = map[string]string{
 	"instance.start_denied":   "Not authorized to start the instance (needs ec2:StartInstances; instances with encrypted volumes may also need kms:CreateGrant on the volume key)",
 	"instance.start_failed":   "Failed to start the instance",
 	"instance.status_denied":  "Not authorized to read instance status for {profile} (needs ec2:DescribeInstances and ssm:DescribeInstanceInformation); the menu can't show stopped or offline instances",
+	"instance.gone":           "Instance {instance} no longer exists",
+	"instance.stop_denied":    "Not authorized to stop the instance (needs ec2:StopInstances)",
+	"instance.stop_failed":    "Failed to stop the instance",
+	"instance.stop_timeout":   "The instance did not stop within {min} minutes; check it in the EC2 console",
 
 	// Profiles and sign-in.
 	"profile.not_found":                 "Profile {profile} is not in ~/.aws/config",

@@ -52,13 +52,13 @@ func terminalHooks(t *config.Tunnel) core.Hooks {
 			return ok
 		},
 		ShowSecret: func(_, user, pw string) {
-			// The CLI phase uses no clipboard: the password appears exactly once, in the foreground output of ssmt up (4.11, 5.5).
+			// The CLI phase uses no clipboard: the password appears exactly once, in the foreground output of ssmt connect (4.11, 5.5).
 			fmt.Printf("  RDP user      %s\n  RDP password  %s\n  The password is invalidated automatically on disconnect; do not let the RDP client save it\n", user, pw)
 		},
 	}
 }
 
-func cmdUp(args []string) (int, error) {
+func cmdConnect(args []string) (int, error) {
 	var name string
 	var opts core.ConnectOptions
 	for _, a := range args {
@@ -76,7 +76,7 @@ func cmdUp(args []string) (int, error) {
 		}
 	}
 	if name == "" {
-		return ExitUsage, errors.New("usage: ssmt up <name> [--no-idle-timeout] [--force] [--start]")
+		return ExitUsage, errors.New("usage: ssmt connect <name> [--no-idle-timeout] [--force] [--start]")
 	}
 	cfg, err := loadConfig()
 	if err != nil {
@@ -94,12 +94,12 @@ func cmdUp(args []string) (int, error) {
 	if err != nil {
 		return ExitUsage, err
 	}
-	log, closeLog := core.OpenLog("up-" + t.Name)
+	log, closeLog := core.OpenLog("connect-" + t.Name)
 	defer closeLog()
 	env.Log = log
-	log.Info("ssmt up started", "tunnel", t.Name, "target", t.Target, "region", t.Region, "profile", t.Profile, "pid", os.Getpid())
+	log.Info("ssmt connect started", "tunnel", t.Name, "target", t.Target, "region", t.Region, "profile", t.Profile, "pid", os.Getpid())
 	h := core.WithLog(terminalHooks(t), log)
-	// Check ssh_config on every ssmt up start, so CLI-only users get the latest snippet without running serve (4.10.2).
+	// Check ssh_config on every ssmt connect start, so CLI-only users get the latest snippet without running serve (4.10.2).
 	core.RegenSSHConfig(cfg, h)
 
 	// The first Ctrl-C exits gracefully, the second one forces exit.

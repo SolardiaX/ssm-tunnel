@@ -22,7 +22,7 @@ func cmdKey(args []string) (int, error) {
 	case "show":
 		k, err := store.Load()
 		if errors.Is(err, fs.ErrNotExist) {
-			fmt.Println("No app-managed key yet; it is generated automatically on the first ssmt up of an SSH tunnel")
+			fmt.Println("No app-managed key yet; it is generated automatically on the first ssmt connect of an SSH tunnel")
 			return ExitOK, nil
 		}
 		if err != nil {

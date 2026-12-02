@@ -37,7 +37,8 @@ through EC2 Instance Connect on each connection, and closes idle tunnels by itse
   appends tunnels to `config.yaml` without touching existing entries.
 - **Grouped by account.** The menu shows each AWS profile with its sign-in state and time left, and its tunnels
   with live status: connections, idle disconnect, offline or missing instances, missing permissions. A stopped
-  instance can be started from the menu (after confirming) and is connected once it is online.
+  instance can be started from the menu and is connected once it is online; "Stop Instance…" stops it again (both
+  ask first).
 - **Sign-in built on your AWS CLI setup.** Profiles come from `~/.aws/config` (SSO, `credential_process`, assume
   role with MFA). The app stores no credentials.
 - **Copy-ready connection info.** Host, port, user, key path, a generated `ssh_config` snippet for `ssh <alias>`,
@@ -95,7 +96,8 @@ The app uses your own AWS credentials and can never do more than they allow. The
 | `ec2:DescribeInstances`, `ssm:DescribeInstanceInformation` | Instance discovery, instance status in the menu, the check before connecting | Scanning says "Not authorized to list instances" and names the action; the menu can't show stopped or offline instances (you're told once); tunnels can still be written by hand |
 | `ec2:DescribeRegions` | Scanning every enabled region | Only the profile's default region is scanned |
 | `ec2-instance-connect:SendSSHPublicKey` | Pushing the SSH key before each connection | SSH login fails; the notification names the action and the `ec2:osuser` condition |
-| `ec2:StartInstances` (optional) | "Start and Connect" for stopped instances | Only starting is unavailable ("Not authorized to start the instance") |
+| `ec2:StartInstances` (optional) | "Start and Connect", `ssmt start` | Only starting is unavailable ("Not authorized to start the instance") |
+| `ec2:StopInstances` (optional) | "Stop Instance…", `ssmt stop` | Only stopping is unavailable ("Not authorized to stop the instance") |
 | `ssm:StartSession` on `AWS-StartNonInteractiveCommand` (optional) | Windows RDP credential provisioning | Only that feature is unavailable |
 
 A least-privilege policy for the required and recommended actions. Replace `<region>` and `<account>`, and list
@@ -143,15 +145,16 @@ the login users of your AMIs under `ec2:osuser`:
 }
 ```
 
-Add these statements only for the optional features. Starting instances is the only EC2 write the app performs, and
-it asks for confirmation every time; instances with EBS volumes encrypted by a customer managed KMS key may also
-need `kms:CreateGrant` on that key.
+Add these statements only for the optional features; keep just one of the two EC2 actions if users should only start
+or only stop instances. Starting and stopping are the only EC2 writes the app performs, and it asks for confirmation
+every time. Instances with EBS volumes encrypted by a customer managed KMS key may also need `kms:CreateGrant` on
+that key to start.
 
 ```json
 {
-  "Sid": "StartStoppedInstances",
+  "Sid": "StartStopInstances",
   "Effect": "Allow",
-  "Action": "ec2:StartInstances",
+  "Action": ["ec2:StartInstances", "ec2:StopInstances"],
   "Resource": "arn:aws:ec2:<region>:<account>:instance/*"
 },
 {
@@ -194,7 +197,7 @@ From the command line:
 ```sh
 ssmt login dev
 ssmt scan dev --apply          # discover instances and write the config
-ssmt up web-1                  # run a tunnel in the foreground; Ctrl-C to stop
+ssmt connect web-1                  # run a tunnel in the foreground; Ctrl-C to stop
 ssh -p 23001 ec2-user@127.0.0.1
 ```
 
@@ -227,8 +230,9 @@ All options are described in [section 4.1 of the design document](docs/ssm-tunne
 ssmt login [<profile> [--force]] / logout <profile>  sign in (again) or out; without arguments, list profiles
 ssmt ls [--json]                              list tunnels and their state
 ssmt scan <profile> [--apply]                 discover instances; --apply writes the config
-ssmt up <name> [--no-idle-timeout] [--force] [--start]
+ssmt connect <name> [--no-idle-timeout] [--force] [--start]
                                               run a tunnel in the foreground; --start starts a stopped instance
+ssmt start|stop <name> [--yes] [--no-wait]    start or stop the instance behind a tunnel (asks first)
 ssmt info <name> [--json]                     connection info (never includes RDP passwords)
 ssmt key show|rotate                          the app-managed SSH key
 ssmt hostkey forget <name>|--all|--stale      remove host keys from known_hosts

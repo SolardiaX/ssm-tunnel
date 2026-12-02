@@ -23,7 +23,7 @@ const PIDDir = "pids"
 type PIDRecord struct {
 	TunnelID string `json:"tunnel_id"`
 	// OwnerPID is the ssmt process that started this plugin. While the owner is alive the record is not
-	// an orphan, and other ssmt processes must never touch it (multiple ssmt up may coexist, 4.9).
+	// an orphan, and other ssmt processes must never touch it (multiple ssmt connect may coexist, 4.9).
 	OwnerPID int `json:"owner_pid"`
 	// Profile and Region are used on the next start to create an SDK client and call TerminateSession.
 	Profile   string    `json:"profile"`

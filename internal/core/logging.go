@@ -12,7 +12,7 @@ import (
 var reLogName = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 
 // OpenLog opens the core log file (under paths.LogDir, rotated by size). serve uses "core",
-// each ssmt up uses "up-<tunnel name>": several ssmt up can run side by side, each writing its own file, so rotations never collide.
+// each ssmt connect uses "connect-<tunnel name>": several ssmt connect can run side by side, each writing its own file, so rotations never collide.
 // If the file cannot be opened it returns a Logger that discards output, without affecting operation.
 func OpenLog(name string) (*slog.Logger, func()) {
 	dir, err := paths.LogDir()

@@ -2,7 +2,8 @@
 
 # SSM Tunnel 设计文档
 
-> 状态：草案 v6.3 · 日期：2026-12-02
+> 状态：草案 v6.4 · 日期：2026-12-02
+> v6.4 的变更：`ssmt up` 改名为 `ssmt connect`；新增 `ssmt start` / `ssmt stop` 和菜单项"停止实例…"，用来启动和停止隧道所在的实例，每次都要确认（`ec2:StopInstances`，可选）（4.4、4.5、5.5、第 6 节）。
 > v6.3 的变更：连接已停止的实例时提供"启动并连接"（`ec2:StartInstances`，每次都要确认），并等待其 SSM Agent 上线（4.4、4.5）；权限不足时给出各自的提示，而不是空列表或误导性的"无权连接"（4.3、4.5、第 6 节）；第 6 节列出每个功能需要的权限以及缺少时的表现。
 > v6.2 的变更：配置里没写 `regions` 时扫描账号里所有已启用的 region（需要 `ec2:DescribeRegions`），被 SCP 禁止的 region 静默跳过，写入时把有实例的 region 记进 `regions`，并提供"扫描全部 region"（4.3、第 6 节）；每个可用 profile 都能刷新实例列表，凭证无效时提示先登录（4.4）；凭证来源只用 `~/.aws/`（4.2）。
 > v6.1 的变更：实例发现按实例 ID 全局去重（4.3）；明确 `hostkey forget --stale` 的含义并新增 `--all`，不提供清掉所有 `i-*` 条目（4.6、5.5）；同一实例多条 SSH 隧道时不加实例 ID 别名（4.10.2）；双栈 bind 的 macOS 实测结论与 Windows 的 `SO_EXCLUSIVEADDRUSE`（4.5、第 10 节）。
@@ -29,7 +30,7 @@ app 只做一件事：**一个本地使用的 SSM 隧道**，外加让隧道能�
 - **打开哪个工具、怎么打开，完全由用户决定**。用户在自己的工具里保存 `127.0.0.1:端口` 书签即可。
 - 不代替用户打开工具，不生成 `.rdp` 文件，不执行用户自定义的命令。复杂度和大部分安全风险都来自这几项（见第 8 节）。
 - **逻辑全部放在统一的 core 里，界面只是一层外壳**。每个平台用自己的原生技术做托盘和窗口，core 只写一份（见第 5 节）。
-- **core 的生命周期跟随界面**：界面退出、崩溃或被强杀时，core 随之退出并断开所有隧道。**不做独立的后台守护进程，不注册系统服务，不监听任何本地 socket**。想让隧道在后台长期存在，用 `ssmt up` 在终端里跑。这条原则整块省掉了守护进程化、服务注册与退出码语义、本地 socket 的权限与残留清理、以及"CLI 不可用时在客户端复制一份 core 决策逻辑"这四个子系统。
+- **core 的生命周期跟随界面**：界面退出、崩溃或被强杀时，core 随之退出并断开所有隧道。**不做独立的后台守护进程，不注册系统服务，不监听任何本地 socket**。想让隧道在后台长期存在，用 `ssmt connect` 在终端里跑。这条原则整块省掉了守护进程化、服务注册与退出码语义、本地 socket 的权限与残留清理、以及"CLI 不可用时在客户端复制一份 core 决策逻辑"这四个子系统。
 - 为了让 CLI 和 IDE 能直接使用隧道，app 会生成一个**只含数据、不含任何可执行指令**的 SSH 配置片段，由用户自己决定是否 `Include`（见 4.10）。
 - 会话结束就是结束：空闲断开或服务端断开后，app **不自动重新建立会话**，客户端会立即连接失败，用户在菜单里重新连接即可。这和 `aws ssm start-session`、`aws sso login` 的行为一致。
 - **core 启动的外部进程只有** `session-manager-plugin`（另外只在设置了退路 `SSMT_SSO_LOGIN=aws-cli` 时启动 `aws sso login`，`ssmt login` 用 `open` / `xdg-open` 打开浏览器）；界面唯一启动的子进程就是 core 自己。启动时一律用参数数组，**不经过 shell**。
@@ -291,6 +292,7 @@ SSH ▸（密钥：指纹 · 复制公钥 · 轮换… · 打开密钥目录 │
 - 连接信息 ▸：手动配置工具时需要的所有信息，每一项点击即可复制（见 4.10）。每行是复制图标、名称和值；说明（比如需要加 Include 那一行）只在 tooltip 里。分隔线之后，SSH 隧道有"复制 SSH 命令" / "复制 scp 命令"（命令太长，完整命令在 tooltip 里），所有隧道都有"复制全部"；复制后托盘图标短暂变成对勾
 - 详情…：一个独立窗口。顶部是状态图标、名字、类型和本地地址，以及状态文字。**隧道**：本地地址、远程端口、登录用户（RDP 隧道是 RDP 用户）、空闲断开、最近推送公钥、结束原因、最近错误。**实例**：实例 ID、Name 标签（和隧道名不同时才显示，注明只用于显示）、实例类型（带架构）、EC2 状态、平台、私有 IP、公有 IP、可用区、启动时间、实例配置文件、SSM（PingStatus 和 agent 版本）、最后心跳。**账号**：Profile、Region、账号 ID。底部是"实例信息查询于 N 分钟前"和"刷新"，以及连接 / 断开、复制连接信息、清除主机密钥记录（仅 SSH，见 4.6）和"AWS 控制台"链接。实例信息来自 4.4 已有的两次调用里的更多字段，**不需要新的 IAM 权限**；不放进快照，打开详情时由 `tunnel.details` 单独取。打开时先显示缓存，再在后台刷新一次；同一条隧道两次刷新至少隔 10 秒。"AWS 控制台"只是一个固定格式的链接（region 和实例 ID 都先校验格式），不带任何凭证
 - 仅 RDP 隧道（见 4.11），分隔线之后：复制 RDP 密码（只在凭据就绪、也就是已连接时出现）、删除实例上的 ssmt-* 账号…（只在开启 `rdp.provision_account` 时出现；关掉之后，残留的账号用 `ssmt rdp forget` 清理）。两项都没有时不加分隔线
+- 停止实例…（只在 EC2 状态是 `running` 时出现），分隔线之后：每次都要确认；确认框写明实例、profile 和 region，同一台实例上的其他隧道，以及会被断开的隧道。core 先断开自己在这台实例上的隧道，再调用 `ec2:StopInstances`（普通停止，不休眠、不强制），显示"实例正在停止"，停止后再刷新一次状态（4.5）
 
 状态图标（SF Symbols；上面的纯文本示意用第一列的字符代替）：
 
@@ -308,7 +310,7 @@ SSH ▸（密钥：指纹 · 复制公钥 · 轮换… · 打开密钥目录 │
 
 - **实例层面的状态（⊘ ⚠ ① 和"实例已不存在"）从哪来**：对配置里已有的实例做轻量查询——按 region 分组，每个 region 一次 `ec2:DescribeInstances`（用 `instance-id` 过滤，查不到的实例不会让整个调用报错）和一次 `ssm:DescribeInstanceInformation`，比完整扫描便宜得多。凭证验证成功时（登录、连接、扫描）和每 5 分钟查一次，只针对已登录的 profile。隧道没在运行时，实例层面的问题优先显示：已不存在 > 已停止 > 未注册到 SSM > 离线；旧版 agent 的 ① 在任何状态下都显示。点"连接"一台已停止的实例时先确认"启动并连接"（4.5）；显示为离线或未注册的实例则确认"仍然连接"（PingStatus 是缓存值，4.5）。没有这两个只读调用的权限时无法显示这些图标，app 对每个 profile 只提示一次（第 6 节），不在每次刷新时提示；"实例已不存在"的隧道不提供连接，由用户自己决定要不要从配置里删（4.3）。"详情…"里显示平台、agent 版本、PingStatus 和最近一次推送公钥的时间。
 - "RDP 凭据已就绪"只在开了凭据下发的 Windows 隧道已连接时显示，放在连接数前面（`RDP 凭据已就绪 · 1 个连接`）；会话结束就消失。
-- **会修改实例的操作要确认**（见第 7 节第 12 条）：RDP 凭据下发、删除 `ssmt-*` 账号和启动已停止的实例属于这一类。菜单里不做环境标记——profile 名和账号 ID 已经是环境的识别信息，而一个用户自己能改的标签既拦不住有意的操作，又会把人训练成无脑点确定。真正的环境边界由 IAM 划（见第 6 节）。
+- **会修改实例的操作要确认**（见第 7 节第 12 条）：RDP 凭据下发、删除 `ssmt-*` 账号，以及启动或停止实例属于这一类。菜单里不做环境标记——profile 名和账号 ID 已经是环境的识别信息，而一个用户自己能改的标签既拦不住有意的操作，又会把人训练成无脑点确定。真正的环境边界由 IAM 划（见第 6 节）。
 - 出错时发系统通知，比如凭证过期、实例离线、端口被占用、公钥推送失败。标题是翻译后的消息加" · <隧道名>"，正文是未翻译的详细信息（AWS 错误等），没有就空着；建议的操作是通知上的按钮："重新登录"、"仍然尝试连接"、"启动并连接"（真正启动前仍会弹确认框）或"编辑配置"。
 - core 还没发来第一份状态时，菜单只有"正在启动…"和退出；读取状态失败时是"⚠ 读取状态失败"、打开日志目录、退出；core 退出或启动失败时是"⚠ <原因>"、重新启动、打开日志目录、退出。其他时候"打开日志目录"在关于窗口里，挨着"复制诊断信息"。
 
@@ -342,7 +344,7 @@ ssmmessages ──▶ 实例上的 SSM Agent ──▶ 实例的 22 或 3389 端
    - 第一次因为 `AccessDenied` 连接失败时，把这条隧道标成"**无权连接**"记在状态文件里，之后菜单里直接显示这个状态，不再每次都失败一遍。这和"未注册到 SSM""实例离线"一样是一种正常状态——组织限定了范围就会出现（见附录 9.5）。用户点一下可以强制重试，以防权限刚被授予。
    - 注意 `PingStatus` 是**缓存值**，受 agent 心跳间隔影响：显示 `Online` 的实例也可能已经掉线，显示 `ConnectionLost` 的也可能其实能连。所以这一步只是**提前给出更清楚的提示，不是保证**；提示里要提供"仍然尝试连接"，不能把用户堵死。
    - 这一步只是提示，所以**没有 `ssm:DescribeInstanceInformation` 权限时跳过**，而不是当成失败：缺一个只读权限不能让隧道被标成"无权连接"，`StartSession` 本身可能是允许的。
-   - **已停止的实例。** 实例不是 Online 时，读取它的 EC2 状态（`ec2:DescribeInstances`，按 `instance-id` 过滤）。`stopped` 的实例提示"实例已停止"并提供"**启动并连接**"按钮，而不是"仍然尝试连接"——后者只会以 `TargetNotConnected` 失败。启动会改动 AWS 资源，所以**每次都要确认**（第 7 节第 12 条；CLI 以 `ssmt up --start` 作为确认）。确认后调用 `ec2:StartInstances`，然后每 5 秒轮询一次，直到实例 `running` 且 agent 报告 `Online`，最多等 5 分钟；期间菜单显示"正在启动实例…"。如果实例退回 `stopped`（容量不足、无权使用的 KMS 密钥），用 EC2 给出的状态原因报错。等待期间断开只会停止等待，不会停止实例。`pending` 的实例直接等待；`stopping` 的提示"等它完全停止后再连接"。**app 从不停止实例**：它启动实例只是因为用户要求，停不停由用户决定。
+   - **已停止的实例。** 实例不是 Online 时，读取它的 EC2 状态（`ec2:DescribeInstances`，按 `instance-id` 过滤）。`stopped` 的实例提示"实例已停止"并提供"**启动并连接**"按钮，而不是"仍然尝试连接"——后者只会以 `TargetNotConnected` 失败。启动会改动 AWS 资源，所以**每次都要确认**（第 7 节第 12 条；CLI 以 `ssmt connect --start` 作为确认）。确认后调用 `ec2:StartInstances`，然后每 5 秒轮询一次，直到实例 `running` 且 agent 报告 `Online`，最多等 5 分钟；期间菜单显示"正在启动实例…"。如果实例退回 `stopped`（容量不足、无权使用的 KMS 密钥），用 EC2 给出的状态原因报错。等待期间断开只会停止等待，不会停止实例。`pending` 的实例直接等待；`stopping` 的提示"等它完全停止后再连接"。**app 从不自行停止实例**（断开、空闲或退出时都不会）：只有用户通过"停止实例…"或 `ssmt stop` 明确要求时才停止（4.4、5.5）。
    - `ec2:StartInstances` 被拒绝时用单独的消息说明（"无权启动这台实例"），**不要**标成"无权连接"：那个状态说的是 `StartSession`，而它很可能是允许的。没有 `ec2:DescribeInstances` 权限时跳过已停止检查，按原流程继续。
 3. **直接尝试 bind 两个栈的监听**（见下面的监听地址），不要先查空闲再 bind——那中间有竞态。bind 失败就按上面的规则处理。
 4. 用 SDK 调用 `ssm:StartSession`，文档为 `AWS-StartPortForwardingSession`，参数 `portNumber=<remote_port>`、`localPortNumber=0`，让 plugin 随机选一个本地端口。`localPortNumber` 的默认值本来就是 `0`，文档的说明是 "An open port is chosen at run-time if not provided"，所以不传也可以。
@@ -408,7 +410,7 @@ ssmmessages ──▶ 实例上的 SSM Agent ──▶ 实例的 22 或 3389 端
 等待循环要有四路 `select`：ctx 取消、总超时、**`<-reaped`**、以及轮询拨号。`<-reaped` 这一路很关键——**进程比端口先死时立刻失败并带上错误分类**，而不是傻等满整个超时。就绪判定必须是"真的能连上"，不是"进程还活着"。
 - 每条隧道在状态目录（见 4.1）的 `pids/` 子目录下记一个文件，内容包含 plugin 的 pid、**拉起它的 ssmt 进程的 pid（主人）**、profile、region、启动时间、隧道标识和**最新的 session ID**（供下次启动清理 AWS 侧的孤儿会话，见 4.5）。
 - **启动清理不要 grep 进程命令行**。命令行里参数的序列化格式不受我们控制（空格、引号、键序都可能变），子串匹配很容易静默失配——**清理逻辑会空转而没人发现**。实现用的是记录里的 pid，再按**完整的可执行文件名**确认身份（macOS 用 `kern.procargs2`，`p_comm` 只有 16 个字符会截断；Linux 用 `/proc/<pid>/exe`）。
-- **主人还活着的记录绝不动**：多个 `ssmt up` 可以并存，别的进程的 plugin 不是孤儿。
+- **主人还活着的记录绝不动**：多个 `ssmt connect` 可以并存，别的进程的 plugin 不是孤儿。
 - **SIGTERM 之前必须验证进程身份**确实是 `session-manager-plugin`，否则会杀掉恰好复用了这个 pid 的无关程序。杀完给内核一点时间释放端口再去 bind。
 
 **会话 ID 会变，必须持续更新**
@@ -637,18 +639,18 @@ func (t *Tunnel) connClosed() {
 
 ### 4.9 启动、自检与其他
 
-- **锁的粒度**（修正了早期版本里"同一用户只能运行一个 core"的说法，它和 5.5 允许多个 `ssmt up` 相矛盾）：
+- **锁的粒度**（修正了早期版本里"同一用户只能运行一个 core"的说法，它和 5.5 允许多个 `ssmt connect` 相矛盾）：
 
 | 锁 | 谁取 | 作用 |
 |---|---|---|
 | 界面层保证唯一 | 平台原生的单实例机制 | core 是界面的子进程，界面唯一就意味着管理者唯一。**不需要单独的管理者锁**——这是"生命周期跟随界面"（见第 2 节）省掉的东西之一 |
-| 无全局锁 | `ssmt up` 和 `ssmt serve` 都不取全局锁 | 多个 `ssmt up` 可以并存，互斥由端口 bind 天然保证（见 4.5 第 3 步）。想同时开多条隧道就是靠这个 |
+| 无全局锁 | `ssmt connect` 和 `ssmt serve` 都不取全局锁 | 多个 `ssmt connect` 可以并存，互斥由端口 bind 天然保证（见 4.5 第 3 步）。想同时开多条隧道就是靠这个 |
 | **共享状态锁** | 任何要写共享文件的操作都要短暂持有 | 见下 |
 
 - **共享状态锁**：`config.yaml`、`~/.ssh/known_hosts`、app 管理的密钥这三样会被 `serve` 和 CLI 同时碰到。任何写操作（`scan --apply`、`key rotate`、`hostkey forget`，以及 4.3 的扫描写入）都要先取一把基于文件的 advisory 锁，写完释放；`serve` 在锁释放后重新读取受影响的文件（配置文件走 4.8 的热加载，密钥和 known_hosts 在下次用到时重读）。没有这把锁，CLI 的 `key rotate` 和 `serve` 正在进行的公钥推送会互相撕裂——4.6 说的"轮换期间持有推送锁"只在单进程内有效，跨进程必须靠文件锁。
 
   **锁必须打在旁置的 sidecar 文件上**（`.../ssmt/state.lock`），**绝不能打在被保护的文件本身上**。因为 `flock` 绑的是 **inode 而不是路径**，而 `config.yaml`、`known_hosts`、密钥这三样恰恰都是我们自己规定要"写临时文件 + rename"原子替换的——一旦被替换，旧锁留在已 unlink 的 inode 上，第二个进程在新 inode 上照样拿到锁，**互斥静默失效**。这个失效是静默的——第二个进程不会报错，两边都认为自己持有锁。sidecar 锁和"被保护文件用 rename 替换"这两件事不冲突，反而互补。实现时要为"锁文件被替换或删除后互斥仍然成立"写一个专门的测试。
-- **`state.json` 不纳入这把锁**，按 **last-write-wins** 处理。`serve` 和多个 `ssmt up` 都会写它（`pids/`、"只提示一次"标记、`AccessDenied` 记忆），并发写可能互相覆盖，但里面没有不可重建的信息——最坏结果就是某个提示多弹一次、顺序号从配置里重新推断（见 4.1）。每次写仍然走"临时文件 + rename"，保证文件本身不会被写坏。`pids/` 下每条隧道一个独立文件，天然不冲突。
+- **`state.json` 不纳入这把锁**，按 **last-write-wins** 处理。`serve` 和多个 `ssmt connect` 都会写它（`pids/`、"只提示一次"标记、`AccessDenied` 记忆），并发写可能互相覆盖，但里面没有不可重建的信息——最坏结果就是某个提示多弹一次、顺序号从配置里重新推断（见 4.1）。每次写仍然走"临时文件 + rename"，保证文件本身不会被写坏。`pids/` 下每条隧道一个独立文件，天然不冲突。
 - **启动自检**：检查 `session-manager-plugin` 是否存在，版本是否满足最低要求。如果有 SSO profile，再检查 `aws` CLI v2 是否可用（MVP 只在 SSO 登录时用到它）。缺少时在菜单顶部显示安装指引。
 - **睡眠唤醒、网络切换**：唤醒后检查每条隧道的 plugin 进程。进程已经退出的，按"其他异常"重试；凭证已过期的，提示登录。
 - **开机自启（可选）**：macOS 用 `SMAppService` 或 LaunchAgent，Windows 用注册表的 Run 键，Linux 用 XDG autostart。
@@ -723,7 +725,7 @@ Host docker-test i-0a1b2c3d4e5f67890
 
 - 用 Name 或实例 ID 都能连接。**同一台实例有多条 SSH 隧道时**（比如实例上同时有 22 和 2222 两个 sshd），这些 Host 块只写 name、不加实例 ID：ssh 对同一个别名只取第一个匹配的块，加了会让 `ssh <实例 ID>` 总是连到排在前面的那条。生成时给出提示。profile 和 region 不出现在 SSH 配置里，由 app 在建立隧道时处理，所以不需要环境变量，也不需要按账号或 region 分开配置。
 - `Include` 行要放在 `~/.ssh/config` 的**开头**，也就是第一个 `Host` 块之前，否则会被前面的 `Host` 块吞掉。app **不修改**用户的 `~/.ssh/config`，只在菜单里提供"复制 Include 行"，由用户自己添加。
-- **生成时机**：core 启动时检查一次（内容有差异才写入），`ssmt scan --apply` 之后，`config reload` 之后，以及每次 `ssmt up` 启动时。这样纯 CLI 用户不跑 `ssmt serve` 也能拿到最新的片段。配置变化时重新生成（见 4.8）。写入时先写临时文件再 rename。文件第一行是"自动生成"标记，写入前先检查这个标记，没有就拒绝覆盖，并提示用户，避免覆盖用户手写的内容。
+- **生成时机**：core 启动时检查一次（内容有差异才写入），`ssmt scan --apply` 之后，`config reload` 之后，以及每次 `ssmt connect` 启动时。这样纯 CLI 用户不跑 `ssmt serve` 也能拿到最新的片段。配置变化时重新生成（见 4.8）。写入时先写临时文件再 rename。文件第一行是"自动生成"标记，写入前先检查这个标记，没有就拒绝覆盖，并提示用户，避免覆盖用户手写的内容。
 - 可以用配置项 `generate_ssh_config: false` 关闭生成，默认开启。不 `Include` 的话，这个文件不会有任何作用。
 - **安全约束**：片段里的每个值都来自经过 4.1 白名单校验的配置。`name` 只允许 `[A-Za-z0-9._-]`、实例 ID 和用户名匹配正则、端口是数字、路径是 app 自己管理的固定路径，**标签值绝不参与**。生成后再用正则检查一遍：每一行都只能是允许的那几个关键字（`Host`、`HostName`、`Port`、`User`、`IdentityFile`、`IdentitiesOnly`、`HostKeyAlias`、`HashKnownHosts`）或注释，不符合就拒绝写入。
 
@@ -798,7 +800,7 @@ li.wei.devrole-admin   → ssmt-li.wei.dev-aea7    # 前 10 字符尾部不是 .
 - 剪贴板在 60 秒后由 core 清除，清除前要**先确认剪贴板里还是那串密码**，否则不动——免得把用户期间复制的其他内容清掉。
 - 隧道断开时，core 立即从内存里清除密码，菜单上的占位符也消失，不保留历史。
 - **core 必须用系统原生剪贴板 API**（macOS 的 `NSPasteboard`、Windows 的 `SetClipboardData`），不能调 `pbcopy` 这类外部命令，否则违反第 7 节第 8 条。
-- **Linux 的 CLI 阶段不用剪贴板**：`ssmt up` 直接把密码打到终端。无 GUI 环境下取得剪贴板所有权需要连上 X11/Wayland 并跑事件循环，不值得为此引入依赖。
+- **Linux 的 CLI 阶段不用剪贴板**：`ssmt connect` 直接把密码打到终端。无 GUI 环境下取得剪贴板所有权需要连上 X11/Wayland 并跑事件循环，不值得为此引入依赖。
 
 **RDP 用户名**不是秘密，照常经 RPC 传递并直接显示。
 
@@ -808,7 +810,7 @@ li.wei.devrole-admin   → ssmt-li.wei.dev-aea7    # 前 10 字符尾部不是 .
 - 日志只记"在 T 时刻为账号 X 设置了密码"，**不记密码本身**。
 - **scramble 不是必然执行的**，下面几种情况会跳过，实例上就留下一个刚显示过、仍然有效的密码：
   - app 崩溃或被强杀；
-  - `ssmt up` 被连按两次 Ctrl-C 或被强制杀掉——**优雅退出会等 scramble 完成**（带几秒超时），强制退出不保证；
+  - `ssmt connect` 被连按两次 Ctrl-C 或被强制杀掉——**优雅退出会等 scramble 完成**（带几秒超时），强制退出不保证；
   - 凭证已经过期，发不出那次会话。这种情况只记日志，不弹错误。
   影响有限：下一次连接就会轮换掉。但不能让人以为密码一定会失效，文档里要写明。
 
@@ -987,8 +989,9 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 | `ssmt login [<profile> [--force]]` / `ssmt logout <profile>` | 登录、注销（见 4.2）；`--force` 在当前登录仍有效时也重新登录 SSO profile |
 | `ssmt ls [--json]` | 列出所有隧道及状态 |
 | `ssmt scan <profile> [--all-regions] [--apply]` | 扫描实例。默认只打印将要写入的内容，加 `--apply` 才写入配置，并把有实例的 region 记进这个 profile 的 `regions`。配置里没写 `regions` 时扫描所有已启用的 region；写了就只扫那些，`--all-regions` 强制扫全部（见 4.3） |
-| `ssmt up <name>` | **前台**建立隧道并转发，Ctrl-C 退出 |
-| `ssmt info <name> [--json]` | 输出连接信息（见 4.10.1）。**不含 RDP 密码**——`--json` 常被重定向到文件，密码只在 `ssmt up` 的前台输出里出现一次 |
+| `ssmt connect <name> [--start]` | **前台**建立隧道并转发，Ctrl-C 退出。`--start` 先启动已停止的实例（4.5），带上这个参数就算确认 |
+| `ssmt start <name>` / `ssmt stop <name>` `[--yes] [--no-wait]` | 启动或停止隧道所在的实例。先打印实例、Name 标签、profile、账号、region 和状态，`stop` 还会列出这台实例上的隧道以及正在任何 ssmt 进程里运行的隧道（来自进程记录，4.5），然后询问；`--yes` 跳过询问。默认等到 agent 上线 / 实例停止，`--no-wait` 不等；Ctrl-C 只停止等待，不影响实例。实例只能通过配置里的隧道指定 |
+| `ssmt info <name> [--json]` | 输出连接信息（见 4.10.1）。**不含 RDP 密码**——`--json` 常被重定向到文件，密码只在 `ssmt connect` 的前台输出里出现一次 |
 | `ssmt key show` / `ssmt key rotate` | 显示指纹、轮换密钥（见 4.6） |
 | `ssmt hostkey forget <name>` / `--stale` / `--all` | 清除某台实例的主机密钥记录；或清掉配置里有、但实例在 AWS 上已不存在的记录；或清掉配置里所有实例的记录。后两者执行前列出条目并确认（见 4.6）。**独立于 `ssmt key`**：`key` 管的是用户自己的密钥，`hostkey` 管的是 `known_hosts` 里的主机密钥记录，两者是完全不同的东西 |
 | `ssmt rdp forget <name>` | 删除这台实例上 app 创建的 `ssmt-*` 账号（见 4.11） |
@@ -997,10 +1000,10 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 | `ssmt version` | 版本（构建所用的 git tag）、commit、界面与 core 的协议版本、Go 版本和平台；`--json` 供脚本使用；`ssmt --version` 效果相同 |
 | `ssmt serve --stdio` | 给界面用的 JSON-RPC 服务（见 5.4），不面向用户 |
 
-- **`ssmt up` 在空闲超时或服务端断开时，打印原因并退出**，退出码非 0。这和"会话结束就是结束"一致（见第 2 节），不会留下一个空转的进程。不想被断开就用 `--no-idle-timeout`，等价于 `idle_timeout: 0`。
-- 第一阶段**没有 `ssmt down`**：`ssmt up` 是前台进程，Ctrl-C 就是断开；残留的 plugin 进程由 core 启动时自动清理（见 4.5）。等「CLI 控制正在运行的 core」做了之后再加（见第 8 节）。
-- `ssmt up` **不取管理者锁**，所以多个终端各跑一条隧道是支持的；写共享文件的命令要取共享状态锁（都见 4.9）。
-- `ssmt up` 一次只带一条隧道。要同时开多条，用多个终端或 shell 的后台任务；多条隧道的统一管理由界面版负责。
+- **`ssmt connect` 在空闲超时或服务端断开时，打印原因并退出**，退出码非 0。这和"会话结束就是结束"一致（见第 2 节），不会留下一个空转的进程。不想被断开就用 `--no-idle-timeout`，等价于 `idle_timeout: 0`。
+- **没有 `ssmt disconnect`**：`ssmt connect` 是前台进程，Ctrl-C 就是断开；残留的 plugin 进程由 core 启动时自动清理（见 4.5）。要断开别的进程里的隧道，就得让 CLI 控制正在运行的 core，而第 8 节已经否决了这个做法；只按 pid 杀掉 `ssmt connect` 进程的版本又管不到菜单里的隧道，反而误导。
+- `ssmt connect` **不取管理者锁**，所以多个终端各跑一条隧道是支持的；写共享文件的命令要取共享状态锁（都见 4.9）。
+- `ssmt connect` 一次只带一条隧道。要同时开多条，用多个终端或 shell 的后台任务；多条隧道的统一管理由界面版负责。
 - 退出码（暂定）：0 用户主动结束，1 配置或参数错误，2 凭证问题，3 实例不可达，4 会话异常结束。
 
 ## 6. 前提条件
@@ -1032,7 +1035,8 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 | `ssm:DescribeInstanceInformation`、`ec2:DescribeInstances` | 实例发现（见 4.3）；菜单里的实例状态（4.4）；连接前的预检（4.5） | 扫描时提示"无权列出实例"并写明被拒绝的 action；菜单无法显示已停止或离线的实例（每个 profile 提示一次）；跳过连接前的预检 |
 | `ec2:DescribeRegions` | 配置里没写 `regions` 时列出账号里已启用的 region（见 4.3） | 退回只扫 profile 的默认 region |
 | `ec2-instance-connect:SendSSHPublicKey` | SSH 公钥推送（见 4.6） | SSH 隧道连不上（除非实例上已有可用的公钥）；通知里写明这个 action 和 `ec2:osuser` 条件 |
-| `ec2:StartInstances`（可选） | 已停止实例的"启动并连接"（见 4.5） | 只有这一个功能不可用：启动时提示"无权启动这台实例"，其余照常。EBS 卷用客户托管 KMS 密钥加密的实例，可能还需要对该密钥的 `kms:CreateGrant` |
+| `ec2:StartInstances`（可选） | "启动并连接"和 `ssmt start`（见 4.5、5.5） | 只有启动不可用（"无权启动这台实例"），其余照常。EBS 卷用客户托管 KMS 密钥加密的实例，可能还需要对该密钥的 `kms:CreateGrant` |
+| `ec2:StopInstances`（可选） | "停止实例…"和 `ssmt stop`（见 4.4、5.5） | 只有停止不可用（"无权停止这台实例"） |
 | `ssm:StartSession`（`AWS-StartNonInteractiveCommand` 文档） | Windows RDP 凭据下发（见 4.11） | 这一个功能不可用，其余照常 |
 
 **范围怎么限定（账号、region、标签、ABAC）是组织给人授权时的决定，app 不读、不判断、不依赖**，换哪种划法都照常工作。写权限集时的选择见附录 9.5。
@@ -1081,9 +1085,9 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
       "Condition": { "StringEquals": { "ec2:osuser": ["ubuntu", "ec2-user"] } }
     },
     {
-      "Sid": "StartStoppedInstances",
+      "Sid": "StartStopInstances",
       "Effect": "Allow",
-      "Action": "ec2:StartInstances",
+      "Action": ["ec2:StartInstances", "ec2:StopInstances"],
       "Resource": "arn:aws:ec2:<region>:<account>:instance/*"
     }
   ]
@@ -1098,7 +1102,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 | `sts:GetCallerIdentity` | 不需要在策略里授权，任何主体都能调 |
 | `TerminateSession` 的 session-id 条件 | **对 assumed-role 成立**。注意会话 ID（形如 `<角色会话名>-<随机后缀>`）和 `${aws:userid}`（形如 `AROA…:<角色会话名>`）**字面完全不同但条件通过**，说明那个隐式标签的值就是 userid——所以不要写成 `session/${aws:userid}-*` 去猜前缀 |
 | 限制是否真的生效 | 未授权的文档、`osuser=root`、`ssm:DescribeSessions`、`ec2:StopInstances` 全部被 `AccessDenied` |
-| 未验证 | 4.11 用到的 `AWS-StartNonInteractiveCommand`——账号里没有 Windows 实例。另外实测用的实例限定是**显式 ARN**，不是下面的标签条件。`ec2:DescribeRegions` 是 v6.2 加的、`ec2:StartInstances` 是 v6.3 加的，都还没在只挂这份策略的角色上跑过（Admin 凭证下实测可用） |
+| 未验证 | 4.11 用到的 `AWS-StartNonInteractiveCommand`——账号里没有 Windows 实例。另外实测用的实例限定是**显式 ARN**，不是下面的标签条件。`ec2:DescribeRegions` 是 v6.2 加的、`ec2:StartInstances` / `ec2:StopInstances` 是 v6.3 / v6.4 加的，都还没在只挂这份策略的角色上跑过（Admin 凭证下实测可用） |
 
 实测时顺带踩到一个坑，对实现有意义：**每个 SDK 调用都要显式带 region**，不能依赖 `AWS_DEFAULT_REGION` 或 profile 的默认 region——第一次测试就是因为这个，`DescribeInstances` 报 `InvalidInstanceID.NotFound`、`DescribeInstanceInformation` 返回空，和之前排查 `TargetNotConnected` 踩的是同一个坑。
 
@@ -1111,7 +1115,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 | **`ssmmessages:OpenDataChannel` 不能漏** | 数据通道需要它，AWS 的每个用户侧示例都带这条 |
 | **"只能操作自己的会话"用 `ssm:resourceTag/aws:ssmmessages:session-id` 匹配 `${aws:userid}`** | 不要用 `session/<前缀>-*` 去猜会话 ID 的格式。另外 `${aws:username}` 只对长期 IAM 用户有效，**SSO 和 AssumeRole 用不了**，必须用 `${aws:userid}` |
 | `ssm:ResumeSession` 其实用不到 | 这个设计从不恢复会话，AWS 示例带上它是因为 Session Manager 控制台会用。按最小权限可以去掉；保留只是方便用户在控制台里接管会话 |
-| `StartStoppedInstances` 是可选的 | 只有"启动并连接"（见 4.5）需要。它是策略里唯一的 EC2 写操作；不希望用户启动实例就去掉这条。实例范围和 `StartSessionOnInstances` 保持一致，这样能启动的实例也一定能连 |
+| `StartStopInstances` 是可选的 | 只有"启动并连接"、"停止实例…"、`ssmt start` 和 `ssmt stop`（见 4.5、5.5）需要。它们是策略里仅有的 EC2 写操作；不希望用户启动或停止实例，就去掉这条或其中一个 action。实例范围和 `StartSessionOnInstances` 保持一致，这样能启动的实例也一定能连 |
 | `AWS-StartNonInteractiveCommand` | 只有开启了 Windows RDP 凭据下发（见 4.11）才需要。不用这个功能就去掉这个 ARN。注意它等于"在实例上执行任意命令"——但 `ssm:StartSession` 本来就等于管理员权限（见第 7 节），所以这不是权限提升，只是把 app 自身的影响面从转发字节扩大到了执行命令 |
 | **实例范围默认用账号 + region，不用标签** | 理由和其他选择见附录 9.5 |
 
@@ -1130,7 +1134,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 9. **不映射本地 3389 端口**（见 7.1）。
 10. **日志里不记录 token 和 `StartSession` 的返回内容**，日志要做轮转。
 11. **空闲自动断开**，缩短隧道暴露的时间窗口。
-12. **会修改实例的操作必须先确认**，确认框里要写明改什么、改哪台实例。目前有三个：RDP 凭据下发（见 4.11）、删除 `ssmt-*` 账号和启动已停止的实例（见 4.5）。推送 SSH 公钥不算——它只往 IMDS 注入 60 秒、不落盘，性质上属于认证过程本身。
+12. **会修改实例的操作必须先确认**，确认框里要写明改什么、改哪台实例。目前有四个：RDP 凭据下发（见 4.11）、删除 `ssmt-*` 账号，以及启动或停止实例（见 4.5）。推送 SSH 公钥不算——它只往 IMDS 注入 60 秒、不落盘，性质上属于认证过程本身。
 13. **`ssm:StartSession` 实际上等于 root 权限**：`ssm-user` 有免密 sudo，通过隧道 SSH 登录的用户通常也有 sudo。所以要在 IAM 里按实例限定授权范围（见第 6 节）。
 14. **客户端的配置项只能防手滑，防不了有意为之**。配置文件在用户手里，任何"开关"都能被改掉。真正的边界只有 IAM：不授权某个实例或某个会话文档，功能就彻底不可用（见第 6 节"按环境分权"）。所以不要把任何配置项当成安全控制来设计。
 
@@ -1327,7 +1331,7 @@ net localgroup Administrators devadmin /add
 |---|---|
 | 某个账号完全不能用这个工具 | `AWS-StartPortForwardingSession` 的文档 ARN，或者整条 `StartSessionOnInstances` |
 | 某个账号不能用 RDP 凭据下发（见 4.11） | `AWS-StartNonInteractiveCommand` 的文档 ARN |
-| 用户不能启动已停止的实例（见 4.5） | 整条 `StartStoppedInstances` |
+| 用户不能启动或停止实例（见 4.5） | 整条 `StartStopInstances`（或其中一个 action） |
 
 所以"生产环境不允许改实例账号"这种要求，做法是**在生产账号的权限集里不授权 `AWS-StartNonInteractiveCommand`**，而不是依赖配置文件里的某个标记。同理，"生产环境完全不许用这个工具"的做法是在那个账号的权限集里不授权 `ssm:StartSession`。拿到 `AccessDenied` 之后，app 要记住这个结果，之后在菜单里直接显示"此账号未授权 RDP 凭据下发"，而不是每次都失败一遍。
 
@@ -1380,7 +1384,7 @@ net localgroup Administrators devadmin /add
 | ~~Fleet Manager 能否满足 Windows 的需求~~ | **已决定** | **Windows 用户需要本地客户端**，所以 RDP 隧道和 4.11 的凭据下发都要做。Fleet Manager 保留为 9.1.1 里的参考路径（免密码，但只能在浏览器里用、60 分钟上限、不支持多显示器和磁盘重定向、只支持英文输入） |
 | 服务端是否真的会把 banner 切断 | 4.5 要求按行缓冲扫描 plugin 输出。要构造一次 banner 被管道切成两次写入的情形，验证行缓冲确实不漏抓 | 阶段 1 |
 | ~~`StartSession` 的 `Reason` 字段~~ | **已实测**：`ssmt/<主机名>/<隧道名>` 被接受，`DescribeSessions` 原样返回 | 已完成 |
-| ~~`ssmt up` 端到端~~ | **macOS 上已实测**（Ubuntu 24.04 实例）：SSO 登录、实例发现、建隧道、每个连接推送公钥、IPv4 和 `::1`、两条并发连接、SSH 半关闭（2 MB 上传后服务端回写）、`HostKeyAlias` 按实例 ID 记录、空闲断开（退出码 4）、Ctrl-C 优雅断开（退出码 0）、断开后立即 `Connection refused`、`TerminateSession` 在断开那一刻生效、无残留进程和进程记录 | 已完成；RDP、Linux、Windows 待测 |
+| ~~`ssmt connect` 端到端~~ | **macOS 上已实测**（Ubuntu 24.04 实例）：SSO 登录、实例发现、建隧道、每个连接推送公钥、IPv4 和 `::1`、两条并发连接、SSH 半关闭（2 MB 上传后服务端回写）、`HostKeyAlias` 按实例 ID 记录、空闲断开（退出码 4）、Ctrl-C 优雅断开（退出码 0）、断开后立即 `Connection refused`、`TerminateSession` 在断开那一刻生效、无残留进程和进程记录 | 已完成；RDP、Linux、Windows 待测 |
 | ~~双栈 bind 的 errno 实测~~ | **macOS 已完成**（`internal/tunnel/listen_test.go`）：IPv6 正常时双栈都能连上；`[::1]:port` 被占时报 `PortInUseError` 并回滚 IPv4，错误链保留 `EADDRINUSE`；`127.0.0.1:port` 被占同样报错。"系统禁用 IPv6"在真机上不好复现，用注入 `EAFNOSUPPORT` / `EADDRNOTAVAIL` 覆盖；未知 errno 按失败处理（fail closed）。附带发现：别的进程占着**通配地址**（`[::]`、`0.0.0.0`）时，macOS 上我们对具体回环地址的 bind 照样成功，而且连接全部落到我们这边，不会被截获。**还没验证**：Linux（预期通配占用会直接报 `EADDRINUSE`）和 Windows（错误码是 Winsock 的 10047/10048/10049，已单独映射；监听设了 `SO_EXCLUSIVEADDRUSE`，防止同一用户的进程用 `SO_REUSEADDR` 绑定完全相同的地址抢连接） | 阶段 1（Linux、Windows 待验证） |
 | GUI 工具能否跟随 `Include` | 阶段 2 | Termius、Royal TSX 等号称支持从 `~/.ssh/config` 导入主机，要实测它们会不会读 `Include` 引入的片段（见 4.10、9.4） |
 | `HashKnownHosts` 的实际分布 | 阶段 1 | 确认常见 Linux 发行版和 macOS 的默认值（本机实测 macOS 是 `no`），以及用户已有哈希条目时的提示文案 |
@@ -1392,7 +1396,7 @@ net localgroup Administrators devadmin /add
 | 阶段 | 内容 | 产出 |
 |---|---|---|
 | 0. 准备 | ~~查找是否已有同类工具~~（已完成）；找安全团队初步评审架构 | 两项阻塞已清除：**最小权限策略实测够用**（见第 6 节）、**范围已定**（Windows 需要本地客户端，RDP 隧道和 4.11 都在范围内）。plugin 相关的两项验证也已完成，见 4.5 |
-| 1. core + CLI | 在 Go 里实现第 4 节的全部逻辑，用 `ssmt` 在命令行里跑通：登录、发现实例、连接隧道、推送公钥、空闲断开、生成 SSH 配置片段。4.11 的 RDP 凭据下发也在这一阶段做完 core 侧（`ssmt up` 直接把密码打到终端），界面上的遮蔽显示和复制随各平台界面一起做。同时定下 5.4 的 JSON-RPC 协议 | 开发者可以先用 CLI 加 Include。通过 GitHub Releases 分发试用 |
+| 1. core + CLI | 在 Go 里实现第 4 节的全部逻辑，用 `ssmt` 在命令行里跑通：登录、发现实例、连接隧道、推送公钥、空闲断开、生成 SSH 配置片段。4.11 的 RDP 凭据下发也在这一阶段做完 core 侧（`ssmt connect` 直接把密码打到终端），界面上的遮蔽显示和复制随各平台界面一起做。同时定下 5.4 的 JSON-RPC 协议 | 开发者可以先用 CLI 加 Include。通过 GitHub Releases 分发试用 |
 | 2. macOS 界面 | Swift 实现托盘菜单、扫描确认窗口、通知 | macOS 用户可以用 Termius、Royal TSX 和 RDP 等 GUI 工具 |
 | 3. Windows 界面 | C# / WPF 实现同样的功能 | Windows 用户可用 |
 | 4. 按需 | Linux 托盘、CLI 控制正在运行的 core、app 充当 ssh-agent、SSO 登录原生实现等（见第 8 节） | — |

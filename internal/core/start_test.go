@@ -15,6 +15,7 @@ import (
 	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
 	"github.com/aws/smithy-go"
 
+	"ssm-tunnel/internal/config"
 	"ssm-tunnel/internal/msg"
 	"ssm-tunnel/internal/tunnel"
 )
@@ -159,4 +160,52 @@ type deniedDescribe struct{ *startFake }
 
 func (deniedDescribe) DescribeInstances(context.Context, *ec2.DescribeInstancesInput, ...func(*ec2.Options)) (*ec2.DescribeInstancesOutput, error) {
 	return nil, &smithy.GenericAPIError{Code: "UnauthorizedOperation"}
+}
+
+func (f *startFake) StopInstances(context.Context, *ec2.StopInstancesInput, ...func(*ec2.Options)) (*ec2.StopInstancesOutput, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.startErr != nil {
+		return nil, f.startErr
+	}
+	f.started-- // counts stops as negative starts
+	return &ec2.StopInstancesOutput{}, nil
+}
+
+func TestPower(t *testing.T) {
+	tun := &config.Tunnel{Name: "web", Profile: "dev", Region: "us-east-1", Target: testID, RemotePort: 22}
+	power := func(f *startFake) *Power { return &Power{EC2: f, SSM: f, Tunnel: tun, Poll: time.Millisecond} }
+	ctx := context.Background()
+
+	f := &startFake{states: []string{"running"}}
+	if changed, err := power(f).Start(ctx); changed || err != nil || f.started != 0 {
+		t.Fatalf("start a running instance: changed=%v err=%v", changed, err)
+	}
+	f = &startFake{states: []string{"stopped", "stopped", "pending", "running"}, pings: []string{"Online"}}
+	if changed, err := power(f).Start(ctx); !changed || err != nil || f.started != 1 {
+		t.Fatalf("start: changed=%v err=%v", changed, err)
+	}
+	if err := power(f).WaitOnline(ctx); err != nil {
+		t.Fatalf("a stale stopped read right after the start must not fail the wait: %v", err)
+	}
+
+	f = &startFake{states: []string{"running", "stopping", "stopped"}}
+	if changed, err := power(f).Stop(ctx); !changed || err != nil || f.started != -1 {
+		t.Fatalf("stop: changed=%v err=%v", changed, err)
+	}
+	if err := power(f).WaitStopped(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f = &startFake{states: []string{"stopped"}}
+	if changed, err := power(f).Stop(ctx); changed || err != nil || f.started != 0 {
+		t.Fatalf("stop a stopped instance: changed=%v err=%v", changed, err)
+	}
+	f = &startFake{states: []string{"running"}, startErr: &smithy.GenericAPIError{Code: "UnauthorizedOperation"}}
+	if _, err := power(f).Stop(ctx); msg.From(err).Key != "instance.stop_denied" {
+		t.Fatalf("stop denied: %v", err)
+	}
+	f = &startFake{states: []string{"terminated"}}
+	if _, err := power(f).Start(ctx); msg.From(err).Key != "instance.gone" {
+		t.Fatalf("start a terminated instance: %v", err)
+	}
 }

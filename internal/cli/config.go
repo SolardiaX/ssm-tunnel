@@ -31,11 +31,11 @@ func cmdConfig(args []string) (int, error) {
 		fmt.Printf("%s: config is valid, %d profiles, %d tunnels\n", path, len(cfg.Profiles), len(cfg.Tunnels()))
 		return ExitOK, nil
 	case "reload":
-		// There is no resident core to notify (section 2): the UI hot-reloads automatically, and ssmt up rereads the config on every start.
+		// There is no resident core to notify (section 2): the UI hot-reloads automatically, and ssmt connect rereads the config on every start.
 		if _, err := loadConfig(); err != nil {
 			return ExitUsage, err
 		}
-		fmt.Println("Config is valid. The UI reloads it automatically; a running ssmt up does not hot-reload, so just run it again.")
+		fmt.Println("Config is valid. The UI reloads it automatically; a running ssmt connect does not hot-reload, so just run it again.")
 		return ExitOK, nil
 	}
 	return ExitUsage, fmt.Errorf("unknown subcommand %q", args[0])

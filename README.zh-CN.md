@@ -34,7 +34,7 @@ SSM Session Manager 不用向网络开放实例就能转发端口，但原生用
 - **实例发现。** 扫描一个账号（所有已启用的 region，或配置里列出的那些），勾选实例后追加到 `config.yaml`，
   不改动已有的隧道。
 - **按账号分组。** 菜单按 AWS profile 显示登录状态和剩余时间，下面是它的隧道和实时状态：连接数、空闲断开、
-  实例离线或已不存在、没有权限等。已停止的实例可以在菜单里（确认后）启动，上线后自动连接。
+  实例离线或已不存在、没有权限等。已停止的实例可以在菜单里启动，上线后自动连接；"停止实例…"可以再把它停掉（都会先确认）。
 - **沿用 AWS CLI 的配置登录。** profile 来自 `~/.aws/config`（SSO、`credential_process`、带 MFA 的 assume role）。
   app 不保存任何凭证。
 - **连接信息一键复制。** 主机、端口、用户名、私钥路径，`ssh <别名>` 用的 `ssh_config` 片段，完整的 `ssh` / `scp` 命令。
@@ -89,7 +89,8 @@ app 使用你自己的 AWS 凭证，能做的事永远不会超出凭证允许�
 | `ec2:DescribeInstances`、`ssm:DescribeInstanceInformation` | 实例发现、菜单里的实例状态、连接前的检查 | 扫描时提示"无权列出实例"并写明 action；菜单无法显示已停止或离线的实例（只提示一次）；仍可手写隧道配置 |
 | `ec2:DescribeRegions` | 扫描所有已启用的 region | 只扫描 profile 的默认 region |
 | `ec2-instance-connect:SendSSHPublicKey` | 每次连接前推送 SSH 公钥 | SSH 登录失败；通知里写明这个 action 和 `ec2:osuser` 条件 |
-| `ec2:StartInstances`（可选） | 已停止实例的"启动并连接" | 只有启动不可用（"无权启动这台实例"） |
+| `ec2:StartInstances`（可选） | "启动并连接"、`ssmt start` | 只有启动不可用（"无权启动这台实例"） |
+| `ec2:StopInstances`（可选） | "停止实例…"、`ssmt stop` | 只有停止不可用（"无权停止这台实例"） |
 | 对 `AWS-StartNonInteractiveCommand` 的 `ssm:StartSession`（可选） | Windows RDP 凭据下发 | 只有这个功能不可用 |
 
 下面是覆盖必需和推荐 action 的最小权限策略。替换 `<region>` 和 `<account>`，并在 `ec2:osuser` 里列出你所用 AMI
@@ -137,14 +138,15 @@ app 使用你自己的 AWS 凭证，能做的事永远不会超出凭证允许�
 }
 ```
 
-只有用到可选功能时才加下面这些语句。启动实例是 app 唯一的 EC2 写操作，每次都会先确认；EBS 卷用客户托管 KMS
-密钥加密的实例，可能还需要对该密钥的 `kms:CreateGrant`。
+只有用到可选功能时才加下面这些语句；如果只允许用户启动或只允许停止，保留对应的一个 EC2 action 即可。启动和停止是
+app 仅有的 EC2 写操作，每次都会先确认。EBS 卷用客户托管 KMS 密钥加密的实例，启动时可能还需要对该密钥的
+`kms:CreateGrant`。
 
 ```json
 {
-  "Sid": "StartStoppedInstances",
+  "Sid": "StartStopInstances",
   "Effect": "Allow",
-  "Action": "ec2:StartInstances",
+  "Action": ["ec2:StartInstances", "ec2:StopInstances"],
   "Resource": "arn:aws:ec2:<region>:<account>:instance/*"
 },
 {
@@ -185,7 +187,7 @@ open "build/SSM Tunnel.app"
 ```sh
 ssmt login dev
 ssmt scan dev --apply          # 发现实例并写入配置
-ssmt up web-1                  # 前台运行一条隧道，Ctrl-C 退出
+ssmt connect web-1                  # 前台运行一条隧道，Ctrl-C 退出
 ssh -p 23001 ec2-user@127.0.0.1
 ```
 
@@ -218,8 +220,9 @@ profiles:
 ssmt login [<profile> [--force]] / logout <profile>  登录（--force 重新登录）、注销；不带参数时列出所有 profile
 ssmt ls [--json]                              列出隧道及状态
 ssmt scan <profile> [--apply]                 发现实例；--apply 才写入配置
-ssmt up <name> [--no-idle-timeout] [--force] [--start]
+ssmt connect <name> [--no-idle-timeout] [--force] [--start]
                                               前台运行一条隧道；--start 先启动已停止的实例
+ssmt start|stop <name> [--yes] [--no-wait]    启动或停止隧道所在的实例（会先确认）
 ssmt info <name> [--json]                     连接信息（从不包含 RDP 密码）
 ssmt key show|rotate                          app 管理的 SSH 密钥
 ssmt hostkey forget <name>|--all|--stale      清除 known_hosts 里的主机密钥记录

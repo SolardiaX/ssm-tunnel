@@ -54,6 +54,7 @@ enum UI {
         if !running, let i = t.instance {
             if i.gone == true { return (symbol("nosign", .tertiaryLabelColor), L("state.instance_gone"), .tertiaryLabelColor, true) }
             if i.state == "stopped" { return (symbol("slash.circle", .systemGray), L("state.instance_stopped"), .secondaryLabelColor, true) }
+            if i.state == "stopping" { return (symbol("slash.circle", .systemGray), L("state.instance_stopping"), .secondaryLabelColor, true) }
             if i.registered == false { return (symbol("exclamationmark.triangle.fill", .systemOrange), L("state.not_registered"), .systemRed, false) }
             if let p = i.pingStatus, p != "Online" { return (symbol("slash.circle", .systemGray), L("state.instance_offline"), .secondaryLabelColor, true) }
         }

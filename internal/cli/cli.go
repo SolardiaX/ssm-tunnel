@@ -23,13 +23,15 @@ const (
 	ExitSession     = 4 // session ended abnormally
 )
 
-// The command set is described in design doc 5.5. Each command lives in its own file in this package (login.go, up.go, ...).
+// The command set is described in design doc 5.5. Each command lives in its own file in this package (login.go, connect.go, ...).
 var commands = map[string]func(args []string) (int, error){
 	"login":   cmdLogin,   // 4.2
 	"logout":  cmdLogout,  // 4.2
 	"ls":      cmdLs,      // 5.5
 	"scan":    cmdScan,    // 4.3, writes the config only with --apply
-	"up":      cmdUp,      // 4.5, runs a tunnel in the foreground
+	"connect": cmdConnect, // 4.5, runs a tunnel in the foreground
+	"start":   cmdStart,   // 4.5, starts the tunnel's instance (asks first)
+	"stop":    cmdStop,    // 4.5, stops the tunnel's instance (asks first)
 	"info":    cmdInfo,    // 4.10.1, never includes the RDP password
 	"key":     cmdKey,     // 4.6, show / rotate (the user's own key)
 	"hostkey": cmdHostkey, // 4.6, forget <name> | --all | --stale (known_hosts entries)
@@ -101,9 +103,10 @@ Commands (see design doc 5.5):
   login [<profile> [--force]] / logout <profile>  sign in / sign out; with no argument, list all profiles
   ls [--json]                            list all tunnels and their status
   scan <profile> [--all-regions] [--apply]  scan for instances; writes the config only with --apply
-  up <name> [--no-idle-timeout] [--force] [--start]
-                                         open a tunnel in the foreground; Ctrl-C to quit;
+  connect <name> [--no-idle-timeout] [--force] [--start]
+                                         open a tunnel in the foreground; Ctrl-C disconnects;
                                          --start first starts the instance if it is stopped
+  start|stop <name> [--yes] [--no-wait]  start or stop the instance behind a tunnel
   info <name> [--json]                   print connection info (without the RDP password)
   key show|rotate                        the app-managed SSH key
   hostkey forget <name>|--all|--stale    remove host key entries from known_hosts

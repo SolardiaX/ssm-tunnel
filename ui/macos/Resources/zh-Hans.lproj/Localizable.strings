@@ -12,6 +12,7 @@
 "button.confirm" = "确认";
 "button.connect_anyway" = "仍然连接";
 "button.start_and_connect" = "启动并连接";
+"button.stop_instance" = "停止实例";
 "button.copy" = "复制";
 "button.delete" = "删除";
 "button.refresh" = "刷新";
@@ -67,6 +68,7 @@
 "state.disconnected" = "未连接";
 "state.instance_gone" = "实例已不存在";
 "state.instance_stopped" = "实例已停止";
+"state.instance_stopping" = "实例正在停止";
 "state.not_registered" = "未注册到 SSM";
 "state.instance_offline" = "实例离线";
 
@@ -76,7 +78,11 @@
 "offline.confirm" = "{why}，仍然尝试连接？";
 "offline.confirm.body" = "这是 SSM 的缓存状态，实例也可能其实能连。";
 "start.confirm" = "{name}：实例已停止，要启动它并连接吗？";
-"start.confirm.body" = "这会启动这台 EC2 实例（ec2:StartInstances）；之后它会一直运行并计费，直到再次被停止。等待实例上线通常不超过两分钟。";
+"start.confirm.body" = "这会启动这台 EC2 实例（ec2:StartInstances）；之后它会一直运行并计费，直到被停止（隧道菜单里的\"停止实例…\"，或 ssmt stop）。等待实例上线通常不超过两分钟。";
+"stop.confirm" = "要停止 {name} 所在的实例吗？";
+"stop.confirm.body" = "这会用 ec2:StopInstances 停止 EC2 实例 {instance}（{profile} · {region}）。实例存储卷上的数据会丢失，EBS 卷会保留。";
+"stop.confirm.shared" = "这台实例上的隧道：{names}";
+"stop.confirm.running" = "以下隧道会被断开：{names}";
 
 "tunnel.connect" = "连接";
 "tunnel.disconnect" = "断开";
@@ -92,10 +98,12 @@
 "tunnel.connection_info" = "连接信息";
 "tunnel.copy_rdp_password" = "复制 RDP 密码";
 "tunnel.delete_rdp_accounts" = "删除实例上的 ssmt-* 账号…";
+"tunnel.stop_instance" = "停止实例…";
 
 "alert.copy_failed" = "复制失败";
 "alert.copied" = "已复制";
 "alert.connect_failed" = "连接失败";
+"alert.stop_failed" = "无法停止实例";
 "alert.sign_in_failed" = "{profile} 登录失败";
 "alert.write_failed" = "写入失败";
 "alert.needs_sign_in" = "{profile} 需要先登录";
@@ -281,6 +289,7 @@
 "msg.info.note.rdp_user" = "密码每次连接都会变，不要让工具记住；复制密码请用菜单里的“复制 RDP 密码”";
 "msg.info.note.ssh_alias" = "需要 {include}";
 "msg.info.remark.own_accounts" = "用户名和密码由实例自己的账号体系提供，app 不参与";
+"msg.instance.gone" = "实例 {instance} 已不存在";
 "msg.instance.not_registered" = "实例没有注册到 SSM（只在 {region} 里查过；region 写错、实例角色没有 AmazonSSMManagedInstanceCore、或者实例连不上 SSM 端点都会这样）";
 "msg.instance.ping_status" = "实例的 SSM Agent 状态是 {status}（这是缓存值，实例可能其实能连）";
 "msg.instance.query_failed" = "查询实例状态失败";
@@ -289,6 +298,9 @@
 "msg.instance.start_timeout" = "实例在 {min} 分钟内没有上线；它可能仍在启动，请稍后再连接";
 "msg.instance.starting" = "正在启动实例，等待其 SSM Agent 上线";
 "msg.instance.status_denied" = "无权读取 {profile} 的实例状态（需要 ec2:DescribeInstances 和 ssm:DescribeInstanceInformation），菜单无法显示已停止或离线的实例";
+"msg.instance.stop_denied" = "无权停止这台实例（需要 ec2:StopInstances）";
+"msg.instance.stop_failed" = "停止实例失败";
+"msg.instance.stop_timeout" = "实例在 {min} 分钟内没有停止，请到 EC2 控制台查看";
 "msg.instance.stopped" = "实例已停止";
 "msg.instance.stopping" = "实例正在停止；等它完全停止后再连接，即可启动它";
 "msg.key.auto_rotated" = "密钥已满 {days} 天，已自动轮换（新指纹 {fingerprint}）；导入过私钥的工具（如 Termius）需要重新导入";

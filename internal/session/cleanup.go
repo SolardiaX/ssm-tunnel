@@ -29,7 +29,7 @@ type CleanupResult struct {
 // It relies only on the local pids/ records and never calls ssm:DescribeSessions (the least-privilege
 // policy in section 6 does not grant it):
 //   - Owner (the ssmt process that started the plugin) still alive: not an orphan, never touched;
-//     several ssmt up processes can coexist.
+//     several ssmt connect processes can coexist.
 //   - Owner dead: if the plugin is still alive and its identity is confirmed as
 //     session-manager-plugin, kill it; then call TerminateSession with the recorded session ID and
 //     delete the record on success.

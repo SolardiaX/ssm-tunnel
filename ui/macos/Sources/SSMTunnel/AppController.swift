@@ -577,6 +577,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 sub.addItem(ActionItem(L("tunnel.delete_rdp_accounts")) { [weak self] in self?.rdpForget(t) })
             }
         }
+        if t.instance?.state == "running" {
+            sub.addItem(.separator())
+            sub.addItem(ActionItem(L("tunnel.stop_instance")) { [weak self] in self?.stopInstance(t) })
+        }
         item.submenu = sub
         return item
     }
@@ -931,6 +935,23 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 case .failure(let e): UI.inform(L("hostkey.clean_failed"), e.userMessage, style: .warning)
                 }
             }
+        }
+    }
+
+    /// Stopping the instance changes an AWS resource: confirm every time, naming the tunnels that share the instance and
+    /// those that will be disconnected (4.5; section 7, rule 12). The core disconnects this app's tunnels first.
+    private func stopInstance(_ t: TunnelStatus) {
+        guard let target = infos[t.id]?.target, let snap = snapshot,
+              let group = snap.groups.first(where: { $0.tunnels.contains(t.id) }) else { return }
+        let shared = snap.tunnels.filter { group.tunnels.contains($0.id) && infos[$0.id]?.target == target }
+        let running = shared.filter { ["connected", "connecting", "retrying"].contains($0.state) }.map(\.name)
+        var body = L("stop.confirm.body", ["instance": target, "profile": group.profile, "region": group.region])
+        if shared.count > 1 { body += "\n\n" + L("stop.confirm.shared", ["names": shared.map(\.name).joined(separator: ", ")]) }
+        if !running.isEmpty { body += "\n\n" + L("stop.confirm.running", ["names": running.joined(separator: ", ")]) }
+        guard UI.confirm(L("stop.confirm", ["name": t.name]), body, ok: L("button.stop_instance")) else { return }
+        core.call("instance.stop", ["id": t.id], as: Empty.self) { [weak self] r in
+            if case .failure(let e) = r { UI.inform(L("alert.stop_failed"), e.userMessage, style: .warning) }
+            self?.refresh()
         }
     }
 

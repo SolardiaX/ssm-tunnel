@@ -117,7 +117,7 @@ func cmdDoctor(args []string) (int, error) {
 		for _, r := range tunnelRows(cfg, stateDir) {
 			t, _ := cfg.TunnelByName(r.Name)
 			if r.Status == "connected" {
-				continue // the port is held by our own ssmt up
+				continue // the port is held by our own ssmt connect
 			}
 			if !tunnel.PortFree(t.LocalPort) {
 				c.fail("%s: local port %d is in use by another process (127.0.0.1 or ::1); this happens when several users on the same machine all use the default port_base", t.Name, t.LocalPort)
@@ -133,7 +133,7 @@ func cmdDoctor(args []string) (int, error) {
 		if k, err := store.Load(); err == nil {
 			c.ok("app-managed key %s (%s)", paths.ManagedKeyDisplay, k.Fingerprint)
 		} else if errors.Is(err, fs.ErrNotExist) {
-			c.ok("no app-managed key yet (generated automatically on the first ssmt up of an SSH tunnel)")
+			c.ok("no app-managed key yet (generated automatically on the first ssmt connect of an SSH tunnel)")
 		} else {
 			c.fail("%v", err)
 		}

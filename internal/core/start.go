@@ -82,7 +82,8 @@ func startAndWait(ctx context.Context, ec2api StartAPI, ssmapi session.API, id s
 			return err
 		}
 	}
-	seenPending := !start
+	// "stopped" counts as a failed start only after "pending" was seen: right after StartInstances, reads can still say stopped.
+	seenPending := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -162,13 +163,25 @@ func ensureRunning(ctx context.Context, ec2api StartAPI, ssmapi session.API, id 
 		return true, tunnel.ReasonNone, nil
 	case ctx.Err() != nil:
 		return false, tunnel.ReasonUserStop, ctx.Err()
-	case errors.Is(err, errStartTimeout):
-		return false, tunnel.ReasonTargetNotConnected, msg.Errorf("instance.start_timeout", "min", int(StartTimeout/time.Minute))
 	case tunnel.Classify(err) == tunnel.ReasonCredentials:
 		return false, tunnel.ReasonCredentials, err
-	case tunnel.Classify(err) == tunnel.ReasonAccessDenied:
-		// Not ReasonAccessDenied: that would mark the tunnel "No access" for StartSession (4.5), which may well be allowed.
-		return false, tunnel.ReasonTargetNotConnected, msg.Wrap(err, "instance.start_denied")
 	}
-	return false, tunnel.ReasonTargetNotConnected, msg.Wrap(err, "instance.start_failed")
+	// Not ReasonAccessDenied even when denied: that would mark the tunnel "No access" for StartSession (4.5), which
+	// may well be allowed.
+	return false, tunnel.ReasonTargetNotConnected, startErr(err)
+}
+
+// startErr turns a failure to start or bring up an instance into a message.
+func startErr(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, errStartTimeout):
+		return msg.Errorf("instance.start_timeout", "min", int(StartTimeout/time.Minute))
+	case tunnel.Classify(err) == tunnel.ReasonCredentials:
+		return err
+	case tunnel.Classify(err) == tunnel.ReasonAccessDenied:
+		return msg.Wrap(err, "instance.start_denied")
+	}
+	return msg.Wrap(err, "instance.start_failed")
 }

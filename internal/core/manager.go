@@ -1021,3 +1021,37 @@ func (m *Manager) RDPForget(ctx context.Context, id string, users []string) ([]s
 type knownhostsPlan = knownhosts.Plan
 
 const knownhostsBackupSuffix = knownhosts.BackupSuffix
+
+// StopInstance stops the instance behind a tunnel ("Stop Instance…" in the menu, 4.5). The UI confirms first (section
+// 7, rule 12). This manager's tunnels on that instance are disconnected first so their sessions end cleanly; the
+// stop itself returns once EC2 accepted it, and the status is refreshed again when the instance has stopped.
+func (m *Manager) StopInstance(id string) error {
+	cfg, t, err := m.tunnelByID(id)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	p, err := NewPower(ctx, t)
+	if err != nil {
+		return err
+	}
+	for _, o := range cfg.Tunnels() {
+		if o.Profile == t.Profile && o.Region == t.Region && o.Target == t.Target {
+			m.Disconnect(o.Name, o.ID().String())
+		}
+	}
+	if _, err := p.Stop(ctx); err != nil {
+		if tunnel.Classify(err) == tunnel.ReasonCredentials {
+			return &CredentialsError{Profile: t.Profile, Err: err}
+		}
+		return err
+	}
+	go m.refreshInstances(ctx, t.Profile) // shows "stopping" right away
+	go func() {
+		if err := p.WaitStopped(ctx); err != nil {
+			m.hooks.emit(Event{Tunnel: t.Name, Level: Warn, Notify: true, Msg: msg.From(err)})
+		}
+		m.refreshInstances(ctx, t.Profile)
+	}()
+	return nil
+}
