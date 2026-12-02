@@ -1,3 +1,14 @@
+## v0.5.0 (2026-12-02)
+
+### BREAKING CHANGE
+
+- `ssmt up` is removed; use `ssmt connect`.
+
+### Feat
+
+- **cli**: rename up to connect and add start and stop
+- **tunnel**: offer to start stopped instances on connect
+
 ## v0.4.0 (2026-12-02)
 
 ### Feat
