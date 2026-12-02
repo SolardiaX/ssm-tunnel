@@ -1,3 +1,9 @@
+## v0.4.0 (2026-12-02)
+
+### Feat
+
+- **ui**: show the instance port of each tunnel
+
 ## v0.3.0 (2026-11-20)
 
 ### Feat
