@@ -2,7 +2,8 @@
 
 # SSM Tunnel 设计文档
 
-> 状态：草案 v6.2 · 日期：2026-11-19
+> 状态：草案 v6.3 · 日期：2026-12-02
+> v6.3 的变更：连接已停止的实例时提供"启动并连接"（`ec2:StartInstances`，每次都要确认），并等待其 SSM Agent 上线（4.4、4.5）；权限不足时给出各自的提示，而不是空列表或误导性的"无权连接"（4.3、4.5、第 6 节）；第 6 节列出每个功能需要的权限以及缺少时的表现。
 > v6.2 的变更：配置里没写 `regions` 时扫描账号里所有已启用的 region（需要 `ec2:DescribeRegions`），被 SCP 禁止的 region 静默跳过，写入时把有实例的 region 记进 `regions`，并提供"扫描全部 region"（4.3、第 6 节）；每个可用 profile 都能刷新实例列表，凭证无效时提示先登录（4.4）；凭证来源只用 `~/.aws/`（4.2）。
 > v6.1 的变更：实例发现按实例 ID 全局去重（4.3）；明确 `hostkey forget --stale` 的含义并新增 `--all`，不提供清掉所有 `i-*` 条目（4.6、5.5）；同一实例多条 SSH 隧道时不加实例 ID 别名（4.10.2）；双栈 bind 的 macOS 实测结论与 Windows 的 `SO_EXCLUSIVEADDRUSE`（4.5、第 10 节）。
 > v6 的变更：新增"core 生命周期跟随界面"原则，据此去掉独立守护进程和本地 socket 这两个子系统；重写 4.5 的会话管理（孤儿归属判据、session ID 会变、终止原因枚举、错误分类）；新增 4.12 睡眠唤醒与网络变化、4.13 探针分层；补上中继转发的半关闭语义、双栈 bind 的 errno 分类、空闲判定的原子性。
@@ -188,6 +189,7 @@ app 读取 `~/.aws/config` 和 `~/.aws/credentials`，判断每个 profile 的�
 | 没有 `ec2:DescribeRegions` 权限 | 退回 profile 的默认 region，并提示"可以授权这个 action，或者在配置的 regions 里写上实例所在的 region" |
 
 - **被 SCP 禁掉的 region 静默跳过**（`UnauthorizedOperation`、`AccessDenied`；没开通的 opt-in region 是 `AuthFailure` 之类）：这不算扫描失败，确认框里只说"跳过了 N 个无权访问的 region"。其他错误（网络等）才按失败列出。
+- **但如果所有 region 都被拒绝，那是缺权限而不是 SCP**：IAM 策略里缺 `ec2:DescribeInstances` 或 `ssm:DescribeInstanceInformation`，这时返回空列表会被误以为"没有实例"。所以扫描直接报错"<profile> 在所有区域都无权列出实例"，并写明被拒绝的 action（第 6 节）。
 - **写入时把有隧道的 region 记进这个 profile 的 `regions`**（已有的顺序不变，新的接在后面；没有实例的 region 不记），以后刷新只扫这些。确认框里会写明"写入时会把 X 记进 regions"。代价是 app 对配置的改动从"只追加隧道"扩大到"追加隧道 + 补充 regions"；这两项都只增不减，已有内容不改。
 - **配置里写了 `regions` 时，新实例开在别的 region 就扫不到**，所以确认框里提供"扫描全部 region"，CLI 是 `ssmt scan <profile> --all-regions`。
 - 结果跨多个 region，确认框和 CLI 输出里每台实例都带上 region。
@@ -304,10 +306,10 @@ SSH ▸（密钥：指纹 · 复制公钥 · 轮换… · 打开密钥目录 │
 | ⦸ | `nosign`，变暗 | 实例已不存在；整行变暗 |
 | ① | （文字） | SSM Agent 低于 3.0.222，只支持单条连接（见 4.3、7.1）；追加在状态文字后面 |
 
-- **实例层面的状态（⊘ ⚠ ① 和"实例已不存在"）从哪来**：对配置里已有的实例做轻量查询——按 region 分组，每个 region 一次 `ec2:DescribeInstances`（用 `instance-id` 过滤，查不到的实例不会让整个调用报错）和一次 `ssm:DescribeInstanceInformation`，比完整扫描便宜得多。凭证验证成功时（登录、连接、扫描）和每 5 分钟查一次，只针对已登录的 profile。隧道没在运行时，实例层面的问题优先显示：已不存在 > 已停止 > 未注册到 SSM > 离线；旧版 agent 的 ① 在任何状态下都显示。点"连接"一台显示为离线、已停止或未注册的实例时先确认"仍然连接"（PingStatus 是缓存值，4.5）；"实例已不存在"的隧道不提供连接，由用户自己决定要不要从配置里删（4.3）。"详情…"里显示平台、agent 版本、PingStatus 和最近一次推送公钥的时间。
+- **实例层面的状态（⊘ ⚠ ① 和"实例已不存在"）从哪来**：对配置里已有的实例做轻量查询——按 region 分组，每个 region 一次 `ec2:DescribeInstances`（用 `instance-id` 过滤，查不到的实例不会让整个调用报错）和一次 `ssm:DescribeInstanceInformation`，比完整扫描便宜得多。凭证验证成功时（登录、连接、扫描）和每 5 分钟查一次，只针对已登录的 profile。隧道没在运行时，实例层面的问题优先显示：已不存在 > 已停止 > 未注册到 SSM > 离线；旧版 agent 的 ① 在任何状态下都显示。点"连接"一台已停止的实例时先确认"启动并连接"（4.5）；显示为离线或未注册的实例则确认"仍然连接"（PingStatus 是缓存值，4.5）。没有这两个只读调用的权限时无法显示这些图标，app 对每个 profile 只提示一次（第 6 节），不在每次刷新时提示；"实例已不存在"的隧道不提供连接，由用户自己决定要不要从配置里删（4.3）。"详情…"里显示平台、agent 版本、PingStatus 和最近一次推送公钥的时间。
 - "RDP 凭据已就绪"只在开了凭据下发的 Windows 隧道已连接时显示，放在连接数前面（`RDP 凭据已就绪 · 1 个连接`）；会话结束就消失。
-- **会修改实例的操作要确认**（见第 7 节第 12 条）：只有 RDP 凭据下发和删除 `ssmt-*` 账号属于这一类。菜单里不做环境标记——profile 名和账号 ID 已经是环境的识别信息，而一个用户自己能改的标签既拦不住有意的操作，又会把人训练成无脑点确定。真正的环境边界由 IAM 划（见第 6 节）。
-- 出错时发系统通知，比如凭证过期、实例离线、端口被占用、公钥推送失败。标题是翻译后的消息加" · <隧道名>"，正文是未翻译的详细信息（AWS 错误等），没有就空着；建议的操作是通知上的按钮："重新登录"、"仍然尝试连接"或"编辑配置"。
+- **会修改实例的操作要确认**（见第 7 节第 12 条）：RDP 凭据下发、删除 `ssmt-*` 账号和启动已停止的实例属于这一类。菜单里不做环境标记——profile 名和账号 ID 已经是环境的识别信息，而一个用户自己能改的标签既拦不住有意的操作，又会把人训练成无脑点确定。真正的环境边界由 IAM 划（见第 6 节）。
+- 出错时发系统通知，比如凭证过期、实例离线、端口被占用、公钥推送失败。标题是翻译后的消息加" · <隧道名>"，正文是未翻译的详细信息（AWS 错误等），没有就空着；建议的操作是通知上的按钮："重新登录"、"仍然尝试连接"、"启动并连接"（真正启动前仍会弹确认框）或"编辑配置"。
 - core 还没发来第一份状态时，菜单只有"正在启动…"和退出；读取状态失败时是"⚠ 读取状态失败"、打开日志目录、退出；core 退出或启动失败时是"⚠ <原因>"、重新启动、打开日志目录、退出。其他时候"打开日志目录"在关于窗口里，挨着"复制诊断信息"。
 
 ### 4.5 隧道管理
@@ -339,6 +341,9 @@ ssmmessages ──▶ 实例上的 SSM Agent ──▶ 实例的 22 或 3389 端
 2. 检查实例的 `PingStatus`。不是 Online 时直接提示原因，不调用 `StartSession`，因为它在 region 错误或实例未注册时都只会返回含义模糊的 `TargetNotConnected`。
    - 第一次因为 `AccessDenied` 连接失败时，把这条隧道标成"**无权连接**"记在状态文件里，之后菜单里直接显示这个状态，不再每次都失败一遍。这和"未注册到 SSM""实例离线"一样是一种正常状态——组织限定了范围就会出现（见附录 9.5）。用户点一下可以强制重试，以防权限刚被授予。
    - 注意 `PingStatus` 是**缓存值**，受 agent 心跳间隔影响：显示 `Online` 的实例也可能已经掉线，显示 `ConnectionLost` 的也可能其实能连。所以这一步只是**提前给出更清楚的提示，不是保证**；提示里要提供"仍然尝试连接"，不能把用户堵死。
+   - 这一步只是提示，所以**没有 `ssm:DescribeInstanceInformation` 权限时跳过**，而不是当成失败：缺一个只读权限不能让隧道被标成"无权连接"，`StartSession` 本身可能是允许的。
+   - **已停止的实例。** 实例不是 Online 时，读取它的 EC2 状态（`ec2:DescribeInstances`，按 `instance-id` 过滤）。`stopped` 的实例提示"实例已停止"并提供"**启动并连接**"按钮，而不是"仍然尝试连接"——后者只会以 `TargetNotConnected` 失败。启动会改动 AWS 资源，所以**每次都要确认**（第 7 节第 12 条；CLI 以 `ssmt up --start` 作为确认）。确认后调用 `ec2:StartInstances`，然后每 5 秒轮询一次，直到实例 `running` 且 agent 报告 `Online`，最多等 5 分钟；期间菜单显示"正在启动实例…"。如果实例退回 `stopped`（容量不足、无权使用的 KMS 密钥），用 EC2 给出的状态原因报错。等待期间断开只会停止等待，不会停止实例。`pending` 的实例直接等待；`stopping` 的提示"等它完全停止后再连接"。**app 从不停止实例**：它启动实例只是因为用户要求，停不停由用户决定。
+   - `ec2:StartInstances` 被拒绝时用单独的消息说明（"无权启动这台实例"），**不要**标成"无权连接"：那个状态说的是 `StartSession`，而它很可能是允许的。没有 `ec2:DescribeInstances` 权限时跳过已停止检查，按原流程继续。
 3. **直接尝试 bind 两个栈的监听**（见下面的监听地址），不要先查空闲再 bind——那中间有竞态。bind 失败就按上面的规则处理。
 4. 用 SDK 调用 `ssm:StartSession`，文档为 `AWS-StartPortForwardingSession`，参数 `portNumber=<remote_port>`、`localPortNumber=0`，让 plugin 随机选一个本地端口。`localPortNumber` 的默认值本来就是 `0`，文档的说明是 "An open port is chosen at run-time if not provided"，所以不传也可以。
 5. 直接启动 `session-manager-plugin`，把 `StartSession` 的返回内容传给它，**不经过 `aws` CLI**（参数格式见下）。从 plugin 的 stdout 里读出它实际监听的端口，输出格式是 `Port 62195 opened for sessionId <id>.`。
@@ -1024,9 +1029,10 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 | `ssm:StartSession`（实例 + `AWS-StartPortForwardingSession` 文档） | 建立隧道 | 整个工具不可用 |
 | `ssmmessages:OpenDataChannel` | 数据通道 | 隧道建得起来但转发不了数据 |
 | `ssm:TerminateSession` | 断开时让服务端立即清理会话 | 会话只能等服务端超时 |
-| `ssm:DescribeInstanceInformation`、`ec2:DescribeInstances` | 实例发现（见 4.3） | 不能自动发现实例，只能手写配置 |
+| `ssm:DescribeInstanceInformation`、`ec2:DescribeInstances` | 实例发现（见 4.3）；菜单里的实例状态（4.4）；连接前的预检（4.5） | 扫描时提示"无权列出实例"并写明被拒绝的 action；菜单无法显示已停止或离线的实例（每个 profile 提示一次）；跳过连接前的预检 |
 | `ec2:DescribeRegions` | 配置里没写 `regions` 时列出账号里已启用的 region（见 4.3） | 退回只扫 profile 的默认 region |
-| `ec2-instance-connect:SendSSHPublicKey` | SSH 公钥推送（见 4.6） | SSH 隧道连不上（除非实例上已有可用的公钥） |
+| `ec2-instance-connect:SendSSHPublicKey` | SSH 公钥推送（见 4.6） | SSH 隧道连不上（除非实例上已有可用的公钥）；通知里写明这个 action 和 `ec2:osuser` 条件 |
+| `ec2:StartInstances`（可选） | 已停止实例的"启动并连接"（见 4.5） | 只有这一个功能不可用：启动时提示"无权启动这台实例"，其余照常。EBS 卷用客户托管 KMS 密钥加密的实例，可能还需要对该密钥的 `kms:CreateGrant` |
 | `ssm:StartSession`（`AWS-StartNonInteractiveCommand` 文档） | Windows RDP 凭据下发（见 4.11） | 这一个功能不可用，其余照常 |
 
 **范围怎么限定（账号、region、标签、ABAC）是组织给人授权时的决定，app 不读、不判断、不依赖**，换哪种划法都照常工作。写权限集时的选择见附录 9.5。
@@ -1073,6 +1079,12 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
       "Action": "ec2-instance-connect:SendSSHPublicKey",
       "Resource": "arn:aws:ec2:*:<account>:instance/*",
       "Condition": { "StringEquals": { "ec2:osuser": ["ubuntu", "ec2-user"] } }
+    },
+    {
+      "Sid": "StartStoppedInstances",
+      "Effect": "Allow",
+      "Action": "ec2:StartInstances",
+      "Resource": "arn:aws:ec2:<region>:<account>:instance/*"
     }
   ]
 }
@@ -1086,7 +1098,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 | `sts:GetCallerIdentity` | 不需要在策略里授权，任何主体都能调 |
 | `TerminateSession` 的 session-id 条件 | **对 assumed-role 成立**。注意会话 ID（形如 `<角色会话名>-<随机后缀>`）和 `${aws:userid}`（形如 `AROA…:<角色会话名>`）**字面完全不同但条件通过**，说明那个隐式标签的值就是 userid——所以不要写成 `session/${aws:userid}-*` 去猜前缀 |
 | 限制是否真的生效 | 未授权的文档、`osuser=root`、`ssm:DescribeSessions`、`ec2:StopInstances` 全部被 `AccessDenied` |
-| 未验证 | 4.11 用到的 `AWS-StartNonInteractiveCommand`——账号里没有 Windows 实例。另外实测用的实例限定是**显式 ARN**，不是下面的标签条件。`ec2:DescribeRegions` 是 v6.2 加的，还没在只挂这份策略的角色上跑过（Admin 凭证下实测可用） |
+| 未验证 | 4.11 用到的 `AWS-StartNonInteractiveCommand`——账号里没有 Windows 实例。另外实测用的实例限定是**显式 ARN**，不是下面的标签条件。`ec2:DescribeRegions` 是 v6.2 加的、`ec2:StartInstances` 是 v6.3 加的，都还没在只挂这份策略的角色上跑过（Admin 凭证下实测可用） |
 
 实测时顺带踩到一个坑，对实现有意义：**每个 SDK 调用都要显式带 region**，不能依赖 `AWS_DEFAULT_REGION` 或 profile 的默认 region——第一次测试就是因为这个，`DescribeInstances` 报 `InvalidInstanceID.NotFound`、`DescribeInstanceInformation` 返回空，和之前排查 `TargetNotConnected` 踩的是同一个坑。
 
@@ -1099,6 +1111,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 | **`ssmmessages:OpenDataChannel` 不能漏** | 数据通道需要它，AWS 的每个用户侧示例都带这条 |
 | **"只能操作自己的会话"用 `ssm:resourceTag/aws:ssmmessages:session-id` 匹配 `${aws:userid}`** | 不要用 `session/<前缀>-*` 去猜会话 ID 的格式。另外 `${aws:username}` 只对长期 IAM 用户有效，**SSO 和 AssumeRole 用不了**，必须用 `${aws:userid}` |
 | `ssm:ResumeSession` 其实用不到 | 这个设计从不恢复会话，AWS 示例带上它是因为 Session Manager 控制台会用。按最小权限可以去掉；保留只是方便用户在控制台里接管会话 |
+| `StartStoppedInstances` 是可选的 | 只有"启动并连接"（见 4.5）需要。它是策略里唯一的 EC2 写操作；不希望用户启动实例就去掉这条。实例范围和 `StartSessionOnInstances` 保持一致，这样能启动的实例也一定能连 |
 | `AWS-StartNonInteractiveCommand` | 只有开启了 Windows RDP 凭据下发（见 4.11）才需要。不用这个功能就去掉这个 ARN。注意它等于"在实例上执行任意命令"——但 `ssm:StartSession` 本来就等于管理员权限（见第 7 节），所以这不是权限提升，只是把 app 自身的影响面从转发字节扩大到了执行命令 |
 | **实例范围默认用账号 + region，不用标签** | 理由和其他选择见附录 9.5 |
 
@@ -1117,7 +1130,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 9. **不映射本地 3389 端口**（见 7.1）。
 10. **日志里不记录 token 和 `StartSession` 的返回内容**，日志要做轮转。
 11. **空闲自动断开**，缩短隧道暴露的时间窗口。
-12. **会修改实例的操作必须先确认**，确认框里要写明改什么、改哪台实例。目前只有两个：RDP 凭据下发（见 4.11）和删除 `ssmt-*` 账号。推送 SSH 公钥不算——它只往 IMDS 注入 60 秒、不落盘，性质上属于认证过程本身。
+12. **会修改实例的操作必须先确认**，确认框里要写明改什么、改哪台实例。目前有三个：RDP 凭据下发（见 4.11）、删除 `ssmt-*` 账号和启动已停止的实例（见 4.5）。推送 SSH 公钥不算——它只往 IMDS 注入 60 秒、不落盘，性质上属于认证过程本身。
 13. **`ssm:StartSession` 实际上等于 root 权限**：`ssm-user` 有免密 sudo，通过隧道 SSH 登录的用户通常也有 sudo。所以要在 IAM 里按实例限定授权范围（见第 6 节）。
 14. **客户端的配置项只能防手滑，防不了有意为之**。配置文件在用户手里，任何"开关"都能被改掉。真正的边界只有 IAM：不授权某个实例或某个会话文档，功能就彻底不可用（见第 6 节"按环境分权"）。所以不要把任何配置项当成安全控制来设计。
 
@@ -1314,6 +1327,7 @@ net localgroup Administrators devadmin /add
 |---|---|
 | 某个账号完全不能用这个工具 | `AWS-StartPortForwardingSession` 的文档 ARN，或者整条 `StartSessionOnInstances` |
 | 某个账号不能用 RDP 凭据下发（见 4.11） | `AWS-StartNonInteractiveCommand` 的文档 ARN |
+| 用户不能启动已停止的实例（见 4.5） | 整条 `StartStoppedInstances` |
 
 所以"生产环境不允许改实例账号"这种要求，做法是**在生产账号的权限集里不授权 `AWS-StartNonInteractiveCommand`**，而不是依赖配置文件里的某个标记。同理，"生产环境完全不许用这个工具"的做法是在那个账号的权限集里不授权 `ssm:StartSession`。拿到 `AccessDenied` 之后，app 要记住这个结果，之后在菜单里直接显示"此账号未授权 RDP 凭据下发"，而不是每次都失败一遍。
 

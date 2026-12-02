@@ -101,7 +101,9 @@ Commands (see design doc 5.5):
   login [<profile> [--force]] / logout <profile>  sign in / sign out; with no argument, list all profiles
   ls [--json]                            list all tunnels and their status
   scan <profile> [--all-regions] [--apply]  scan for instances; writes the config only with --apply
-  up <name> [--no-idle-timeout] [--force] open a tunnel in the foreground; Ctrl-C to quit
+  up <name> [--no-idle-timeout] [--force] [--start]
+                                         open a tunnel in the foreground; Ctrl-C to quit;
+                                         --start first starts the instance if it is stopped
   info <name> [--json]                   print connection info (without the RDP password)
   key show|rotate                        the app-managed SSH key
   hostkey forget <name>|--all|--stale    remove host key entries from known_hosts

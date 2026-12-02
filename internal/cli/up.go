@@ -67,6 +67,8 @@ func cmdUp(args []string) (int, error) {
 			opts.NoIdleTimeout = true
 		case a == "--force":
 			opts.Force = true
+		case a == "--start":
+			opts.StartInstance = true // start the instance if it is stopped (4.5): passing the flag is the confirmation
 		case name == "" && !strings.HasPrefix(a, "-"):
 			name = a
 		default:
@@ -74,7 +76,7 @@ func cmdUp(args []string) (int, error) {
 		}
 	}
 	if name == "" {
-		return ExitUsage, errors.New("usage: ssmt up <name> [--no-idle-timeout] [--force]")
+		return ExitUsage, errors.New("usage: ssmt up <name> [--no-idle-timeout] [--force] [--start]")
 	}
 	cfg, err := loadConfig()
 	if err != nil {
@@ -118,11 +120,14 @@ func cmdUp(args []string) (int, error) {
 	r, err := core.Connect(ctx, env, cfg, t, opts, h)
 	var ue *core.UsageError
 	var nf *core.NeedsForce
+	var ns *core.NeedsStart
 	switch {
 	case errors.As(err, &ue):
 		return ExitUsage, err
 	case errors.As(err, &nf):
 		return ExitUnreachable, fmt.Errorf("%s; to try connecting anyway, pass --force", nf.Msg)
+	case errors.As(err, &ns):
+		return ExitUnreachable, fmt.Errorf("%s; to start it and connect, pass --start", ns.Msg)
 	case r == tunnel.ReasonUserStop:
 		return ExitOK, nil
 	case r.IsError():

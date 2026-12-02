@@ -45,7 +45,7 @@ If the protocol versions differ, `-32002` is returned and the UI should suggest 
 | `profile.logout` | `{profile}` | `{}` | Removes the profile from the automatic sign-in list; the credential cache stays in the AWS CLI / SDK |
 | `discovery.scan` | `{profile, allRegions?}` | `ScanView` | Read-only; results are held in the core. When the config has no `regions`, scans every enabled region; when `allRegions` is true, scans all even if `regions` is set. Returns `-32004` when credentials are invalid, and the UI prompts the user to sign in first |
 | `discovery.apply` | `{scanId, instanceIds: [...]}` | `{written}` | Appends only the selected new instances, and records the regions that have tunnels under this profile into its `regions`; errors if the scan result has expired |
-| `tunnel.connect` | `{id, force?, noIdleTimeout?}` | `{}` | Returns immediately; progress is pushed via events. `force` is for "Connect Anyway" |
+| `tunnel.connect` | `{id, force?, startInstance?, noIdleTimeout?}` | `{}` | Returns immediately; progress is pushed via events. `force` is for "Connect Anyway". `startInstance` starts the instance first if it is stopped (`ec2:StartInstances`): send it **only after the user confirmed** "Start and Connect" |
 | `tunnel.disconnect` | `{id}` | `{}` | Returns only after wind-down completes (up to about 40 seconds) |
 | `tunnel.disconnectAll` | `{}` | `{}` | |
 | `tunnel.info` | `{id}` | `Info` | Connection info, **without the RDP password**; the UI copies it to the clipboard |
@@ -68,7 +68,7 @@ Notifications (no `id`):
 | Method | Params | Description |
 |---|---|---|
 | `state.changed` | `{tunnel: TunnelStatus}` or `{accounts: true}` | A tunnel's state changed, and the UI refreshes the menu accordingly; or an account's sign-in status changed (credentials were verified during sign-in, connect, or scan), and the UI fetches the snapshot again |
-| `notify` | `{level, tunnel?, profile?, key, args?, action?}` | An event that warrants a system notification; `key` and `args` are a `Msg`. `action` is the suggested button: `login` (Sign In Again; `profile` says which, or it follows from `tunnel`), `force-connect` (Connect Anyway), `edit-config` (Edit Config), or absent for none |
+| `notify` | `{level, tunnel?, profile?, key, args?, action?}` | An event that warrants a system notification; `key` and `args` are a `Msg`. `action` is the suggested button: `login` (Sign In Again; `profile` says which, or it follows from `tunnel`), `force-connect` (Connect Anyway), `start-connect` (Start and Connect: the instance is stopped; the UI confirms, then calls `tunnel.connect` with `startInstance`), `edit-config` (Edit Config), or absent for none |
 | `login.prompt` | `{profile, url, userCode, expiresAt}` | During `profile.login` of an SSO profile: the AWS page to confirm the sign-in on and the code it shows. The UI opens the page only if it is an AWS sign-in page over https, and shows the code so the user can check it matches |
 | `log` | `{level, tunnel, text}` | Diagnostic English for the UI's own log. Not translated and not meant for display |
 | `scan.progress` | `{profile, stage, done, total, region?}` | Progress of an ongoing `discovery.scan`. `stage`: `auth` (checking credentials), `regions` (listing enabled regions), `scan` (scanning region by region; `done`/`total` are completed/total, `region` is the one just finished). The UI uses it to show progress in the scan window |
@@ -107,6 +107,7 @@ Requests (core → UI, reply required):
   "localPort": 23001,
   "remotePort": 22,           // the port on the instance
   "pluginPort": 62195,
+  "starting": false,          // with state connecting: waiting for a stopped instance the core started ("Starting instance…")
   "reason": "idle",           // why the session ended or is retrying, as a code: idle · user_stop · shutdown · server_idle · credentials · target_not_connected · throttled · access_denied · port_in_use · plugin_died. The UI shows Msg "reason.<code>"
   "lastError": {"key":"error","args":{"error":"…"}},   // Msg; set only for reasons that count as errors
   "rdpUser": "ssmt-alice",    // when credential provisioning is on and has succeeded

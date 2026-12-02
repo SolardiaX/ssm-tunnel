@@ -139,7 +139,23 @@ func (m *Manager) refreshInstances(ctx context.Context, profile string) {
 			if m.env.Log != nil {
 				m.env.Log.Warn("query instance status failed", "profile", profile, "region", region, "err", err)
 			}
+			if tunnel.Classify(err) == tunnel.ReasonAccessDenied {
+				// Without these read permissions the menu can't show stopped or offline instances; say so once per profile
+				// instead of on every 5-minute refresh (Section 6).
+				st, _ := state.Load(m.env.StateDir)
+				if st.MarkShown("instances-denied/"+profile, time.Now()) {
+					st.Save(m.env.StateDir)
+					m.hooks.emit(Event{Profile: profile, Level: Warn, Notify: true,
+						Msg: msg.New("instance.status_denied", "profile", profile, "error", err.Error())})
+				}
+			}
 			continue
+		}
+		if st, _ := state.Load(m.env.StateDir); st.Shown != nil {
+			if _, ok := st.Shown["instances-denied/"+profile]; ok {
+				delete(st.Shown, "instances-denied/"+profile) // granted now: warn again if it is ever taken away
+				st.Save(m.env.StateDir)
+			}
 		}
 		m.mu.Lock()
 		for _, t := range ts {
@@ -484,6 +500,10 @@ func (m *Manager) Connect(id string, opts ConnectOptions) error {
 			// Merge in the instance state and the last key push time: Connect only knows the tunnel itself, so forwarding its event to the UI as is would overwrite them.
 			s := *e.Status
 			m.mu.Lock()
+			if m.status[id].Starting && !s.Starting {
+				// The core just started the instance (4.5): the cached "stopped" is stale, so re-read it.
+				go m.refreshInstances(context.Background(), t.Profile)
+			}
 			if s.LastKeyPush == "" {
 				s.LastKeyPush = m.status[id].LastKeyPush
 			}
@@ -502,10 +522,14 @@ func (m *Manager) Connect(id string, opts ConnectOptions) error {
 		defer close(r.done)
 		reason, err := Connect(ctx, m.env, cfg, t, opts, h)
 		var nf *NeedsForce
+		var ns *NeedsStart
 		switch {
 		case errors.As(err, &nf):
 			// PingStatus is a cached value: the prompt must offer "Connect anyway" instead of blocking the user (4.5).
 			m.hooks.emit(Event{Tunnel: t.Name, Level: Warn, Notify: true, Action: "force-connect", Msg: nf.Msg})
+		case errors.As(err, &ns):
+			// The instance is stopped: offer "Start and Connect"; the UI confirms before it starts anything (4.5).
+			m.hooks.emit(Event{Tunnel: t.Name, Level: Warn, Notify: true, Action: "start-connect", Msg: ns.Msg})
 		}
 		if reason == tunnel.ReasonAccessDenied {
 			// Remember the first AccessDenied failure; from then on the menu shows "Not authorized" directly (4.5).

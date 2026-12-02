@@ -34,7 +34,7 @@ SSM Session Manager 不用向网络开放实例就能转发端口，但原生用
 - **实例发现。** 扫描一个账号（所有已启用的 region，或配置里列出的那些），勾选实例后追加到 `config.yaml`，
   不改动已有的隧道。
 - **按账号分组。** 菜单按 AWS profile 显示登录状态和剩余时间，下面是它的隧道和实时状态：连接数、空闲断开、
-  实例离线或已不存在、没有权限等。
+  实例离线或已不存在、没有权限等。已停止的实例可以在菜单里（确认后）启动，上线后自动连接。
 - **沿用 AWS CLI 的配置登录。** profile 来自 `~/.aws/config`（SSO、`credential_process`、带 MFA 的 assume role）。
   app 不保存任何凭证。
 - **连接信息一键复制。** 主机、端口、用户名、私钥路径，`ssh <别名>` 用的 `ssh_config` 片段，完整的 `ssh` / `scp` 命令。
@@ -73,11 +73,91 @@ SSM Session Manager 不用向网络开放实例就能转发端口，但原生用
 - app 需要 macOS 13 或更高版本。CLI 也可以在 Linux 和 Windows 上构建。
 - 实例装有 SSM Agent，实例角色带 `AmazonSSMManagedInstanceCore` 策略，并能连到 SSM（NAT 或 VPC 端点）。
   SSH 隧道还需要实例上有 `ec2-instance-connect`（Amazon Linux 和 Ubuntu 的官方 AMI 已预装）。
-- IAM 权限：`ssm:StartSession`、`ssm:TerminateSession`、`ec2-instance-connect:SendSSHPublicKey`；实例发现还需要
-  `ec2:DescribeInstances`、`ssm:DescribeInstanceInformation`、`ec2:DescribeRegions`。可直接使用的策略见
-  [设计文档第 6 节](docs/ssm-tunnel-design.zh-CN.md#6-前提条件)。
+- Session Manager、实例发现和 SSH 公钥推送所需的 IAM 权限，见[权限](#权限)。
 
 `session-manager-plugin` 随 app 打包；CLI 使用 `PATH` 里的那一个。
+
+## 权限
+
+app 使用你自己的 AWS 凭证，能做的事永远不会超出凭证允许的范围。它调用的 action 如下：
+
+| Action | 用途 | 缺少时 |
+|---|---|---|
+| 对实例和 `AWS-StartPortForwardingSession` 文档的 `ssm:StartSession` | 建立隧道 | **必需。** 隧道显示"无权连接" |
+| `ssmmessages:OpenDataChannel` | 会话的数据通道 | **必需。** 隧道能建立但转发不了数据 |
+| `ssm:TerminateSession` | 断开时结束 AWS 会话 | 会话要等服务端超时才结束 |
+| `ec2:DescribeInstances`、`ssm:DescribeInstanceInformation` | 实例发现、菜单里的实例状态、连接前的检查 | 扫描时提示"无权列出实例"并写明 action；菜单无法显示已停止或离线的实例（只提示一次）；仍可手写隧道配置 |
+| `ec2:DescribeRegions` | 扫描所有已启用的 region | 只扫描 profile 的默认 region |
+| `ec2-instance-connect:SendSSHPublicKey` | 每次连接前推送 SSH 公钥 | SSH 登录失败；通知里写明这个 action 和 `ec2:osuser` 条件 |
+| `ec2:StartInstances`（可选） | 已停止实例的"启动并连接" | 只有启动不可用（"无权启动这台实例"） |
+| 对 `AWS-StartNonInteractiveCommand` 的 `ssm:StartSession`（可选） | Windows RDP 凭据下发 | 只有这个功能不可用 |
+
+下面是覆盖必需和推荐 action 的最小权限策略。替换 `<region>` 和 `<account>`，并在 `ec2:osuser` 里列出你所用 AMI
+的登录用户：
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "StartSessionOnInstances",
+      "Effect": "Allow",
+      "Action": "ssm:StartSession",
+      "Resource": "arn:aws:ec2:<region>:<account>:instance/*"
+    },
+    {
+      "Sid": "PortForwardingDocument",
+      "Effect": "Allow",
+      "Action": "ssm:StartSession",
+      "Resource": "arn:aws:ssm:*::document/AWS-StartPortForwardingSession"
+    },
+    {
+      "Sid": "OwnSessionsOnly",
+      "Effect": "Allow",
+      "Action": ["ssm:TerminateSession", "ssmmessages:OpenDataChannel"],
+      "Resource": "arn:aws:ssm:*:*:session/*",
+      "Condition": {
+        "StringEquals": { "ssm:resourceTag/aws:ssmmessages:session-id": "${aws:userid}" }
+      }
+    },
+    {
+      "Sid": "Discovery",
+      "Effect": "Allow",
+      "Action": ["ec2:DescribeInstances", "ssm:DescribeInstanceInformation", "ec2:DescribeRegions"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "PushSshKey",
+      "Effect": "Allow",
+      "Action": "ec2-instance-connect:SendSSHPublicKey",
+      "Resource": "arn:aws:ec2:<region>:<account>:instance/*",
+      "Condition": { "StringEquals": { "ec2:osuser": ["ec2-user", "ubuntu"] } }
+    }
+  ]
+}
+```
+
+只有用到可选功能时才加下面这些语句。启动实例是 app 唯一的 EC2 写操作，每次都会先确认；EBS 卷用客户托管 KMS
+密钥加密的实例，可能还需要对该密钥的 `kms:CreateGrant`。
+
+```json
+{
+  "Sid": "StartStoppedInstances",
+  "Effect": "Allow",
+  "Action": "ec2:StartInstances",
+  "Resource": "arn:aws:ec2:<region>:<account>:instance/*"
+},
+{
+  "Sid": "RdpProvisioningDocument",
+  "Effect": "Allow",
+  "Action": "ssm:StartSession",
+  "Resource": "arn:aws:ssm:*::document/AWS-StartNonInteractiveCommand"
+}
+```
+
+`sts:GetCallerIdentity` 不需要授权。策略为什么这样写、怎样按标签或按团队限定范围、哪些已经实测验证，见设计文档的
+[第 6 节](docs/ssm-tunnel-design.zh-CN.md#6-前提条件)和
+[附录 9.5](docs/ssm-tunnel-design.zh-CN.md#95-写权限集时的选择app-不依赖)。
 
 ## 安装
 
@@ -138,7 +218,8 @@ profiles:
 ssmt login [<profile> [--force]] / logout <profile>  登录（--force 重新登录）、注销；不带参数时列出所有 profile
 ssmt ls [--json]                              列出隧道及状态
 ssmt scan <profile> [--apply]                 发现实例；--apply 才写入配置
-ssmt up <name> [--no-idle-timeout] [--force]  前台运行一条隧道
+ssmt up <name> [--no-idle-timeout] [--force] [--start]
+                                              前台运行一条隧道；--start 先启动已停止的实例
 ssmt info <name> [--json]                     连接信息（从不包含 RDP 密码）
 ssmt key show|rotate                          app 管理的 SSH 密钥
 ssmt hostkey forget <name>|--all|--stale      清除 known_hosts 里的主机密钥记录

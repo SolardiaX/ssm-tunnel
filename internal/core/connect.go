@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 
 	"ssm-tunnel/internal/auth"
@@ -58,6 +59,9 @@ type ConnectOptions struct {
 	NoIdleTimeout bool
 	// Force tries anyway when PingStatus is not Online or an RDP AccessDenied was remembered earlier (4.5, 4.11).
 	Force bool
+	// StartInstance starts the instance first if it is stopped. It changes an AWS resource, so set it only after the
+	// user confirmed (4.5; section 7, rule 12). Without it a stopped instance fails with NeedsStart.
+	StartInstance bool
 	// Verified is an identity the caller checked recently and that is far from expiring (the menu shows it signed
 	// in). Connect then skips its own sts:GetCallerIdentity, which takes one to a few seconds; if the credentials
 	// turn out to be invalid anyway, StartSession fails and is classified as expired credentials as usual.
@@ -109,7 +113,9 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 			s.State, s.Reason, s.LastError = stateFor(r), r.Code(), msg.FromPtr(err)
 		})
 		var nf *NeedsForce
-		if !errors.As(err, &nf) { // the caller decides how to present NeedsForce (CLI suggests --force, the UI offers "Connect anyway")
+		var ns *NeedsStart
+		// The caller decides how to present NeedsForce and NeedsStart (CLI suggests --force / --start, the UI offers buttons).
+		if !errors.As(err, &nf) && !errors.As(err, &ns) {
 			e := Event{Tunnel: t.Name, Level: Error, Notify: true, Msg: msg.From(err)}
 			if r == tunnel.ReasonCredentials {
 				e.Action = "login" // attach a "Sign in again" button to the notification (5.4)
@@ -146,12 +152,31 @@ func Connect(ctx context.Context, env *Env, cfg *config.Config, t *config.Tunnel
 	ssmc := ssm.NewFromConfig(awsCfg)
 
 	// Step 2: PingStatus preflight. With a wrong region or an unregistered instance StartSession only returns an ambiguous TargetNotConnected.
+	// The preflight is only a hint: without permission to read SSM status, skip it rather than failing (Section 6).
 	ping, err := session.CheckPing(ctx, ssmc, t.Target)
 	if err != nil {
-		if r := tunnel.Classify(err); r == tunnel.ReasonAccessDenied || r == tunnel.ReasonCredentials {
-			return fail(r, msg.Wrap(err, "instance.query_failed"))
+		if tunnel.Classify(err) == tunnel.ReasonCredentials {
+			return fail(tunnel.ReasonCredentials, msg.Wrap(err, "instance.query_failed"))
 		}
 		say(Warn, "failed to query instance status, trying to connect anyway: %v", err)
+	}
+	// Step 2b: an instance that isn't Online may be stopped. Ask EC2, and start it if the user confirmed (4.5).
+	if err != nil || !ping.Explain(t.Region).IsZero() || opts.StartInstance {
+		started, r, serr := ensureRunning(ctx, ec2.NewFromConfig(awsCfg), ssmc, t.Target, opts.StartInstance, say, tell, publish)
+		if serr != nil {
+			if r == tunnel.ReasonUserStop {
+				// Disconnected while waiting for the instance; it keeps starting on the AWS side.
+				publish(func(s *TunnelStatus) { s.State, s.Reason, s.LastError = "disconnected", r.Code(), nil })
+				return r, nil
+			}
+			return fail(r, serr)
+		}
+		if started {
+			ping, err = session.CheckPing(ctx, ssmc, t.Target)
+		}
+	}
+	if err != nil {
+		ping = nil // status unknown: try to connect
 	} else if why := ping.Explain(t.Region); !why.IsZero() {
 		// This only gives a clearer hint up front, not a guarantee: offer "Connect anyway" instead of blocking the user.
 		if !opts.Force {
@@ -345,7 +370,11 @@ func tunnelEvent(e tunnel.Event, say func(Level, string, ...any), tell func(Leve
 		publish(func(s *TunnelStatus) { s.LastKeyPush = now })
 	case tunnel.EventKeyPushFailed:
 		// Report the specific cause of a key push failure, rather than leaving the user with just Permission denied (publickey) (4.6).
-		tell(Error, true, msg.New("tunnel.key_push_failed", "error", e.Err.Error()))
+		key := "tunnel.key_push_failed"
+		if tunnel.Classify(e.Err) == tunnel.ReasonAccessDenied {
+			key = "tunnel.key_push_denied" // name the missing action and the ec2:osuser condition (Section 6)
+		}
+		tell(Error, true, msg.New(key, "error", e.Err.Error()))
 	case tunnel.EventConnOpened:
 		publish(func(s *TunnelStatus) { s.Active = e.Active })
 	case tunnel.EventConnClosed:

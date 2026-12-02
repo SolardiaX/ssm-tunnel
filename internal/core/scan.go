@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
@@ -148,6 +149,16 @@ func Scan(ctx context.Context, env *Env, cfg *config.Config, profile string, opt
 		if _, err := auth.CheckIdentity(ctx, prof); err != nil {
 			return nil, &CredentialsError{Profile: profile, Err: err}
 		}
+	}
+	if len(rr.Scanned) == 0 && len(rr.Failed) == 0 && len(rr.Denied) > 0 {
+		// Every region was denied by the discovery APIs themselves: this is a missing permission, not an SCP on a few
+		// regions, so name the actions instead of showing an empty list (Section 6).
+		if opts.Verified {
+			if _, err := auth.CheckIdentity(ctx, prof); err != nil {
+				return nil, &CredentialsError{Profile: profile, Err: err}
+			}
+		}
+		return nil, &UsageError{msg.Errorf("scan.denied", "profile", profile, "actions", strings.Join(rr.Denied, ", "))}
 	}
 	res := &ScanResult{Profile: profile, Regions: rr.Scanned, Skipped: rr.Skipped, Failed: rr.Failed,
 		AllRegions: all, RegionNote: note, Found: rr.Found}

@@ -11,6 +11,7 @@
 "button.close" = "关闭";
 "button.confirm" = "确认";
 "button.connect_anyway" = "仍然连接";
+"button.start_and_connect" = "启动并连接";
 "button.copy" = "复制";
 "button.delete" = "删除";
 "button.refresh" = "刷新";
@@ -57,6 +58,7 @@
 "state.connections" = "{count} 个连接";
 "state.connections.one" = "1 个连接";
 "state.connecting" = "连接中…";
+"state.starting_instance" = "正在启动实例…";
 "state.retrying" = "重试中…";
 "state.idle" = "已空闲断开";
 "state.server_idle" = "服务端空闲断开";
@@ -73,6 +75,8 @@
 "offline.ping" = "实例的 SSM Agent 状态是 {status}";
 "offline.confirm" = "{why}，仍然尝试连接？";
 "offline.confirm.body" = "这是 SSM 的缓存状态，实例也可能其实能连。";
+"start.confirm" = "{name}：实例已停止，要启动它并连接吗？";
+"start.confirm.body" = "这会启动这台 EC2 实例（ec2:StartInstances）；之后它会一直运行并计费，直到再次被停止。等待实例上线通常不超过两分钟。";
 
 "tunnel.connect" = "连接";
 "tunnel.disconnect" = "断开";
@@ -169,6 +173,7 @@
 
 "notify.action.login" = "重新登录";
 "notify.action.force_connect" = "仍然连接";
+"notify.action.start_connect" = "启动并连接";
 "notify.action.edit_config" = "编辑配置";
 
 "scan.title" = "实例发现 · {profile}";
@@ -279,6 +284,13 @@
 "msg.instance.not_registered" = "实例没有注册到 SSM（只在 {region} 里查过；region 写错、实例角色没有 AmazonSSMManagedInstanceCore、或者实例连不上 SSM 端点都会这样）";
 "msg.instance.ping_status" = "实例的 SSM Agent 状态是 {status}（这是缓存值，实例可能其实能连）";
 "msg.instance.query_failed" = "查询实例状态失败";
+"msg.instance.start_denied" = "无权启动这台实例（需要 ec2:StartInstances；卷加密的实例可能还需要对卷密钥的 kms:CreateGrant）";
+"msg.instance.start_failed" = "启动实例失败";
+"msg.instance.start_timeout" = "实例在 {min} 分钟内没有上线；它可能仍在启动，请稍后再连接";
+"msg.instance.starting" = "正在启动实例，等待其 SSM Agent 上线";
+"msg.instance.status_denied" = "无权读取 {profile} 的实例状态（需要 ec2:DescribeInstances 和 ssm:DescribeInstanceInformation），菜单无法显示已停止或离线的实例";
+"msg.instance.stopped" = "实例已停止";
+"msg.instance.stopping" = "实例正在停止；等它完全停止后再连接，即可启动它";
 "msg.key.auto_rotated" = "密钥已满 {days} 天，已自动轮换（新指纹 {fingerprint}）；导入过私钥的工具（如 Termius）需要重新导入";
 "msg.profile.credentials_invalid" = "{profile} 的凭证无效，请重新登录";
 "msg.profile.not_found" = "~/.aws/config 里没有 profile {profile}";
@@ -311,6 +323,7 @@
 "msg.reason.target_not_connected" = "实例的 SSM Agent 不在线；如果实例可能已被销毁重建，请刷新实例列表";
 "msg.reason.throttled" = "请求被限流";
 "msg.reason.user_stop" = "已断开";
+"msg.scan.denied" = "{profile} 在所有区域都无权列出实例（被拒绝的操作：{actions}）";
 "msg.scan.expired" = "扫描结果已过期，请重新扫描";
 "msg.scan.no_regions" = "列不出账号的 region，profile {profile} 也没有默认 region；请在 config.yaml 里为它写上 regions";
 "msg.scan.note.existing" = "已在 {where} 中";
@@ -319,6 +332,7 @@
 "msg.scan.note.old_agent" = "SSM Agent 低于 {version}，同时只支持一条连接";
 "msg.scan.note.windows" = "Windows：RDP 登录凭据由实例自己的账号体系提供，或手工开启 rdp.provision_account";
 "msg.scan.region_fallback" = "没有 ec2:DescribeRegions 权限，只扫描了 {regions}；请授予这个操作，或把实例所在的 region 写进配置的 regions";
+"msg.tunnel.key_push_denied" = "无权推送 SSH 公钥：策略需要允许对这台实例、以这个登录用户（ec2:osuser）执行 ec2-instance-connect:SendSSHPublicKey";
 "msg.tunnel.key_push_failed" = "公钥推送失败，已关闭这个连接";
 "msg.tunnel.no_os_user" = "隧道 {tunnel} 没有配置 ssh.os_user，推送公钥需要它；请在 config.yaml 里填写";
 "msg.tunnel.not_found" = "配置里没有标识为 {id} 的隧道";

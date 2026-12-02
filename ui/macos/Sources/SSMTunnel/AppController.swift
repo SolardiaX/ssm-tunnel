@@ -183,6 +183,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         case "force-connect":
             if let t { connect(t, force: true) }
+        case "start-connect":
+            // The notification button is not the confirmation: starting an instance is confirmed in a dialog (4.5).
+            if let t, UI.confirmStart(t) { connect(t, force: false, start: true) }
         case "edit-config":
             editConfig()
         default:
@@ -509,11 +512,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let alt = ActionItem(L(running ? "tunnel.disconnect_named" : "tunnel.connect_named", ["name": t.name])) { [weak self] in
             if running {
                 self?.core.call("tunnel.disconnect", ["id": t.id], as: Empty.self) { _ in }
-            } else if let why = UI.offlineReason(t) {
-                guard UI.confirmOffline(why) else { return }
-                self?.connect(t, force: true)
             } else {
-                self?.connect(t, force: t.state == "no_access")
+                self?.connectAsking(t)
             }
         }
         alt.image = UI.symbol(running ? "stop.circle" : "play.circle", running ? .systemRed : .systemGreen)
@@ -553,15 +553,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.core.call("tunnel.disconnect", ["id": t.id], as: Empty.self) { _ in }
             })
         } else if t.instance?.gone != true {
-            sub.addItem(ActionItem(L("tunnel.connect")) { [weak self] in
-                if let why = UI.offlineReason(t) {
-                    // PingStatus is cached: the instance may be reachable anyway, so offer "Connect Anyway" instead of blocking (4.5).
-                    guard UI.confirmOffline(why) else { return }
-                    self?.connect(t, force: true)
-                } else {
-                    self?.connect(t, force: t.state == "no_access")
-                }
-            })
+            sub.addItem(ActionItem(L("tunnel.connect")) { [weak self] in self?.connectAsking(t) })
         } else {
             // The instance is gone: keep it in the config and let the user decide whether to delete it (4.3).
             let gone = ActionItem(L("state.instance_gone"), nil)
@@ -761,7 +753,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return incoming
     }
 
-    private func connect(_ t: TunnelStatus, force: Bool) {
+    /// Connect from the menu or Details: a stopped instance asks to be started, an offline or unregistered one asks
+    /// "Connect Anyway" (PingStatus is cached, so the instance may be reachable anyway), otherwise connect (4.5).
+    private func connectAsking(_ t: TunnelStatus) {
+        if t.instance?.state == "stopped" {
+            guard UI.confirmStart(t) else { return }
+            connect(t, force: false, start: true)
+        } else if let why = UI.offlineReason(t) {
+            guard UI.confirmOffline(why) else { return }
+            connect(t, force: true)
+        } else {
+            connect(t, force: t.state == "no_access")
+        }
+    }
+
+    private func connect(_ t: TunnelStatus, force: Bool, start: Bool = false) {
         if var snap = snapshot, let i = snap.tunnels.firstIndex(where: { $0.id == t.id }),
            !["connected", "connecting", "retrying"].contains(snap.tunnels[i].state) {
             pendingConnect[t.id] = snap.tunnels[i].rev ?? 0
@@ -778,7 +784,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #if DEBUG
         if ProcessInfo.processInfo.environment["SSMT_UI_TRACE"] != nil { print("TRACE \(Date().timeIntervalSince1970) connect \(t.name)") }
         #endif
-        core.call("tunnel.connect", ["id": t.id, "force": force], as: Empty.self) { [weak self] r in
+        core.call("tunnel.connect", ["id": t.id, "force": force, "startInstance": start], as: Empty.self) { [weak self] r in
             if case .failure(let e) = r {
                 self?.pendingConnect[t.id] = nil
                 self?.refresh()
@@ -849,12 +855,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let cur = model.view.tunnel
                 if ["connected", "connecting", "retrying"].contains(cur.state) {
                     self.core.call("tunnel.disconnect", ["id": cur.id], as: Empty.self) { _ in }
-                } else if let why = UI.offlineReason(cur) {
-                    // As in the menu: PingStatus is cached, so warn but allow trying anyway (4.5).
-                    guard UI.confirmOffline(why) else { return }
-                    self.connect(cur, force: true)
                 } else {
-                    self.connect(cur, force: cur.state == "no_access")
+                    self.connectAsking(cur)
                 }
             }
             model.onCopyInfo = { [weak self, weak model] in

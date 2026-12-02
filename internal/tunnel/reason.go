@@ -82,7 +82,7 @@ func Classify(err error) Reason {
 		switch {
 		case code == "TargetNotConnected":
 			return ReasonTargetNotConnected
-		case code == "AccessDeniedException" || code == "AccessDenied":
+		case code == "AccessDeniedException" || code == "AccessDenied" || code == "UnauthorizedOperation": // EC2 says UnauthorizedOperation
 			return ReasonAccessDenied
 		case code == "ThrottlingException" || strings.Contains(api.ErrorMessage(), "Rate exceeded"):
 			return ReasonThrottled

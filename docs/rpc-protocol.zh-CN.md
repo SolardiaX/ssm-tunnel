@@ -45,7 +45,7 @@
 | `profile.logout` | `{profile}` | `{}` | 从自动登录列表中移除；凭证缓存在 AWS CLI / SDK 里 |
 | `discovery.scan` | `{profile, allRegions?}` | `ScanView` | 只读；结果暂存在 core 里。配置里没写 `regions` 时扫描所有已启用的 region；`allRegions` 为 true 时写了也扫全部。凭证无效时返回 `-32004`，界面提示先登录 |
 | `discovery.apply` | `{scanId, instanceIds: [...]}` | `{written}` | 只追加勾选的新实例，并把这个 profile 下有隧道的 region 记进它的 `regions`；扫描结果过期时报错 |
-| `tunnel.connect` | `{id, force?, noIdleTimeout?}` | `{}` | 立即返回，进度通过事件推送。`force` 用于"仍然尝试连接" |
+| `tunnel.connect` | `{id, force?, startInstance?, noIdleTimeout?}` | `{}` | 立即返回，进度通过事件推送。`force` 用于"仍然尝试连接"。`startInstance` 表示实例已停止时先启动它（`ec2:StartInstances`）：**只在用户确认"启动并连接"之后**才能带上 |
 | `tunnel.disconnect` | `{id}` | `{}` | 等收尾完成才返回（最多约 40 秒） |
 | `tunnel.disconnectAll` | `{}` | `{}` | |
 | `tunnel.info` | `{id}` | `Info` | 连接信息，**不含 RDP 密码**；由界面复制到剪贴板 |
@@ -68,7 +68,7 @@
 | 方法 | 参数 | 说明 |
 |---|---|---|
 | `state.changed` | `{tunnel: TunnelStatus}` 或 `{accounts: true}` | 一条隧道的状态变了，界面据此刷新菜单；或者账号的登录状态变了（登录、连接、扫描时验证过凭证），界面重新拉取快照 |
-| `notify` | `{level, tunnel?, profile?, key, args?, action?}` | 需要发系统通知的事件，`key` 和 `args` 是一条 `Msg`。`action` 是建议的按钮：`login`（重新登录；`profile` 指明哪个，没有时按 `tunnel` 推出）、`force-connect`（仍然尝试连接）、`edit-config`（编辑配置），没有时省略 |
+| `notify` | `{level, tunnel?, profile?, key, args?, action?}` | 需要发系统通知的事件，`key` 和 `args` 是一条 `Msg`。`action` 是建议的按钮：`login`（重新登录；`profile` 指明哪个，没有时按 `tunnel` 推出）、`force-connect`（仍然尝试连接）、`start-connect`（启动并连接：实例已停止；界面先确认，再带 `startInstance` 调用 `tunnel.connect`）、`edit-config`（编辑配置），没有时省略 |
 | `login.prompt` | `{profile, url, userCode, expiresAt}` | SSO profile 执行 `profile.login` 期间：用来确认登录的 AWS 页面和它显示的验证码。界面只在它是 https 的 AWS 登录页时才打开，并显示验证码，让用户核对是否一致 |
 | `log` | `{level, tunnel, text}` | 给界面自己记日志用的英文诊断信息，不翻译，也不用于显示 |
 | `scan.progress` | `{profile, stage, done, total, region?}` | `discovery.scan` 进行中的进度。`stage`：`auth`（验证凭证）、`regions`（列出已启用的 region）、`scan`（逐个 region 扫描，`done`/`total` 是已完成/总数，`region` 是刚完成的那个）。界面据此在扫描窗口里显示进度 |
@@ -107,6 +107,7 @@
   "localPort": 23001,
   "remotePort": 22,           // 实例上的端口
   "pluginPort": 62195,
+  "starting": false,          // 与 state connecting 同时出现：正在等待 core 启动的已停止实例（"正在启动实例…"）
   "reason": "idle",           // 结束或重试的原因代码：idle · user_stop · shutdown · server_idle · credentials · target_not_connected · throttled · access_denied · port_in_use · plugin_died。界面显示 Msg "reason.<代码>"
   "lastError": {"key":"error","args":{"error":"…"}},   // Msg；只有算错误的原因才有
   "rdpUser": "ssmt-alice",    // 开了凭据下发、已经下发成功时

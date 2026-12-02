@@ -1,0 +1,174 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
+
+	"ssm-tunnel/internal/msg"
+	"ssm-tunnel/internal/session"
+	"ssm-tunnel/internal/tunnel"
+)
+
+// Starting a stopped instance before connecting (4.5). Starting an instance changes an AWS resource, so it
+// happens only after the user confirmed it (ConnectOptions.StartInstance; section 7, rule 12).
+const (
+	// StartTimeout bounds "instance running and SSM Agent online". Most instances take 30-90 s.
+	StartTimeout = 5 * time.Minute
+	startPoll    = 5 * time.Second
+)
+
+// StartAPI is the subset of EC2 used to check and start an instance.
+type StartAPI interface {
+	ec2.DescribeInstancesAPIClient
+	StartInstances(ctx context.Context, in *ec2.StartInstancesInput, opts ...func(*ec2.Options)) (*ec2.StartInstancesOutput, error)
+}
+
+// NeedsStart reports that the instance is stopped; the caller can retry with StartInstance after the user confirms.
+type NeedsStart struct{ Msg msg.M }
+
+func (e *NeedsStart) Error() string  { return e.Msg.String() }
+func (e *NeedsStart) Message() msg.M { return e.Msg }
+
+// errStartTimeout is returned when the instance did not come online within StartTimeout.
+var errStartTimeout = errors.New("timed out waiting for the instance to come online")
+
+// ec2State returns the instance's EC2 state ("running", "stopped", ...) and, for stopped instances, the state reason
+// (e.g. why a start failed). "" means the instance was not found. Filtering by instance-id keeps a missing
+// instance from failing the call (4.4).
+func ec2State(ctx context.Context, api ec2.DescribeInstancesAPIClient, id string) (state, reason string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, session.CallTimeout)
+	defer cancel()
+	out, err := api.DescribeInstances(ctx, &ec2.DescribeInstancesInput{
+		Filters: []ec2types.Filter{{Name: aws.String("instance-id"), Values: []string{id}}},
+	})
+	if err != nil {
+		return "", "", err
+	}
+	for _, r := range out.Reservations {
+		for _, in := range r.Instances {
+			if aws.ToString(in.InstanceId) != id {
+				continue
+			}
+			if in.State != nil {
+				state = string(in.State.Name)
+			}
+			if in.StateReason != nil {
+				reason = aws.ToString(in.StateReason.Message)
+			}
+			return state, reason, nil
+		}
+	}
+	return "", "", nil
+}
+
+// startAndWait starts the instance (unless it is already pending) and waits until it is running and its SSM Agent
+// reports Online. Without permission to read SSM status it settles for "running": StartSession will tell.
+// If the instance drops back to stopped (insufficient capacity, a KMS key it cannot use, ...), it fails with the
+// state reason EC2 gives.
+func startAndWait(ctx context.Context, ec2api StartAPI, ssmapi session.API, id string, start bool, poll time.Duration, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if start {
+		cctx, ccancel := context.WithTimeout(ctx, session.CallTimeout)
+		_, err := ec2api.StartInstances(cctx, &ec2.StartInstancesInput{InstanceIds: []string{id}})
+		ccancel()
+		if err != nil {
+			return err
+		}
+	}
+	seenPending := !start
+	for {
+		select {
+		case <-ctx.Done():
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return errStartTimeout
+			}
+			return ctx.Err()
+		case <-time.After(poll):
+		}
+		st, why, err := ec2State(ctx, ec2api, id)
+		switch {
+		case err != nil:
+			continue // transient; the deadline bounds the loop
+		case st == "pending":
+			seenPending = true
+			continue
+		case st == "stopped" && seenPending:
+			// It went pending -> stopped: the start failed.
+			if why == "" {
+				why = "the instance stopped again"
+			}
+			return errors.New(why)
+		case st != "running":
+			continue
+		}
+		seenPending = true
+		ping, err := session.CheckPing(ctx, ssmapi, id)
+		if err != nil {
+			if tunnel.Classify(err) == tunnel.ReasonAccessDenied {
+				return nil // can't read SSM status: running is the best we know
+			}
+			continue
+		}
+		if ping.Registered && ping.PingStatus == string(ssmtypes.PingStatusOnline) {
+			return nil
+		}
+	}
+}
+
+// ensureRunning is step 2b of Connect (4.5): for an instance that isn't Online, read its EC2 state. A stopped instance
+// fails with NeedsStart unless start is set, in which case it is started and waited for; a pending one is waited for.
+// started reports that the instance came up, so the caller should check PingStatus again. Without permission to read
+// the EC2 state the check is skipped: it only exists to give a better answer than TargetNotConnected.
+func ensureRunning(ctx context.Context, ec2api StartAPI, ssmapi session.API, id string, start bool,
+	say func(Level, string, ...any), tell func(Level, bool, msg.M), publish func(func(*TunnelStatus))) (started bool, r tunnel.Reason, err error) {
+	st, _, err := ec2State(ctx, ec2api, id)
+	if err != nil {
+		if tunnel.Classify(err) == tunnel.ReasonCredentials {
+			return false, tunnel.ReasonCredentials, err
+		}
+		say(Warn, "cannot read the instance's EC2 state, skipping the stopped-instance check: %v", err)
+		return false, tunnel.ReasonNone, nil
+	}
+	switch st {
+	case "stopped":
+		if !start {
+			return false, tunnel.ReasonTargetNotConnected, &NeedsStart{msg.New("instance.stopped")}
+		}
+	case "pending":
+		start = false // already starting: just wait for it
+	case "stopping":
+		return false, tunnel.ReasonTargetNotConnected, msg.Errorf("instance.stopping")
+	default:
+		return false, tunnel.ReasonNone, nil
+	}
+	publish(func(s *TunnelStatus) { s.Starting = true })
+	defer publish(func(s *TunnelStatus) { s.Starting = false })
+	if start {
+		tell(Info, false, msg.New("instance.starting"))
+	} else {
+		say(Info, "The instance is starting; waiting for its SSM Agent")
+	}
+	err = startAndWait(ctx, ec2api, ssmapi, id, start, startPoll, StartTimeout)
+	switch {
+	case err == nil:
+		say(Info, "The instance is running")
+		return true, tunnel.ReasonNone, nil
+	case ctx.Err() != nil:
+		return false, tunnel.ReasonUserStop, ctx.Err()
+	case errors.Is(err, errStartTimeout):
+		return false, tunnel.ReasonTargetNotConnected, msg.Errorf("instance.start_timeout", "min", int(StartTimeout/time.Minute))
+	case tunnel.Classify(err) == tunnel.ReasonCredentials:
+		return false, tunnel.ReasonCredentials, err
+	case tunnel.Classify(err) == tunnel.ReasonAccessDenied:
+		// Not ReasonAccessDenied: that would mark the tunnel "No access" for StartSession (4.5), which may well be allowed.
+		return false, tunnel.ReasonTargetNotConnected, msg.Wrap(err, "instance.start_denied")
+	}
+	return false, tunnel.ReasonTargetNotConnected, msg.Wrap(err, "instance.start_failed")
+}

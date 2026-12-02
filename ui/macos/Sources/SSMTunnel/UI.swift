@@ -78,6 +78,11 @@ enum UI {
             .contains { host.hasSuffix($0) }
     }
 
+    /// Starting a stopped instance changes an AWS resource, so it is confirmed every time (4.5; section 7, rule 12).
+    static func confirmStart(_ t: TunnelStatus) -> Bool {
+        confirm(L("start.confirm", ["name": t.name]), L("start.confirm.body"), ok: L("button.start_and_connect"))
+    }
+
     /// "The instance is offline. Connect anyway?" PingStatus is cached by SSM; the instance may be reachable (4.5).
     static func confirmOffline(_ why: String) -> Bool {
         confirm(L("offline.confirm", ["why": why]), L("offline.confirm.body"), ok: L("button.connect_anyway"))
@@ -86,7 +91,7 @@ enum UI {
     static func stateText(_ t: TunnelStatus) -> String {
         switch t.state {
         case "connected": return t.active > 0 ? L(t.active == 1 ? "state.connections.one" : "state.connections", ["count": t.active]) : L("state.connected")
-        case "connecting": return L("state.connecting")
+        case "connecting": return L(t.starting == true ? "state.starting_instance" : "state.connecting")
         case "retrying": return L("state.retrying")
         case "idle": return L("state.idle")
         case "server_idle": return L("state.server_idle")

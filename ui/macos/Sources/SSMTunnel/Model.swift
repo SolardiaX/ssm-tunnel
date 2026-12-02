@@ -50,6 +50,8 @@ struct TunnelStatus: Decodable {
     /// The port on the instance. Optional so an older core without the field still decodes.
     var remotePort: Int?
     var pluginPort: Int?
+    /// Set while connecting means the core is waiting for a stopped instance it started (4.5).
+    var starting: Bool?
     /// Why the last session ended: a stable code such as "idle" or "credentials" (UI key "reason.<code>").
     var reason: String?
     var lastError: Msg?

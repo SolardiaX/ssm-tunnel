@@ -3,6 +3,7 @@ package discovery
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"sync"
 
@@ -62,6 +63,7 @@ type RegionResult struct {
 	Scanned []string          // regions scanned successfully
 	Skipped []string          // regions without access, skipped silently
 	Failed  map[string]string // regions that actually failed, with the reason
+	Denied  []string          // API actions that were denied in some skipped region (e.g. ec2:DescribeInstances)
 }
 
 // ScanRegions scans several regions in parallel. clients creates the clients for each region (the
@@ -91,6 +93,10 @@ func ScanRegions(ctx context.Context, regions []string, clients func(region stri
 				res.Scanned = append(res.Scanned, r)
 			case RegionDenied(err):
 				res.Skipped = append(res.Skipped, r)
+				var ae *ActionError
+				if errors.As(err, &ae) && !slices.Contains(res.Denied, ae.Action) {
+					res.Denied = append(res.Denied, ae.Action)
+				}
 			default:
 				res.Failed[r] = err.Error()
 			}
@@ -102,6 +108,7 @@ func ScanRegions(ctx context.Context, regions []string, clients func(region stri
 	wg.Wait()
 	sort.Strings(res.Scanned)
 	sort.Strings(res.Skipped)
+	sort.Strings(res.Denied)
 	sort.Slice(res.Found, func(i, j int) bool {
 		if res.Found[i].Region != res.Found[j].Region {
 			return res.Found[i].Region < res.Found[j].Region

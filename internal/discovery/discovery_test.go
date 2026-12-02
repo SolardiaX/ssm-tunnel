@@ -257,3 +257,20 @@ func TestScanRegionsClassifiesFailures(t *testing.T) {
 		t.Fatalf("only other errors count as failures: %v", res.Failed)
 	}
 }
+
+type deniedSSM struct{}
+
+func (deniedSSM) DescribeInstanceInformation(context.Context, *ssm.DescribeInstanceInformationInput, ...func(*ssm.Options)) (*ssm.DescribeInstanceInformationOutput, error) {
+	return nil, &smithy.GenericAPIError{Code: "AccessDeniedException", Message: "not authorized"}
+}
+
+func TestScanRegionsNamesDeniedActions(t *testing.T) {
+	c := Clients{EC2: &fakeEC2{pages: []*ec2.DescribeInstancesOutput{{}}}, SSM: deniedSSM{}}
+	res := ScanRegions(context.Background(), []string{"eu-west-1", "us-east-1"}, func(string) (Clients, error) { return c, nil }, nil)
+	if len(res.Scanned) != 0 || len(res.Skipped) != 2 {
+		t.Fatalf("scanned=%v skipped=%v", res.Scanned, res.Skipped)
+	}
+	if strings.Join(res.Denied, ",") != "ssm:DescribeInstanceInformation" {
+		t.Fatalf("the denied action must be named once: %v", res.Denied)
+	}
+}

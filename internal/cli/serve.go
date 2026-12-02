@@ -245,12 +245,13 @@ func registerMethods(conn *rpc.Conn, m *core.Manager) {
 		var in struct {
 			ID            string `json:"id"`
 			Force         bool   `json:"force"`
+			StartInstance bool   `json:"startInstance"`
 			NoIdleTimeout bool   `json:"noIdleTimeout"`
 		}
 		if err := rpc.Decode(p, &in); err != nil {
 			return nil, err
 		}
-		return none{}, m.Connect(in.ID, core.ConnectOptions{Force: in.Force, NoIdleTimeout: in.NoIdleTimeout})
+		return none{}, m.Connect(in.ID, core.ConnectOptions{Force: in.Force, StartInstance: in.StartInstance, NoIdleTimeout: in.NoIdleTimeout})
 	})
 	handle("tunnel.disconnect", func(_ context.Context, p json.RawMessage) (any, error) {
 		var in byID

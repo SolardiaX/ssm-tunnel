@@ -63,6 +63,15 @@ func versionLess(a, b string) bool {
 	return false
 }
 
+// ActionError names the API action that failed, so a denial can tell the user which permission is missing (Section 6).
+type ActionError struct {
+	Action string
+	Err    error
+}
+
+func (e *ActionError) Error() string { return e.Action + ": " + e.Err.Error() }
+func (e *ActionError) Unwrap() error { return e.Err }
+
 // Clients holds the two APIs used by a scan. Interfaces make testing easier.
 type Clients struct {
 	EC2 ec2.DescribeInstancesAPIClient
@@ -83,7 +92,7 @@ func ScanRegion(ctx context.Context, c Clients, region string) ([]Instance, erro
 	for pager.HasMorePages() {
 		page, err := pager.NextPage(ctx)
 		if err != nil {
-			return nil, err
+			return nil, &ActionError{Action: "ec2:DescribeInstances", Err: err}
 		}
 		for _, r := range page.Reservations {
 			for _, in := range r.Instances {
@@ -106,7 +115,7 @@ func ScanRegion(ctx context.Context, c Clients, region string) ([]Instance, erro
 	for spager.HasMorePages() {
 		page, err := spager.NextPage(ctx)
 		if err != nil {
-			return nil, err
+			return nil, &ActionError{Action: "ssm:DescribeInstanceInformation", Err: err}
 		}
 		for _, info := range page.InstanceInformationList {
 			// Only accept instances that exist in EC2 with a valid state; skip hybrid-activated mi-* and

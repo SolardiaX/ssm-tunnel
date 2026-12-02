@@ -36,7 +36,8 @@ through EC2 Instance Connect on each connection, and closes idle tunnels by itse
 - **Instance discovery.** Scan an account (all enabled regions or the ones you list), pick instances, and the app
   appends tunnels to `config.yaml` without touching existing entries.
 - **Grouped by account.** The menu shows each AWS profile with its sign-in state and time left, and its tunnels
-  with live status: connections, idle disconnect, offline or missing instances, missing permissions.
+  with live status: connections, idle disconnect, offline or missing instances, missing permissions. A stopped
+  instance can be started from the menu (after confirming) and is connected once it is online.
 - **Sign-in built on your AWS CLI setup.** Profiles come from `~/.aws/config` (SSO, `credential_process`, assume
   role with MFA). The app stores no credentials.
 - **Copy-ready connection info.** Host, port, user, key path, a generated `ssh_config` snippet for `ssh <alias>`,
@@ -78,11 +79,93 @@ the core as a child process and talks to it over a pipe; it opens no sockets and
 - macOS 13 or later for the app. The CLI also builds for Linux and Windows.
 - Instances with SSM Agent and the `AmazonSSMManagedInstanceCore` policy, reachable from SSM (NAT or VPC endpoints).
   SSH tunnels also need `ec2-instance-connect` on the instance (preinstalled on Amazon Linux and Ubuntu AMIs).
-- IAM permissions for `ssm:StartSession`, `ssm:TerminateSession`, `ec2-instance-connect:SendSSHPublicKey`, and for
-  discovery `ec2:DescribeInstances`, `ssm:DescribeInstanceInformation`, `ec2:DescribeRegions`. A ready-to-use policy
-  is in [section 6 of the design document](docs/ssm-tunnel-design.md#6-prerequisites).
+- IAM permissions for Session Manager, discovery and the SSH key push; see [Permissions](#permissions).
 
 `session-manager-plugin` is bundled with the app; the CLI uses the one on your `PATH`.
+
+## Permissions
+
+The app uses your own AWS credentials and can never do more than they allow. These are the actions it calls:
+
+| Action | Used for | Without it |
+|---|---|---|
+| `ssm:StartSession` on the instance and the `AWS-StartPortForwardingSession` document | Opening tunnels | **Required.** The tunnel shows "No access" |
+| `ssmmessages:OpenDataChannel` | The session's data channel | **Required.** Tunnels open but forward nothing |
+| `ssm:TerminateSession` | Ending the AWS session on disconnect | Sessions linger until the server-side timeout |
+| `ec2:DescribeInstances`, `ssm:DescribeInstanceInformation` | Instance discovery, instance status in the menu, the check before connecting | Scanning says "Not authorized to list instances" and names the action; the menu can't show stopped or offline instances (you're told once); tunnels can still be written by hand |
+| `ec2:DescribeRegions` | Scanning every enabled region | Only the profile's default region is scanned |
+| `ec2-instance-connect:SendSSHPublicKey` | Pushing the SSH key before each connection | SSH login fails; the notification names the action and the `ec2:osuser` condition |
+| `ec2:StartInstances` (optional) | "Start and Connect" for stopped instances | Only starting is unavailable ("Not authorized to start the instance") |
+| `ssm:StartSession` on `AWS-StartNonInteractiveCommand` (optional) | Windows RDP credential provisioning | Only that feature is unavailable |
+
+A least-privilege policy for the required and recommended actions. Replace `<region>` and `<account>`, and list
+the login users of your AMIs under `ec2:osuser`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "StartSessionOnInstances",
+      "Effect": "Allow",
+      "Action": "ssm:StartSession",
+      "Resource": "arn:aws:ec2:<region>:<account>:instance/*"
+    },
+    {
+      "Sid": "PortForwardingDocument",
+      "Effect": "Allow",
+      "Action": "ssm:StartSession",
+      "Resource": "arn:aws:ssm:*::document/AWS-StartPortForwardingSession"
+    },
+    {
+      "Sid": "OwnSessionsOnly",
+      "Effect": "Allow",
+      "Action": ["ssm:TerminateSession", "ssmmessages:OpenDataChannel"],
+      "Resource": "arn:aws:ssm:*:*:session/*",
+      "Condition": {
+        "StringEquals": { "ssm:resourceTag/aws:ssmmessages:session-id": "${aws:userid}" }
+      }
+    },
+    {
+      "Sid": "Discovery",
+      "Effect": "Allow",
+      "Action": ["ec2:DescribeInstances", "ssm:DescribeInstanceInformation", "ec2:DescribeRegions"],
+      "Resource": "*"
+    },
+    {
+      "Sid": "PushSshKey",
+      "Effect": "Allow",
+      "Action": "ec2-instance-connect:SendSSHPublicKey",
+      "Resource": "arn:aws:ec2:<region>:<account>:instance/*",
+      "Condition": { "StringEquals": { "ec2:osuser": ["ec2-user", "ubuntu"] } }
+    }
+  ]
+}
+```
+
+Add these statements only for the optional features. Starting instances is the only EC2 write the app performs, and
+it asks for confirmation every time; instances with EBS volumes encrypted by a customer managed KMS key may also
+need `kms:CreateGrant` on that key.
+
+```json
+{
+  "Sid": "StartStoppedInstances",
+  "Effect": "Allow",
+  "Action": "ec2:StartInstances",
+  "Resource": "arn:aws:ec2:<region>:<account>:instance/*"
+},
+{
+  "Sid": "RdpProvisioningDocument",
+  "Effect": "Allow",
+  "Action": "ssm:StartSession",
+  "Resource": "arn:aws:ssm:*::document/AWS-StartNonInteractiveCommand"
+}
+```
+
+`sts:GetCallerIdentity` needs no grant. Why the policy looks like this, how to scope it by tags or per team, and
+what was verified are in [section 6](docs/ssm-tunnel-design.md#6-prerequisites) and
+[appendix 9.5](docs/ssm-tunnel-design.md#95-choices-when-writing-a-permission-set-the-app-doesnt-depend-on-them) of
+the design document.
 
 ## Install
 
@@ -144,7 +227,8 @@ All options are described in [section 4.1 of the design document](docs/ssm-tunne
 ssmt login [<profile> [--force]] / logout <profile>  sign in (again) or out; without arguments, list profiles
 ssmt ls [--json]                              list tunnels and their state
 ssmt scan <profile> [--apply]                 discover instances; --apply writes the config
-ssmt up <name> [--no-idle-timeout] [--force]  run a tunnel in the foreground
+ssmt up <name> [--no-idle-timeout] [--force] [--start]
+                                              run a tunnel in the foreground; --start starts a stopped instance
 ssmt info <name> [--json]                     connection info (never includes RDP passwords)
 ssmt key show|rotate                          the app-managed SSH key
 ssmt hostkey forget <name>|--all|--stale      remove host keys from known_hosts

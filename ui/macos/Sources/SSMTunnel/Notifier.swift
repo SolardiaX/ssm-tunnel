@@ -3,7 +3,7 @@ import UserNotifications
 
 /// System notifications (4.4): only when the user needs to know or act, with a suggested action button.
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
-    /// The user clicked a notification button: action is "login", "force-connect" or "edit-config"; tunnel and profile as sent by the core.
+    /// The user clicked a notification button: action is "login", "force-connect", "start-connect" or "edit-config"; tunnel and profile as sent by the core.
     var onAction: ((String, String, String) -> Void)?
     private var center: UNUserNotificationCenter?
 
@@ -25,6 +25,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             ], intentIdentifiers: []),
             UNNotificationCategory(identifier: "force-connect", actions: [
                 UNNotificationAction(identifier: "force-connect", title: L("notify.action.force_connect")),
+            ], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "start-connect", actions: [
+                UNNotificationAction(identifier: "start-connect", title: L("notify.action.start_connect"), options: [.foreground]),
             ], intentIdentifiers: []),
             UNNotificationCategory(identifier: "edit-config", actions: [
                 UNNotificationAction(identifier: "edit-config", title: L("notify.action.edit_config"), options: [.foreground]),
@@ -56,7 +59,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let info = response.notification.request.content.userInfo
         let tunnel = info["tunnel"] as? String ?? ""
         let profile = info["profile"] as? String ?? ""
-        if ["login", "force-connect", "edit-config"].contains(response.actionIdentifier) {
+        if ["login", "force-connect", "start-connect", "edit-config"].contains(response.actionIdentifier) {
             DispatchQueue.main.async { self.onAction?(response.actionIdentifier, tunnel, profile) }
         }
         done()

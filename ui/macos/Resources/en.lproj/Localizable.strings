@@ -11,6 +11,7 @@
 "button.close" = "Close";
 "button.confirm" = "Confirm";
 "button.connect_anyway" = "Connect Anyway";
+"button.start_and_connect" = "Start and Connect";
 "button.copy" = "Copy";
 "button.delete" = "Delete";
 "button.refresh" = "Refresh";
@@ -57,6 +58,7 @@
 "state.connections" = "{count} connections";
 "state.connections.one" = "1 connection";
 "state.connecting" = "Connecting…";
+"state.starting_instance" = "Starting instance…";
 "state.retrying" = "Retrying…";
 "state.idle" = "Disconnected (idle)";
 "state.server_idle" = "Disconnected (server idle)";
@@ -73,6 +75,8 @@
 "offline.ping" = "The instance's SSM Agent status is {status}";
 "offline.confirm" = "{why}. Connect anyway?";
 "offline.confirm.body" = "This is the status cached by SSM; the instance may be reachable anyway.";
+"start.confirm" = "{name}: the instance is stopped. Start it and connect?";
+"start.confirm.body" = "This starts the EC2 instance (ec2:StartInstances); it then runs, and is billed, until someone stops it again. Waiting for it to come online usually takes under two minutes.";
 
 "tunnel.connect" = "Connect";
 "tunnel.disconnect" = "Disconnect";
@@ -169,6 +173,7 @@
 
 "notify.action.login" = "Sign In Again";
 "notify.action.force_connect" = "Connect Anyway";
+"notify.action.start_connect" = "Start and Connect";
 "notify.action.edit_config" = "Edit Config";
 
 "scan.title" = "Instance Discovery · {profile}";
@@ -279,6 +284,13 @@
 "msg.instance.not_registered" = "The instance is not registered with SSM (checked only in {region}; a wrong region, an instance role without AmazonSSMManagedInstanceCore, or no route to the SSM endpoints all cause this)";
 "msg.instance.ping_status" = "The instance's SSM Agent status is {status} (a cached value; the instance may be reachable anyway)";
 "msg.instance.query_failed" = "Failed to query the instance status";
+"msg.instance.start_denied" = "Not authorized to start the instance (needs ec2:StartInstances; instances with encrypted volumes may also need kms:CreateGrant on the volume key)";
+"msg.instance.start_failed" = "Failed to start the instance";
+"msg.instance.start_timeout" = "The instance did not come online within {min} minutes; it may still be starting, so try connecting again shortly";
+"msg.instance.starting" = "Starting the instance and waiting for its SSM Agent to come online";
+"msg.instance.status_denied" = "Not authorized to read instance status for {profile} (needs ec2:DescribeInstances and ssm:DescribeInstanceInformation); the menu can't show stopped or offline instances";
+"msg.instance.stopped" = "The instance is stopped";
+"msg.instance.stopping" = "The instance is stopping; wait until it has stopped, then connect again to start it";
 "msg.key.auto_rotated" = "The key was {days} days old and has been rotated (new fingerprint {fingerprint}); tools that imported the private key, such as Termius, need to import it again";
 "msg.profile.credentials_invalid" = "The credentials for {profile} are invalid; sign in again";
 "msg.profile.not_found" = "Profile {profile} is not in ~/.aws/config";
@@ -311,6 +323,7 @@
 "msg.reason.target_not_connected" = "The instance's SSM Agent is offline; if the instance may have been replaced, refresh the instance list";
 "msg.reason.throttled" = "Request throttled";
 "msg.reason.user_stop" = "Disconnected";
+"msg.scan.denied" = "Not authorized to list instances for {profile} in any region (denied: {actions})";
 "msg.scan.expired" = "The scan result has expired; scan again";
 "msg.scan.no_regions" = "Cannot list the account's regions and profile {profile} has no default region; set regions for it in config.yaml";
 "msg.scan.note.existing" = "Already in {where}";
@@ -319,6 +332,7 @@
 "msg.scan.note.old_agent" = "SSM Agent is older than {version}; only one connection at a time";
 "msg.scan.note.windows" = "Windows: RDP credentials come from the instance's own accounts, or enable rdp.provision_account";
 "msg.scan.region_fallback" = "No ec2:DescribeRegions permission, so only {regions} was scanned; grant that action or list the instance's region under regions in the config";
+"msg.tunnel.key_push_denied" = "Not authorized to push the SSH public key: the policy must allow ec2-instance-connect:SendSSHPublicKey on this instance for this login user (ec2:osuser)";
 "msg.tunnel.key_push_failed" = "Public key push failed; the connection was closed";
 "msg.tunnel.no_os_user" = "Tunnel {tunnel} has no ssh.os_user, which is required to push the public key; set it in config.yaml";
 "msg.tunnel.not_found" = "No tunnel with ID {id} in the config";
