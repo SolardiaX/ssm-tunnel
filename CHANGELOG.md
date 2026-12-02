@@ -1,3 +1,9 @@
+## v0.5.2 (2026-12-02)
+
+### Fix
+
+- **core**: show AWS errors as code and message only
+
 ## v0.5.1 (2026-12-02)
 
 ### Fix
