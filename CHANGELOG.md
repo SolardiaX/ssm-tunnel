@@ -1,3 +1,9 @@
+## v0.7.1 (2026-12-03)
+
+### Fix
+
+- **deps**: correct the golang.org/x/sync checksum in go.sum
+
 ## v0.7.0 (2026-12-03)
 
 ### Feat
