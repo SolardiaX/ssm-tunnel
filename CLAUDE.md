@@ -59,9 +59,9 @@ Guidance for AI coding agents working in this repository.
 - The project is Apache-2.0 (`LICENSE`, `NOTICE`, copyright "The ssm-tunnel contributors").
 - New dependencies must have a license compatible with distributing under Apache-2.0: Apache-2.0, MIT, BSD, ISC
   are fine; ask before adding anything copyleft (GPL, LGPL, AGPL, MPL, EPL) or without a license.
-- Redistributing session-manager-plugin inside the app was confirmed on 2026-12-03 (its NOTICE calls the binary
-  "AWS Content"; design doc section 10). Keep bundling only the pinned, hash- and signature-checked copy
-  (`tools/fetch-plugin.sh`) together with its LICENSE, NOTICE and THIRD-PARTY files.
+- The app bundles session-manager-plugin (its NOTICE calls the binary "AWS Content"; design doc section 10). Bundle
+  only the pinned, hash- and signature-checked copy (`tools/fetch-plugin.sh`) together with its LICENSE, NOTICE and
+  THIRD-PARTY files.
 - Binary distributions ship the licenses of everything linked in: `tools/gennotices` (run by `build-app.sh`)
   collects them for the Go modules; session-manager-plugin's own files are copied alongside.
 
