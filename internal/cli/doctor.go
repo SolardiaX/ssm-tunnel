@@ -84,7 +84,8 @@ func cmdDoctor(args []string) (int, error) {
 	} else {
 		c.ok("%d usable profiles (run ssmt login for details)", usable)
 	}
-	if hasSSO {
+	// SSO sign-in is native (4.2); the aws CLI only matters with the SSMT_SSO_LOGIN=aws-cli fallback.
+	if hasSSO && os.Getenv("SSMT_SSO_LOGIN") == "aws-cli" {
 		var out []byte
 		awsPath, err := auth.FindAWSCLI()
 		if err == nil {
@@ -92,7 +93,7 @@ func cmdDoctor(args []string) (int, error) {
 		}
 		switch {
 		case err != nil:
-			c.fail("aws CLI not found: SSO sign-in requires AWS CLI v2")
+			c.fail("aws CLI not found: SSMT_SSO_LOGIN=aws-cli requires AWS CLI v2")
 		case !strings.Contains(string(out), "aws-cli/2."):
 			c.fail("aws CLI is not v2: %s", strings.TrimSpace(string(out)))
 		default:
