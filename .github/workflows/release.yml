@@ -10,8 +10,15 @@ permissions:
   contents: read
 
 jobs:
+  # The full CI on the tagged commit comes first; nothing is built or published unless it passes.
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   cli:
     name: CLI ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: ci
     runs-on: ubuntu-latest
     strategy:
       fail-fast: true
@@ -54,6 +61,7 @@ jobs:
 
   macos:
     name: macOS app and CLI
+    needs: ci
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -99,10 +107,16 @@ jobs:
       contents: write # create the release
     steps:
       - uses: actions/checkout@v4
+      # Only the release artifacts: the CI run above uploads its own test build of the app into this run too.
       - uses: actions/download-artifact@v4
         with:
+          pattern: cli-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos
+          path: dist
       - name: Release notes from CHANGELOG.md
         env:
           VERSION: ${{ github.ref_name }}

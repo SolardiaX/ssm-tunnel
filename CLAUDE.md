@@ -30,9 +30,10 @@ Guidance for AI coding agents working in this repository.
   annotated git tag `vX.Y.Z`; `make build` and `build-app.sh` derive everything from `git describe`.
 - `make bump` runs `cz bump`: it computes the next version from the commits, updates `CHANGELOG.md` (English only,
   generated) and creates the release commit and tag. Ask before bumping, and never push tags without being asked.
-- Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`: CLI archives for Linux, Windows and macOS, the macOS
-  app as a zip, `SHA256SUMS`, and a GitHub Release whose notes are that version's `CHANGELOG.md` section. So a pushed
-  tag is a public release.
+- Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`. It first runs the whole CI (`ci.yml`, called as a
+  reusable workflow) on that commit and stops unless it passes, then builds CLI archives for Linux, Windows and
+  macOS, the macOS app as a zip, `SHA256SUMS`, and a GitHub Release whose notes are that version's `CHANGELOG.md`
+  section. So a pushed tag is a public release.
 
 ## Language and i18n
 
