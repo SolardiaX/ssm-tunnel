@@ -14,7 +14,7 @@ Windows 实例是 4.11 唯一还没验证过的那部分所必需的。环境通
 | `SSMT_TEST_INSTANCE` | 测试实例 ID（Linux，装有 `ec2-instance-connect`） |
 | `SSMT_TEST_ACCOUNT` | 账号 ID，仅 `verify-iam-policy.sh` 需要 |
 
-`session-manager-plugin` 的路径仍写死为 `/usr/local/bin/session-manager-plugin`；`verify-plugin.sh` 验证的是 `SSMT_PLUGIN=external` 时使用的外部 plugin。
+`session-manager-plugin` 的路径仍写死为 `/usr/local/bin/session-manager-plugin`；`verify-plugin.sh` 验证的是 AWS 的独立 plugin，4.5 / 4.6 的实测就是用它做的。
 
 | 文件 | 用途 |
 |---|---|

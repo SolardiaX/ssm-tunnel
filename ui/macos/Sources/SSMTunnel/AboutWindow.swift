@@ -24,10 +24,8 @@ struct AboutInfo {
                          repoURL: URL(string: s("SSMTRepoURL")).flatMap { $0.scheme == "https" ? $0 : nil })
     }
 
-    /// Whether the plugin is the source compiled into the core (its path is ssmt itself), bundled with the app, or a
-    /// locally installed one (SSMT_PLUGIN=external, 5.1).
-    var pluginBuiltIn: Bool { (pluginPath as NSString).lastPathComponent == "ssmt" }
-    var pluginBundled: Bool { pluginBuiltIn || (!pluginPath.isEmpty && pluginPath.hasPrefix(Bundle.main.bundleURL.path + "/")) }
+    /// The plugin source is compiled into the core (5.1); the path is ssmt itself, empty only if the core didn't answer.
+    var pluginBuiltIn: Bool { !pluginPath.isEmpty }
     var pluginVerified: Bool { pluginVersion != nil && pluginVersion == testedVersion }
     /// The core ships inside the app, so versions should always match; they differ only when a core is swapped during development.
     var coreMatches: Bool { fullVersion.isEmpty || coreVersion.isEmpty || coreVersion == fullVersion }
@@ -47,13 +45,12 @@ struct AboutInfo {
     }
 
     var pluginSource: String {
-        pluginPath.isEmpty ? L("about.plugin.missing") : pluginBuiltIn ? L("about.plugin.builtin")
-            : pluginBundled ? L("about.plugin.bundled") : L("about.plugin.local", ["path": Self.tilde(pluginPath)])
+        pluginBuiltIn ? L("about.plugin.builtin") : L("about.unknown")
     }
 
     /// Diagnostics for an issue report. Always English, whatever the UI language, so maintainers can read them.
     func diagnostics(configPath: String) -> String {
-        let source = pluginPath.isEmpty ? "not found" : pluginBuiltIn ? "built in" : pluginBundled ? "bundled" : "local: \(Self.tilde(pluginPath))"
+        let source = pluginBuiltIn ? "built in" : "unknown"
         var lines = [
             "SSM Tunnel \(appVersion) (\(commit))",
             "core: \(coreVersion.isEmpty ? "unknown" : coreVersion)\(coreMatches ? "" : " (app is \(fullVersion))")",
@@ -106,7 +103,7 @@ struct AboutView: View {
                 }
                 GridRow {
                     Text("")
-                    Text(info.pluginSource).font(.caption).foregroundStyle(info.pluginBundled ? Color.secondary : Color.orange)
+                    Text(info.pluginSource).font(.caption).foregroundStyle(info.pluginBuiltIn ? Color.secondary : Color.orange)
                         .lineLimit(1).truncationMode(.middle).help(AboutInfo.tilde(info.pluginPath))
                 }
                 GridRow {

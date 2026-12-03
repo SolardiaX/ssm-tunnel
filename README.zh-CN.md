@@ -75,8 +75,7 @@ SSM Session Manager 不用向网络开放实例就能转发端口，但原生用
   SSH 隧道还需要实例上有 `ec2-instance-connect`（Amazon Linux 和 Ubuntu 的官方 AMI 已预装）。
 - Session Manager、实例发现和 SSH 公钥推送所需的 IAM 权限，见[权限](#权限)。
 
-不需要另外安装任何东西：session-manager-plugin 的源码已编进 `ssmt`，每个会话在单独的 `ssmt session-worker` 进程里运行
-（`SSMT_PLUGIN=external` 可以切回本机安装的 plugin，保留一个版本）。
+不需要另外安装任何东西：session-manager-plugin 的源码已编进 `ssmt`，每个会话在单独的 `ssmt session-worker` 进程里运行。
 
 ## 权限
 

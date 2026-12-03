@@ -15,7 +15,7 @@ hasn't been verified yet. The environment is passed in via environment variables
 | `SSMT_TEST_INSTANCE` | Test instance ID (Linux, with `ec2-instance-connect` installed) |
 | `SSMT_TEST_ACCOUNT` | Account ID, needed only by `verify-iam-policy.sh` |
 
-The path of `session-manager-plugin` is still hard-coded as `/usr/local/bin/session-manager-plugin`; `verify-plugin.sh` checks the external plugin used with `SSMT_PLUGIN=external`.
+The path of `session-manager-plugin` is still hard-coded as `/usr/local/bin/session-manager-plugin`; `verify-plugin.sh` exercises AWS's standalone plugin, which the measurements in 4.5 / 4.6 were made with.
 
 | File | Purpose |
 |---|---|

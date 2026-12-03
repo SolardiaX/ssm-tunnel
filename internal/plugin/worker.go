@@ -17,7 +17,7 @@ import (
 
 // SourceVersion is the session-manager-plugin release whose source is compiled into ssmt: go.mod pins the commit
 // of its tag. The source's own version constant is a placeholder, so the release number is kept here; the update
-// workflow changes both together.
+// workflow changes both together. It is what the self-check and About report.
 const SourceVersion = "1.2.896.0"
 
 // WorkerCommand is the hidden ssmt subcommand that runs one session with the built-in plugin code.
@@ -27,7 +27,7 @@ const WorkerCommand = "session-worker"
 const maxWorkerInput = 1 << 20
 
 // workerInput is what the core writes to a worker's stdin: the same values the plugin takes as its 6 positional
-// arguments (4.5), but through a pipe, so the token never appears on a command line (7.1).
+// arguments, but through a pipe, so the token never appears on a command line (7.1).
 type workerInput struct {
 	Response json.RawMessage `json:"response"` // StartSession response; contains the token: never log it
 	Region   string          `json:"region"`

@@ -158,7 +158,7 @@ func profileFor(id string) string {
 }
 
 var (
-	warnings    = []*msg{newMsg("check.plugin_unverified", "version", "1.2.707.0", "tested", pluginVersion)}
+	warnings    = []*msg{newMsg("check.aws_files_mismatch", "cli", "~/.aws/work-config", "app", "~/.aws/config")}
 	configError = newMsg("error", "error", "yaml: line 12: did not find expected key")
 )
 

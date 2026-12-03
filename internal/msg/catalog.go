@@ -106,6 +106,5 @@ var English = map[string]string{
 	"core.protocol_mismatch": "Protocol version mismatch (UI {ui}, core {core}); reinstall the app",
 
 	// Self-check (4.9).
-	"check.plugin_unverified":  "session-manager-plugin {version} is not verified (verified: {tested})",
 	"check.aws_files_mismatch": "The command line uses AWS config {cli} but the app reads {app} (the app doesn't inherit shell variables such as AWS_CONFIG_FILE); they may see different profiles",
 }

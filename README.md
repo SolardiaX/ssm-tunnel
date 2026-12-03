@@ -83,7 +83,7 @@ the core as a child process and talks to it over a pipe; it opens no sockets and
 - IAM permissions for Session Manager, discovery and the SSH key push; see [Permissions](#permissions).
 
 Nothing else to install: the session-manager-plugin source is compiled into `ssmt`, and each session runs in its
-own `ssmt session-worker` process (`SSMT_PLUGIN=external` switches back to an installed plugin for one release).
+own `ssmt session-worker` process.
 
 ## Permissions
 

@@ -22,7 +22,7 @@ app 只做一件事：**一个本地使用的 SSM 隧道**，外加让隧道能�
 - **core 的生命周期跟随界面**：界面退出、崩溃或被强杀时，core 随之退出并断开所有隧道。**不做独立的后台守护进程，不注册系统服务，不监听任何本地 socket**。想让隧道在后台长期存在，用 `ssmt connect` 在终端里跑。这条原则整块省掉了守护进程化、服务注册与退出码语义、本地 socket 的权限与残留清理、以及"CLI 不可用时在客户端复制一份 core 决策逻辑"这四个子系统。
 - 为了让 CLI 和 IDE 能直接使用隧道，app 会生成一个**只含数据、不含任何可执行指令**的 SSH 配置片段，由用户自己决定是否 `Include`（见 4.10）。
 - 会话结束就是结束：空闲断开或服务端断开后，app **不自动重新建立会话**，客户端会立即连接失败，用户在菜单里重新连接即可。这和 `aws ssm start-session`、`aws sso login` 的行为一致。
-- **core 启动的外部进程只有**它自己——每个会话一个 `ssmt session-worker`（5.1；只有设置了退路 `SSMT_PLUGIN=external` 时才是 `session-manager-plugin`；另外只在设置了退路 `SSMT_SSO_LOGIN=aws-cli` 时启动 `aws sso login`，`ssmt login` 用 `open` / `xdg-open` 打开浏览器）；界面唯一启动的子进程就是 core 自己。启动时一律用参数数组，**不经过 shell**。
+- **core 启动的外部进程只有**它自己——每个会话一个 `ssmt session-worker`（5.1；另外只在设置了退路 `SSMT_SSO_LOGIN=aws-cli` 时启动 `aws sso login`，`ssmt login` 用 `open` / `xdg-open` 打开浏览器）；界面唯一启动的子进程就是 core 自己。启动时一律用参数数组，**不经过 shell**。
 - **app 不触碰实例上既有的身份**：不加入域，不修改 `Administrator`、任何域账号或任何已存在的账号。唯一的例外是用户在配置里逐条显式开启的 Windows RDP 凭据下发，它只管理一个 app 专用的本地账号（见 4.11）。
 - app **不保存任何凭证**。SSH 方面，app 只生成和管理自己专用的那一把密钥，**不读取用户的其他私钥**；生成之后也不再读取这把私钥，推送只用公钥。
 
@@ -30,7 +30,7 @@ app 只做一件事：**一个本地使用的 SSM 隧道**，外加让隧道能�
 
 | 步骤 | 用户操作 | app 的行为 | 对应章节 |
 |---|---|---|---|
-| 1 | 运行 app | 自检内置的 session-manager-plugin 版本（设置了 `SSMT_PLUGIN=external` 时检查 plugin 是否存在、是否是验证过的版本）；加载配置；获取单实例锁。如果上次选择了自动登录，就检查凭证是否有效 | 4.9 |
+| 1 | 运行 app | 报告内置的 session-manager-plugin 版本；加载配置；获取单实例锁。如果上次选择了自动登录，就检查凭证是否有效 | 4.9 |
 | 2 | 在菜单里选择 profile 并登录 | 列出 `~/.aws/config` 里允许使用的 profile（SSO、`credential_process`、AssumeRole）；按类型发起登录；记住选择 | 4.2 |
 | 3 | 首次登录（或点"刷新实例列表"） | 扫描该 profile 的实例（配置里没写 `regions` 时扫描账号里所有已启用的 region），从 `port_base`（默认 23000）开始分配本地端口，经用户确认后写入配置 | 4.3 |
 | 4 | 点击实例，连接或断开 | 建立 SSM 会话并开始监听 `127.0.0.1:端口`。SSH 客户端连进来时自动推送公钥；Windows 隧道如果开了凭据下发，这时生成并显示 RDP 密码 | 4.5、4.6、4.11 |
@@ -351,7 +351,7 @@ ssmmessages ──▶ 实例上的 SSM Agent ──▶ 实例的 22 或 3389 端
    - 如果这台实例的 agent 低于 3.0.222，**首次连接时提示一次**："这台实例的 SSM Agent 版本较旧，同一时间只支持一条连接，多开终端或 RDP 重连可能失败。"提示过就记在状态文件里，不再重复。不阻止连接——单条连接的场景完全可用。
 7. 每接受一个客户端连接，就转发到 plugin 的端口。
 
-**worker 收到的内容**：stdin 上的一个 JSON 对象，包含下面这些值；worker 把它们在内存里组成参数列表交给 plugin 的入口函数，所以 **token 从不出现在命令行上**（7.1）。它们就是 plugin 自己的位置参数，是用 PATH shim 截获 `aws` CLI 的调用得到的；在退路 `SSMT_PLUGIN=external` 下，会按这个顺序作为命令行参数传给本机安装的 `session-manager-plugin`（在 1.2.835.0 上验证过）：
+**worker 收到的内容**：stdin 上的一个 JSON 对象，包含下面这些值；worker 把它们在内存里组成参数列表交给 plugin 的入口函数，所以 **token 从不出现在命令行上**（7.1）。它们就是 plugin 自己的位置参数，顺序如下（用 PATH shim 截获 `aws` CLI 的调用得到）：
 
 | 位置 | 内容 |
 |---|---|
@@ -652,12 +652,12 @@ func (t *Tunnel) connClosed() {
 
   **锁必须打在旁置的 sidecar 文件上**（`.../ssmt/state.lock`），**绝不能打在被保护的文件本身上**。因为 `flock` 绑的是 **inode 而不是路径**，而 `config.yaml`、`known_hosts`、密钥这三样恰恰都是我们自己规定要"写临时文件 + rename"原子替换的——一旦被替换，旧锁留在已 unlink 的 inode 上，第二个进程在新 inode 上照样拿到锁，**互斥静默失效**。这个失效是静默的——第二个进程不会报错，两边都认为自己持有锁。sidecar 锁和"被保护文件用 rename 替换"这两件事不冲突，反而互补。实现时要为"锁文件被替换或删除后互斥仍然成立"写一个专门的测试。
 - **`state.json` 不纳入这把锁**，按 **last-write-wins** 处理。`serve` 和多个 `ssmt connect` 都会写它（`pids/`、"只提示一次"标记、`AccessDenied` 记忆），并发写可能互相覆盖，但里面没有不可重建的信息——最坏结果就是某个提示多弹一次、顺序号从配置里重新推断（见 4.1）。每次写仍然走"临时文件 + rename"，保证文件本身不会被写坏。`pids/` 下每条隧道一个独立文件，天然不冲突。
-- **启动自检**：报告编进 `ssmt` 的 session-manager-plugin 版本（设置了 `SSMT_PLUGIN=external` 时检查 plugin 是否存在、是否是验证过的版本）。不需要 AWS CLI（SSO 登录是原生实现，见 4.2）；只有设置了 `SSMT_SSO_LOGIN=aws-cli` 时才检查 `aws` CLI v2。缺少时在菜单顶部显示安装指引。
+- **启动自检**：报告编进 `ssmt` 的 session-manager-plugin 版本。不需要 AWS CLI（SSO 登录是原生实现，见 4.2）；只有设置了 `SSMT_SSO_LOGIN=aws-cli` 时才检查 `aws` CLI v2。缺少时在菜单顶部显示安装指引。
 - **睡眠唤醒、网络切换**：唤醒后检查每条隧道的 plugin 进程。进程已经退出的，按"其他异常"重试；凭证已过期的，提示登录。
 - **开机自启（可选）**：macOS 用 `SMAppService` 或 LaunchAgent，Windows 用注册表的 Run 键，Linux 用 XDG autostart。
 - **每个外部调用都要有独立 deadline**，全部派生自一个根 ctx。没有 per-call deadline 时，一个挂住的调用（网络停滞、企业身份认证提示、VPN 暂停）会**永久阻塞发起它的 goroutine**，而那个 goroutine 可能正是凭证刷新、会话清理或启动流程所在——之后只能重启才能恢复。给可能交互的操作更长的预算（`aws sso login` 会等用户点浏览器，**没有超时就是永久挂死**），只读查询给短预算。
   - 另外要**收紧 AWS SDK 自带的 retryer**：它默认会重试很久，和我们自己的重试叠乘会把限流放大。
-- **关于**：一个独立的小窗口。显示版本（打在 tag 上时是 tag，开发构建显示 commit；`CFBundleVersion` 用提交数）、core 是否与 app 同版本、plugin 版本是否已验证以及是内置于 core 还是本机安装（`SSMT_PLUGIN=external`）、macOS 版本和架构；"复制诊断信息"给 issue 用，路径里的用户目录换成 `~`，不含账号 ID、实例 ID 或凭证；"第三方许可"打开 app 内的许可查看器，定位到 plugin 的 LICENSE 和 NOTICE（Apache-2.0 要求分发时附带）；项目主页链接由打包时的 `REPO_URL` 决定，为空时不显示。版权写"© ssm-tunnel contributors"，不写个人名字。
+- **关于**：一个独立的小窗口。显示版本（打在 tag 上时是 tag，开发构建显示 commit；`CFBundleVersion` 用提交数）、core 是否与 app 同版本、内置 plugin 的版本、macOS 版本和架构；"复制诊断信息"给 issue 用，路径里的用户目录换成 `~`，不含账号 ID、实例 ID 或凭证；"第三方许可"打开 app 内的许可查看器，定位到 plugin 的 LICENSE 和 NOTICE（Apache-2.0 要求分发时附带）；项目主页链接由打包时的 `REPO_URL` 决定，为空时不显示。版权写"© ssm-tunnel contributors"，不写个人名字。
 
 ### 4.10 客户端工具支持
 
@@ -879,7 +879,7 @@ li.wei.devrole-admin   → ssmt-li.wei.dev-aea7    # 前 10 字符尾部不是 .
 | 方案 | 做法 | 结论 |
 |---|---|---|
 | ① CLI + plugin | 启动 `aws ssm start-session` 子进程 | 不采用。依赖两个外部程序，错误只能解析 stderr |
-| ② SDK + plugin + 中继 | SDK 负责控制面，直接启动 AWS 编译好的 plugin，app 自己监听本地端口 | 用到 v0.5；作为退路 `SSMT_PLUGIN=external` 再保留一个版本。缺点：token 出现在 plugin 的命令行上（7.1），而且每个平台都要另外分发和校验一个二进制 |
+| ② SDK + plugin + 中继 | SDK 负责控制面，直接启动 AWS 编译好的 plugin，app 自己监听本地端口 | 用到 v0.6。缺点：token 出现在 plugin 的命令行上（7.1），而且每个平台都要另外分发和校验一个二进制 |
 | ③ SDK + 内嵌数据通道，同一进程 | 把官方 plugin 的数据通道代码当作库编进来，或者自己实现协议 | 不采用。plugin 的某个 goroutine panic 时，外部无法 recover，会让整个 core 连同所有隧道一起退出 |
 | ④ SDK + plugin 源码 + 会话 worker + 中继 | 用 ③ 的源码，但每个会话在单独的进程里跑：core 以 `ssmt session-worker` 启动自己 | **采用**。所有平台都是单个二进制，不用另外安装或校验任何东西；token 走管道，从不上命令行；崩溃仍然只影响一个会话；② 的中继和进程管理保持不变 |
 
@@ -998,7 +998,7 @@ core 和 CLI 是同一个二进制。
 | `ssmt rdp forget <name>` | 删除这台实例上 app 创建的 `ssmt-*` 账号（见 4.11） |
 | `ssmt config path` / `reload` / `check` | 配置文件路径、重新加载、只校验不运行 |
 | `ssmt config prune [--yes]` | 移除实例已不存在的隧道，并清理对应的 known_hosts 记录（4.3）。检查所有有隧道的 profile，列出要移除的内容后询问；无法检查的 profile 会被列出并保持不动 |
-| `ssmt doctor` | 启动自检（见 4.9）：内置 plugin 的版本（`SSMT_PLUGIN=external` 时是外部 plugin）、设置了 `SSMT_SSO_LOGIN=aws-cli` 时 `aws` CLI 的可用性、配置合法性、端口占用，以及已知的 `AccessDenied`（比如该账号未授权 RDP 凭据下发，见第 6 节） |
+| `ssmt doctor` | 启动自检（见 4.9）：内置 plugin 的版本、设置了 `SSMT_SSO_LOGIN=aws-cli` 时 `aws` CLI 的可用性、配置合法性、端口占用，以及已知的 `AccessDenied`（比如该账号未授权 RDP 凭据下发，见第 6 节） |
 | `ssmt version` | 版本（构建所用的 git tag）、commit、界面与 core 的协议版本、Go 版本和平台；`--json` 供脚本使用；`ssmt --version` 效果相同 |
 | `ssmt serve --stdio` | 给界面用的 JSON-RPC 服务（见 5.4），不面向用户 |
 
@@ -1133,7 +1133,7 @@ core 和 CLI 是同一个二进制。
 5. **改用户共享文件时严格限定范围**：只会删除 `~/.ssh/known_hosts` 里实例 ID 形状、且在自己配置里的条目，改前备份、原子写入（见 4.6）；**不修改** `~/.ssh/config`，只提供 `Include` 行让用户自己加（见 4.10.2）。
 6. **不提供静态密钥的 profile**，只允许 SSO、`credential_process`，以及以它们为源的 AssumeRole。
 7. **配置里只用实例 ID 确定实例**。标签只用于显示，并且要过滤字符；标签不参与命令拼接，也不参与匹配实例。
-8. **不执行任意命令**。外部进程只有作为会话 worker 的 `ssmt` 自己（退路 `SSMT_PLUGIN=external` 时是本机安装的 `session-manager-plugin`），以及 `ssmt login` 打开浏览器用的命令（设置了退路 `SSMT_SSO_LOGIN=aws-cli` 时还有 `aws sso login`），用参数数组启动，不经过 shell；所有参数都按 4.1 的规则校验过。生成的 SSH 配置片段只含数据，不含 `ProxyCommand`、`LocalCommand`、`Match exec` 等任何会被执行的指令（见 4.10.2）。
+8. **不执行任意命令**。外部进程只有作为会话 worker 的 `ssmt` 自己，以及 `ssmt login` 打开浏览器用的命令（设置了退路 `SSMT_SSO_LOGIN=aws-cli` 时还有 `aws sso login`），用参数数组启动，不经过 shell；所有参数都按 4.1 的规则校验过。生成的 SSH 配置片段只含数据，不含 `ProxyCommand`、`LocalCommand`、`Match exec` 等任何会被执行的指令（见 4.10.2）。
 9. **不映射本地 3389 端口**（见 7.1）。
 10. **日志里不记录 token 和 `StartSession` 的返回内容**，日志要做轮转。
 11. **空闲自动断开**，缩短隧道暴露的时间窗口。
@@ -1150,7 +1150,7 @@ core 和 CLI 是同一个二进制。
 | 旧版 Agent 不支持多路复用 | 一个会话只能承载一条 TCP 连接 |
 | 带宽有限 | 通过 SSM 传大文件很慢 |
 | `TargetNotConnected` 含义模糊 | region 不对、实例没有注册到 SSM、实例离线都会报这个错误。所以连接前要先检查 `PingStatus`（见 4.5） |
-| ~~会话 token 出现在命令行参数里~~ | **已由会话 worker 解决（5.1）**：`StartSession` 的返回内容通过 stdin 交给 worker，从不出现在命令行上，`ps` 只能看到 `ssmt session-worker`。只有退路 `SSMT_PLUGIN=external` 仍像 AWS CLI 一样把它作为参数传递 |
+| ~~会话 token 出现在命令行参数里~~ | **已由会话 worker 解决（5.1）**：`StartSession` 的返回内容通过 stdin 交给 worker，从不出现在命令行上，`ps` 只能看到 `ssmt session-worker`。|
 | 回环端口没有认证 | 隧道打开期间，本机任何进程都能连 app 的端口和 plugin 的随机端口，但还要通过远程主机的 SSH 或 RDP 认证。空闲断开可以缩短暴露时间 |
 | 公钥只在 60 秒内有效 | 所以在每个连接进来时推送，而不是在建立隧道时推送（见 4.6） |
 | 主机密钥校验 | 隧道地址都是回环地址，必须用 `HostKeyAlias` 按实例 ID 记录到 `~/.ssh/known_hosts`，否则端口复用会导致误报（见 4.6）。首次连接仍是信任提示，和普通 SSH 一致。**GUI 工具和 RDP 客户端不支持这套机制**，它们按地址记住主机密钥或证书，只能在各自的工具里清理 |
@@ -1390,5 +1390,5 @@ net localgroup Administrators devadmin /add
 | ~~双栈 bind 的 errno 实测~~ | **macOS 已完成**（`internal/tunnel/listen_test.go`）：IPv6 正常时双栈都能连上；`[::1]:port` 被占时报 `PortInUseError` 并回滚 IPv4，错误链保留 `EADDRINUSE`；`127.0.0.1:port` 被占同样报错。"系统禁用 IPv6"在真机上不好复现，用注入 `EAFNOSUPPORT` / `EADDRNOTAVAIL` 覆盖；未知 errno 按失败处理（fail closed）。附带发现：别的进程占着**通配地址**（`[::]`、`0.0.0.0`）时，macOS 上我们对具体回环地址的 bind 照样成功，而且连接全部落到我们这边，不会被截获。**还没验证**：Linux（预期通配占用会直接报 `EADDRINUSE`）和 Windows（错误码是 Winsock 的 10047/10048/10049，已单独映射；监听设了 `SO_EXCLUSIVEADDRUSE`，防止同一用户的进程用 `SO_REUSEADDR` 绑定完全相同的地址抢连接） | 阶段 1（Linux、Windows 待验证） |
 | GUI 工具能否跟随 `Include` | 待定 | Termius、Royal TSX 等号称支持从 `~/.ssh/config` 导入主机，要实测它们会不会读 `Include` 引入的片段（见 4.10、9.4） |
 | `HashKnownHosts` 的实际分布 | 待定 | 确认常见 Linux 发行版和 macOS 的默认值（本机实测 macOS 是 `no`），以及用户已有哈希条目时的提示文案 |
-| ~~plugin 版本兼容范围~~ | **已完成** | 源码编进来以后，版本就是 go.mod 固定的那个（5.1）。只有退路 `SSMT_PLUGIN=external` 仍依赖 6 个位置参数，在 1.2.835.0 上验证过 |
+| ~~plugin 版本兼容范围~~ | **已完成** | 源码编进来以后，版本就是 go.mod 固定的那个（5.1） |
 | ~~再分发 session-manager-plugin 二进制~~ | **已完成** | 不再分发任何二进制：plugin 的 Apache-2.0 源码编进了 `ssmt`（5.1），它的 LICENSE 和 NOTICE 随之附带。推送版本 tag 时由 `.github/workflows/release.yml` 构建发布 |

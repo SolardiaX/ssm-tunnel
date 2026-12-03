@@ -243,10 +243,7 @@
 "about.verified" = "Verified";
 "about.unverified" = "Not verified";
 "about.unverified.tip" = "The verified version is {version}";
-"about.plugin.missing" = "Not found";
-"about.plugin.bundled" = "Bundled with the app";
 "about.plugin.builtin" = "Built into the core";
-"about.plugin.local" = "Installed locally: {path}";
 "about.copy_diagnostics" = "Copy Diagnostics";
 "about.copy_diagnostics.tip" = "Versions, system, plugin source, config and log locations, self-check warnings. No account IDs, instance IDs or credentials.";
 "about.privacy" = "Credentials are read only from ~/.aws, shared with the AWS CLI; nothing is uploaded. Logs stay on this Mac, with credentials removed before writing.";
@@ -306,7 +303,6 @@
 "msg.auth.sso_timeout" = "Sign-in was not confirmed in the browser in time; try again";
 "msg.auth.sso_denied" = "Sign-in was denied in the browser";
 "msg.check.aws_files_mismatch" = "The command line uses AWS config {cli} but the app reads {app} (the app doesn't inherit shell variables such as AWS_CONFIG_FILE); they may see different profiles";
-"msg.check.plugin_unverified" = "session-manager-plugin {version} is not verified (verified: {tested})";
 "msg.config.invalid" = "The config has errors; still using the previous config";
 "msg.config.reloaded" = "Config reloaded: {added} added / {changed} changed / {removed} removed";
 "msg.core.protocol_mismatch" = "Protocol version mismatch (UI {ui}, core {core}); reinstall the app";

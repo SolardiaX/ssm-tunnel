@@ -22,7 +22,7 @@ import (
 	"ssm-tunnel/internal/proc"
 )
 
-// TestMain makes the test binary act as session-manager-plugin when FAKE_PLUGIN is set.
+// TestMain makes the test binary act as `ssmt session-worker` when FAKE_PLUGIN is set.
 // It must run before m.Run: the testing framework would misinterpret the plugin's positional args.
 func TestMain(m *testing.M) {
 	if mode := os.Getenv("FAKE_PLUGIN"); mode != "" {
@@ -49,9 +49,13 @@ func fakePlugin(mode string) {
 		fmt.Println("hello from instance")
 		return
 	}
-	if len(os.Args) != 7 || os.Args[3] != "StartSession" {
+	if len(os.Args) != 2 || os.Args[1] != WorkerCommand {
 		fmt.Println("bad argv", len(os.Args))
 		os.Exit(3)
+	}
+	if _, _, err := readWorkerInput(os.Stdin); err != nil {
+		fmt.Println(err)
+		os.Exit(4)
 	}
 	switch mode {
 	case "once":
@@ -120,7 +124,6 @@ func fakeWorker() {
 
 // fakeOwner starts a worker, prints its pid and dies without stopping it, the way a crashed or SIGKILLed ssmt would.
 func fakeOwner() {
-	os.Unsetenv(EnvPlugin)
 	os.Setenv("FAKE_PLUGIN", "worker")
 	p, err := Start(workerSpec())
 	if err != nil {
@@ -147,7 +150,6 @@ func start(t *testing.T, mode string) *Process {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake plugin relies on Unix signals")
 	}
-	t.Setenv(EnvPlugin, "external") // these tests cover the external plugin's 6 positional arguments
 	t.Setenv("FAKE_PLUGIN", mode)
 	p, err := Start(Spec{Path: os.Args[0], Response: []byte(`{"SessionId":"alice-0aaa","TokenValue":"secret","StreamUrl":"wss://x"}`),
 		Region: "ap-northeast-1", Profile: "global",
@@ -284,7 +286,6 @@ func TestOutputScannerSplitWrites(t *testing.T) {
 }
 
 func TestRunOnce(t *testing.T) {
-	t.Setenv(EnvPlugin, "external")
 	spec := Spec{Path: os.Args[0], Response: []byte("{}"), Region: "r", Profile: "p", Request: []byte("{}"), Endpoint: "e"}
 	t.Setenv("FAKE_PLUGIN", "once")
 	out, err := RunOnce(context.Background(), spec)
@@ -309,11 +310,7 @@ func TestWorkerGetsItsInputOnStdin(t *testing.T) {
 		t.Skip("fake plugin relies on Unix signals")
 	}
 	t.Setenv("FAKE_PLUGIN", "worker")
-	spec := workerSpec()
-	if !BuiltIn(spec.Path) {
-		t.Fatal("the running binary must count as the built-in runner")
-	}
-	p, err := Start(spec)
+	p, err := Start(workerSpec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,17 +344,6 @@ func TestWorkerExitsWithItsOwner(t *testing.T) {
 	}
 	syscall.Kill(pid, syscall.SIGKILL)
 	t.Fatal("the worker should exit once its owner is gone")
-}
-
-func TestVersions(t *testing.T) {
-	self, _ := os.Executable()
-	if v, err := Version(context.Background(), self); err != nil || v != SourceVersion || VerifiedVersion(self) != SourceVersion {
-		t.Fatalf("built in: %q %v", v, err)
-	}
-	t.Setenv(EnvPlugin, "external")
-	if BuiltIn(self) || VerifiedVersion(self) != TestedVersion {
-		t.Fatal("SSMT_PLUGIN=external must select the external plugin")
-	}
 }
 
 func TestRunOnceWorker(t *testing.T) {

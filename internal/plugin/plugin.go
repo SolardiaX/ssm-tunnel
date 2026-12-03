@@ -3,13 +3,11 @@ package plugin
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,89 +15,25 @@ import (
 	"time"
 )
 
-// Binary is the name of the external plugin executable.
+// Binary is the name of AWS's plugin executable. ssmt no longer starts it; startup cleanup still recognizes one
+// left behind by ssmt v0.6 or earlier, and the worker passes it as the program name to the plugin's entry point.
 const Binary = "session-manager-plugin"
-
-// TestedVersion is the external plugin version whose direct-launch argument format has been verified (4.5). It only
-// matters with SSMT_PLUGIN=external; by default the plugin source is compiled into ssmt (SourceVersion).
-const TestedVersion = "1.2.835.0"
-
-// EnvPlugin selects the session runner: unset runs sessions in `ssmt session-worker` (the plugin source compiled
-// into ssmt, 5.1); "external" starts a session-manager-plugin found next to ssmt or on PATH, as before. The
-// fallback is kept for one release.
-const EnvPlugin = "SSMT_PLUGIN"
-
-// External reports whether SSMT_PLUGIN=external selects an installed session-manager-plugin.
-func External() bool { return os.Getenv(EnvPlugin) == "external" }
-
-// selfPath is the running ssmt, which also runs the workers.
-func selfPath() string {
-	exe, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	return exe
-}
 
 // StopGrace is how long to wait for exit after SIGTERM before sending SIGKILL (4.5).
 const StopGrace = 3 * time.Second
 
-// Find returns the program that runs sessions: ssmt itself (it starts `ssmt session-worker`), or with
-// SSMT_PLUGIN=external a session-manager-plugin next to ssmt, in the app bundle's Helpers, or on PATH.
+// Find returns the program that runs sessions: ssmt itself, which starts `ssmt session-worker` (5.1).
 func Find() (string, error) {
-	if !External() {
-		if p := selfPath(); p != "" {
-			return p, nil
-		}
-		return "", errors.New("cannot locate the running ssmt to start session workers")
-	}
-	name := Binary
-	if isWindows {
-		name += ".exe"
-	}
-	if exe, err := os.Executable(); err == nil {
-		dir := filepath.Dir(exe)
-		for _, p := range []string{filepath.Join(dir, name), filepath.Join(dir, "..", "Helpers", name)} {
-			if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
-				return p, nil
-			}
-		}
-	}
-	if p, err := exec.LookPath(name); err == nil {
-		return p, nil
-	}
-	return "", fmt.Errorf("%s not found: no bundled copy and not on PATH", Binary)
-}
-
-// BuiltIn reports whether path is ssmt itself, i.e. sessions run with the compiled-in plugin source.
-func BuiltIn(path string) bool { return !External() && path != "" && path == selfPath() }
-
-// VerifiedVersion is the plugin version the self-check expects for path: the compiled-in release, or for an external
-// plugin the version whose direct-launch format was verified (4.5).
-func VerifiedVersion(path string) string {
-	if BuiltIn(path) {
-		return SourceVersion
-	}
-	return TestedVersion
-}
-
-// Version returns the plugin version: the compiled-in source release for ssmt itself, otherwise the output of
-// `session-manager-plugin --version`.
-func Version(ctx context.Context, path string) (string, error) {
-	if BuiltIn(path) {
-		return SourceVersion, nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, path, "--version").Output()
+	exe, err := os.Executable()
 	if err != nil {
-		return "", fmt.Errorf("get %s version: %w", path, err)
+		return "", fmt.Errorf("cannot locate the running ssmt to start session workers: %w", err)
 	}
-	return strings.TrimSpace(string(out)), nil
+	return exe, nil
 }
 
-// Spec holds the arguments for launching the plugin directly (the 6 positional args in 4.5).
+// Spec holds what a session worker needs: the StartSession response and the request it answers (4.5).
 type Spec struct {
+	// Path is the ssmt executable (Find).
 	Path string
 	// Response is the StartSession response JSON: {"SessionId","TokenValue","StreamUrl"}.
 	// It contains the token: never log it (section 7, item 10).
@@ -111,17 +45,11 @@ type Spec struct {
 	Endpoint string
 }
 
-// worker reports whether the spec runs the built-in plugin code in a `ssmt session-worker`.
-func (s Spec) worker() bool { return BuiltIn(s.Path) }
-
-// command builds the process: a worker gets its input on stdin (returned, to be written after Start and then kept
-// open as the worker's lifeline), the external plugin the 6 positional arguments of 4.5.
+// command builds the worker process and its stdin input, which is written after Start and then kept open as the
+// worker's lifeline.
 func (s Spec) command() (*exec.Cmd, []byte, error) {
-	if s.worker() {
-		in, err := s.workerInput()
-		return exec.Command(s.Path, WorkerCommand), in, err
-	}
-	return exec.Command(s.Path, string(s.Response), s.Region, "StartSession", s.Profile, string(s.Request), s.Endpoint), nil, nil
+	in, err := s.workerInput()
+	return exec.Command(s.Path, WorkerCommand), in, err
 }
 
 // feed writes a worker's input. The pipe stays open: the worker exits when it closes (4.5).
@@ -155,11 +83,9 @@ func Start(spec Spec) (*Process, error) {
 		return nil, err
 	}
 	cmd.Env = os.Environ()
-	var stdin io.WriteCloser
-	if input != nil {
-		if stdin, err = cmd.StdinPipe(); err != nil {
-			return nil, err
-		}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
 	}
 	out := newOutputScanner()
 	// stdout and stderr share one locked writer: two copy goroutines write concurrently, so we must
@@ -170,12 +96,10 @@ func Start(spec Spec) (*Process, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start %s: %w", Binary, err)
 	}
-	if stdin != nil {
-		if err := feed(stdin, input); err != nil {
-			cmd.Process.Kill()
-			cmd.Wait()
-			return nil, err
-		}
+	if err := feed(stdin, input); err != nil {
+		cmd.Process.Kill()
+		cmd.Wait()
+		return nil, err
 	}
 	p := &Process{cmd: cmd, out: out, reaped: make(chan struct{}), stopping: make(chan struct{})}
 	group, err := newProcessGroup(cmd)

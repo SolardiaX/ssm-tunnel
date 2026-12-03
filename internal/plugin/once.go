@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 	"time"
@@ -33,11 +32,9 @@ func RunOnce(ctx context.Context, spec Spec) (string, error) {
 		return "", err
 	}
 	cmd.Env = os.Environ()
-	var stdin io.WriteCloser
-	if input != nil {
-		if stdin, err = cmd.StdinPipe(); err != nil {
-			return "", err
-		}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return "", err
 	}
 	var stdout, stderr limitedBuffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -45,12 +42,10 @@ func RunOnce(ctx context.Context, spec Spec) (string, error) {
 	if err := cmd.Start(); err != nil {
 		return "", fmt.Errorf("start %s: %w", Binary, err)
 	}
-	if stdin != nil {
-		if err := feed(stdin, input); err != nil {
-			cmd.Process.Kill()
-			cmd.Wait()
-			return "", err
-		}
+	if err := feed(stdin, input); err != nil {
+		cmd.Process.Kill()
+		cmd.Wait()
+		return "", err
 	}
 	group, err := newProcessGroup(cmd)
 	if err != nil {

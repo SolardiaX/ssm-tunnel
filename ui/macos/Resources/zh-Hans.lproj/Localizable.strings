@@ -243,10 +243,7 @@
 "about.verified" = "已验证";
 "about.unverified" = "未经验证";
 "about.unverified.tip" = "验证过的版本是 {version}";
-"about.plugin.missing" = "找不到";
-"about.plugin.bundled" = "随 app 打包";
 "about.plugin.builtin" = "内置于 core";
-"about.plugin.local" = "本机安装：{path}";
 "about.copy_diagnostics" = "复制诊断信息";
 "about.copy_diagnostics.tip" = "版本、系统、plugin 来源、配置和日志的位置、自检警告。不含账号 ID、实例 ID 或任何凭证";
 "about.privacy" = "凭证只从 ~/.aws 读取，和 aws CLI 共用；不上传任何数据。日志只存在本机，写入前已去掉凭证。";
@@ -306,7 +303,6 @@
 "msg.auth.sso_timeout" = "没有及时在浏览器里确认登录，请重试";
 "msg.auth.sso_denied" = "浏览器里拒绝了登录";
 "msg.check.aws_files_mismatch" = "命令行用的 AWS 配置是 {cli}，app 读的是 {app}（app 不继承 shell 的 AWS_CONFIG_FILE 等环境变量），两边看到的 profile 可能不同";
-"msg.check.plugin_unverified" = "session-manager-plugin {version} 未经验证（已验证 {tested}）";
 "msg.config.invalid" = "配置有错误，仍使用上一份配置";
 "msg.config.reloaded" = "配置已重新加载：新增 {added} / 修改 {changed} / 删除 {removed}";
 "msg.core.protocol_mismatch" = "协议版本不一致（界面 {ui}，core {core}），请重新安装";

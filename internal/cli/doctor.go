@@ -43,17 +43,7 @@ func cmdDoctor(args []string) (int, error) {
 	ctx := context.Background()
 
 	fmt.Println("Local dependencies")
-	if p, err := plugin.Find(); err != nil {
-		c.fail("%v", err)
-	} else if v, err := plugin.Version(ctx, p); err != nil {
-		c.fail("%s: %v", p, err)
-	} else if plugin.BuiltIn(p) {
-		c.ok("session-manager-plugin %s, built into ssmt", v)
-	} else if v != plugin.TestedVersion {
-		c.warn("%s version %s; the direct-launch argument format is only verified on %s", p, v, plugin.TestedVersion)
-	} else {
-		c.ok("%s %s (%s=external)", p, v, plugin.EnvPlugin)
-	}
+	c.ok("session-manager-plugin %s, built into ssmt", plugin.SourceVersion)
 	if os.Getenv("AWS_ACCESS_KEY_ID") != "" {
 		c.fail("AWS_ACCESS_KEY_ID is set in the environment and ssmt will refuse to run; unset it")
 	}
