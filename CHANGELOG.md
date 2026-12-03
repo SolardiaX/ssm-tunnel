@@ -1,3 +1,13 @@
+## v0.7.0 (2026-12-03)
+
+### Feat
+
+- **tunnel**: run sessions in ssmt session-worker with the plugin source
+
+### Refactor
+
+- **tunnel**: drop the external session-manager-plugin fallback
+
 ## v0.6.0 (2026-12-03)
 
 ### Feat
