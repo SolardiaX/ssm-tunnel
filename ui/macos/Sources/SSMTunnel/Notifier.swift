@@ -6,15 +6,34 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// The user clicked a notification button: action is "login", "force-connect", "start-connect" or "edit-config"; tunnel and profile as sent by the core.
     var onAction: ((String, String, String) -> Void)?
     private var center: UNUserNotificationCenter?
+    /// Whether system notifications can be shown at all (permission granted, alerts on). When not, background events
+    /// fall back to hints (4.4). Updated on every post and when the app becomes active.
+    private(set) var available = true
 
     func setUp() {
         // UNUserNotificationCenter crashes when not running from an app bundle (e.g. swift run).
         guard Bundle.main.bundleIdentifier != nil else { return }
         let c = UNUserNotificationCenter.current()
         c.delegate = self
-        c.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        c.requestAuthorization(options: [.alert, .sound]) { [weak self] _, _ in self?.checkAvailable() }
         center = c
         registerCategories()
+    }
+
+    /// Re-reads the notification settings (the user may have turned notifications off in System Settings).
+    func checkAvailable(_ done: ((Bool) -> Void)? = nil) {
+        guard let center else {
+            available = false
+            done?(false)
+            return
+        }
+        center.getNotificationSettings { s in
+            let ok = (s.authorizationStatus == .authorized || s.authorizationStatus == .provisional) && s.alertSetting != .disabled
+            DispatchQueue.main.async {
+                self.available = ok
+                done?(ok)
+            }
+        }
     }
 
     /// Action button titles are part of the category: re-register them when the language changes.
@@ -35,7 +54,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         ])
     }
 
-    func post(_ e: NotifyEvent) {
+    /// Posts a system notification, or calls fallback when notifications are unavailable (then shown as a hint).
+    func post(_ e: NotifyEvent, fallback: @escaping (NotifyEvent) -> Void) {
+        checkAvailable { [weak self] ok in
+            if ok { self?.deliver(e) } else { fallback(e) }
+        }
+    }
+
+    private func deliver(_ e: NotifyEvent) {
         guard let center else {
             NSLog("notification: %@ %@", e.tunnel ?? "", e.msg.full)
             return

@@ -598,7 +598,7 @@ func (p *page) notifications() string {
 	events := []event{
 		{"", newMsg("profile.sign_in_needed", "profile", "dev", "error", "the SSO session has expired"), "login"},
 		{"web-1", newMsg("profile.credentials_invalid", "profile", "dev", "error", "ExpiredTokenException: the security token included in the request is expired"), "login"},
-		{"legacy-1", newMsg("instance.ping_status", "status", "ConnectionLost"), "force-connect"},
+		{"", newMsg("instance.status_denied", "profile", "dev", "error", "UnauthorizedOperation: You are not authorized to perform this operation."), ""},
 		{"db-1", newMsg("reason.server_idle"), ""},
 		{"", newMsg("config.invalid", "error", "yaml: line 12: did not find expected key"), "edit-config"},
 		{"win-jump", newMsg("rdp.password_set", "user", "ssmt-dev"), ""},
@@ -632,6 +632,44 @@ func (p *page) notifications() string {
 	return `<div class="ngrid">` + out.String() + `</div>`
 }
 
+// hints renders operation hints (4.4): the answer to what the user just did, under the menu bar icon.
+func (p *page) hints() string {
+	type hint struct {
+		icon, color, title, detail, action string
+		closable                           bool
+		more                               int
+	}
+	hs := []hint{
+		{"ellipsis.circle.fill", "blue", p.L("hint.starting", "name", "nightly"), p.L("hint.starting.detail"), "", false, 0},
+		{"checkmark.circle.fill", "green", p.L("hint.connected", "name", "web-1"), p.L("tunnel.tip_mapping", "local", "127.0.0.1:23001", "remote", 22), "", false, 0},
+		{"exclamationmark.triangle.fill", "orange", p.L("hint.connect_failed", "name", "legacy-1"), p.msgText(newMsg("instance.ping_status", "status", "ConnectionLost")), p.L("notify.action.force_connect"), true, 0},
+		{"exclamationmark.triangle.fill", "orange", p.msgText(newMsg("reason.server_idle")) + " · db-1", "", "", true, 1},
+	}
+	var out strings.Builder
+	for i, h := range hs {
+		if i >= len(p.p.Hcases) {
+			break
+		}
+		d := ""
+		if h.detail != "" {
+			d = `<div class=nbody>` + esc(h.detail) + `</div>`
+		}
+		if h.action != "" {
+			d += `<div class="hact">` + esc(h.action) + `</div>`
+		}
+		if h.more > 0 {
+			d += `<div class="hmore">` + esc(p.L("hint.more", "count", h.more)) + `</div>`
+		}
+		x := ""
+		if h.closable {
+			x = `<span class="hx">×</span>`
+		}
+		out.WriteString(`<figure><div class="hint">` + sf(h.icon, h.color, "sf") + `<div class="ntext"><div class="ntitle">` + esc(h.title) + `</div>` + d + `</div>` + x + `</div>` +
+			`<figcaption>` + esc(p.p.Hcases[i]) + `</figcaption></figure>`)
+	}
+	return `<div class="ngrid">` + out.String() + `</div>`
+}
+
 func (p *page) copyAll() string {
 	var b strings.Builder
 	for _, n := range []string{"web-1", "win-jump"} {
@@ -644,7 +682,7 @@ func (p *page) copyAll() string {
 
 func (p *page) build(htmlLang string) string {
 	pr := p.p
-	ids := []string{"menu", "alt", "states", "accounts", "submenus", "states2", "scan", "details", "about", "notify", "copy"}
+	ids := []string{"menu", "alt", "states", "accounts", "submenus", "states2", "scan", "details", "about", "notify", "hints", "copy"}
 	var nav strings.Builder
 	for i, id := range ids {
 		if i >= len(pr.Nav) {
@@ -664,6 +702,7 @@ func (p *page) build(htmlLang string) string {
 		{"details", pr.HDetails, pr.LDetails, p.detailsView()},
 		{"about", pr.HAbout, pr.LAbout, p.aboutView()},
 		{"notify", pr.HNotify, pr.LNotify, p.notifications()},
+		{"hints", pr.HHints, pr.LHints, p.hints()},
 		{"copy", pr.HCopy, pr.LCopy, `<div class="row">` + p.copyAll() + `</div>`},
 	}
 	var body strings.Builder

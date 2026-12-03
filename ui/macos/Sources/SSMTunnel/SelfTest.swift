@@ -69,6 +69,7 @@ final class UISelfTest {
         if tunnel == "@details" { return runDetails() }
         if tunnel == "@lang" { return runLanguage() }
         if tunnel == "@icon" { return runIcon() }
+        if tunnel == "@hints" { return runHints() }
         log("== waiting for the menu")
         wait(30, "menu", { self.tunnelItem() != nil && self.app.infos.count == (self.app.snapshot?.tunnels.count ?? -1) }) { ok in
             self.check(ok, "tunnel \(self.tunnel) is in the menu, connection info loaded")
@@ -98,6 +99,19 @@ final class UISelfTest {
         }
     }
 
+    /// SSMT_UI_DEMO=<json>: made-up state for screenshots and tests ({"state":…, "selfCheck":…, "infos":{id: Info}}).
+    func loadDemo() {
+        guard let path = ProcessInfo.processInfo.environment["SSMT_UI_DEMO"], let data = FileManager.default.contents(atPath: path) else { return }
+        struct Demo: Decodable { var state: Snapshot; var selfCheck: SelfCheck; var infos: [String: ConnectInfo] }
+        do {
+            let d = try JSONDecoder().decode(Demo.self, from: data)
+            app.loadDemo(StateResult(state: d.state, selfCheck: d.selfCheck), infos: d.infos)
+        } catch {
+            log("demo state: \(error)")
+            exit(1)
+        }
+    }
+
     /// Screenshot: pops the menu up at the top left and captures it to SSMT_UI_SHOT (default /tmp/ssmt-shot.png), then quits.
     /// SSMT_UI_SHOT_SUB=<title prefix> pops up that item's submenu instead.
     func runShot() {
@@ -108,17 +122,7 @@ final class UISelfTest {
         let logged = env["SSMT_UI_SHOT_LOGGEDIN"] ?? "" // wait for this profile's silent sign-in
         // SSMT_UI_APPEARANCE=light|dark forces the appearance (checking colors in both).
         if let ap = env["SSMT_UI_APPEARANCE"], ["light", "dark"].contains(ap) { NSApp.appearance = NSAppearance(named: ap == "light" ? .aqua : .darkAqua) }
-        // SSMT_UI_DEMO=<json>: made-up state for README screenshots ({"state":…, "selfCheck":…, "infos":{id: Info}}).
-        if let path = env["SSMT_UI_DEMO"], let data = FileManager.default.contents(atPath: path) {
-            struct Demo: Decodable { var state: Snapshot; var selfCheck: SelfCheck; var infos: [String: ConnectInfo] }
-            do {
-                let d = try JSONDecoder().decode(Demo.self, from: data)
-                app.loadDemo(StateResult(state: d.state, selfCheck: d.selfCheck), infos: d.infos)
-            } catch {
-                log("demo state: \(error)")
-                exit(1)
-            }
-        }
+        loadDemo()
         wait(40, "snapshot", { self.app.snapshot != nil && self.app.infos.count == (self.app.snapshot?.tunnels.count ?? -1)
             && (logged.isEmpty || self.app.snapshot?.accounts.first { $0.profile == logged }?.loggedIn == true) }) { _ in
             self.dump(self.app.menu)
@@ -128,6 +132,83 @@ final class UISelfTest {
                 if let m = menu.items.first(where: { self.title($0).hasPrefix(part) })?.submenu { menu = m }
             }
             self.shoot(menu, out) { exit(0) }
+        }
+    }
+
+    /// Operation hints (4.4): timing, waiting while the menu is open, sticky fallback hints. No core events or AWS
+    /// calls; the hints are shown directly. SSMT_UI_SHOT=<dir> also captures the hint panel's own window.
+    func runHints() {
+        let shots = ProcessInfo.processInfo.environment["SSMT_UI_SHOT"]
+        let h = app.hints
+        func shot(_ name: String) { if let d = shots, let w = h.visibleWindow { shootWindow(w, d + "/hint-" + name + ".png") } }
+        loadDemo()
+        // Captures within the first second or so after launch fail (screencapture exit 1), so start a little later.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.hintSteps(h, shot) }
+    }
+
+    private func hintSteps(_ h: HintCenter, _ shot: @escaping (String) -> Void) {
+        h.show(Hint(key: "t1", style: .info, title: L("hint.starting", ["name": "web-1"]), detail: L("hint.starting.detail"), inProgress: true))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            self.check(h.visibleWindow != nil, "a hint is shown")
+            shot("starting")
+            h.show(Hint(key: "t1", style: .success, title: L("hint.connected", ["name": "web-1"]),
+                        detail: L("tunnel.tip_mapping", ["local": "127.0.0.1:23001", "remote": 22])))
+            self.check(h.currentTitle == L("hint.connected", ["name": "web-1"]), "the same tunnel's hint is replaced in place")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                shot("connected")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                    self.check(h.visibleWindow == nil, "a success hint goes away after 2.5 s")
+                    h.show(Hint(key: "t2", style: .failure, title: L("hint.connect_failed", ["name": "db-1"]),
+                                detail: L("msg.instance.start_no_capacity") + L("detail.separator") + "InsufficientInstanceCapacity: Insufficient capacity.",
+                                actions: [(L("notify.action.force_connect"), {})]))
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        shot("failure")
+                        self.app.simulatedMenuOpen = true
+                        h.show(Hint(key: "t3", style: .success, title: L("hint.disconnected", ["name": "web-1"])))
+                        self.check(h.currentTitle != L("hint.disconnected", ["name": "web-1"]), "hints wait while the menu is open")
+                        self.app.simulatedMenuOpen = false
+                        h.menuClosed()
+                        self.check(h.currentTitle == L("hint.disconnected", ["name": "web-1"]), "the waiting hint shows when the menu closes")
+                        h.show(Hint(key: "n1", style: .failure, title: L("msg.reason.server_idle") + " · web-1", sticky: true))
+                        h.show(Hint(key: "n2", style: .failure, title: L("msg.profile.sign_in_needed", ["profile": "dev"]),
+                                    actions: [(L("notify.action.login"), {})], sticky: true))
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 9) {
+                            self.check(h.currentTitle == L("msg.reason.server_idle") + " · web-1", "a sticky hint stays and the next one queues")
+                            self.check(h.queued == 1, "the sticky hint says one more is waiting")
+                            shot("sticky")
+                            h.dismiss(key: "n1")
+                            self.check(h.currentTitle == L("msg.profile.sign_in_needed", ["profile": "dev"]), "dismissing shows the queued one")
+                            h.dismiss(key: "n2")
+                            self.hintRouting(h)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Which core events become hints (4.4), fed as fake events: no RPC, no AWS.
+    private func hintRouting(_ h: HintCenter) {
+        wait(20, "snapshot", { self.app.snapshot?.tunnels.contains { $0.name == "bastion" } == true }) { ok in
+            guard ok, let t = self.app.snapshot?.tunnels.first(where: { $0.name == "bastion" }) else {
+                self.check(false, "demo tunnel bastion is there")
+                return self.finish()
+            }
+            // The failure of a connect the user started is a hint with the suggested action.
+            self.app.watchForTest(t.id)
+            self.app.coreEventForTest("notify", #"{"level":"warn","tunnel":"bastion","key":"instance.stopped","action":"start-connect"}"#)
+            self.check(h.currentTitle == L("hint.connect_failed", ["name": "bastion"]), "a failed connect the user started is a hint")
+            // A success after a user's connect.
+            self.app.watchForTest(t.id)
+            let connected = #"{"tunnel":{"id":"\#(t.id)","name":"bastion","state":"connected","active":0,"localPort":23004,"remotePort":22,"rev":999999}}"#
+            self.app.coreEventForTest("state.changed", connected)
+            self.check(h.currentTitle == L("hint.connected", ["name": "bastion"]), "a connect the user started ends in a success hint")
+            // A background event: a system notification, here unavailable (no app bundle), so a sticky hint.
+            self.app.coreEventForTest("notify", #"{"level":"info","tunnel":"web-1","key":"reason.server_idle"}"#)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                self.check(h.currentTitle == L("msg.reason.server_idle") + " · web-1", "a background event falls back to a sticky hint without notifications")
+                self.finish()
+            }
         }
     }
 
@@ -154,7 +235,7 @@ final class UISelfTest {
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         p.arguments = ["-x", "-o", "-l", String(w.windowNumber), out]
         try? p.run(); p.waitUntilExit()
-        log("screenshot \(out)")
+        log("screenshot \(out) (screencapture exit \(p.terminationStatus))")
     }
 
     /// Refresh Instances (4.3): opens the window with progress right away, the account row says "Scanning…", then the

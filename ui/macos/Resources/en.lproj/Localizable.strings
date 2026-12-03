@@ -182,6 +182,23 @@
 "settings.needs_approval.body" = "Turn on SSM Tunnel in System Settings › General › Login Items.";
 "settings.edit_config" = "Edit Config";
 "settings.reload_config" = "Reload Config";
+/* Operation hints (4.4) */
+"hint.connected" = "{name} connected";
+"hint.disconnected" = "{name} disconnected";
+"hint.connect_failed" = "Could not connect {name}";
+"hint.starting" = "Starting the instance of {name}…";
+"hint.starting.detail" = "It connects once the SSM Agent is online, usually within two minutes.";
+"hint.stopping" = "Stopping the instance of {name}…";
+"hint.stopping.detail" = "The menu shows \"Instance stopped\" once it has stopped.";
+"hint.added" = "Added {count} instances to {profile}";
+"hint.added.one" = "Added 1 instance to {profile}";
+"hint.removed" = "Removed {count} tunnels from the config";
+"hint.removed.one" = "Removed {names} from the config";
+"hint.signed_in" = "Signed in to {profile}";
+"hint.more" = "{count} more";
+"settings.hints" = "Show Operation Hints";
+"settings.hints.tip" = "Brief hints under the menu bar icon about what you just did: connected, disconnected, and why something failed";
+"settings.hints.fallback" = "System notifications are off: background events show as hints";
 "settings.language" = "Language";
 "settings.language.system" = "System Default ({language})";
 

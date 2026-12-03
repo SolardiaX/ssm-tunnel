@@ -9,6 +9,12 @@ let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "ssm-tunnel", catego
 final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let core = CoreClient()
     private let notifier = Notifier()
+    /// Operation hints under the menu bar icon (4.4).
+    let hints = HintCenter()
+    /// Tunnels whose connect or disconnect the user just started: their outcome becomes a hint instead of a system
+    /// notification (4.4). Cleared on the outcome, or after 10 minutes (an instance start takes at most 5).
+    private var watching: [String: (op: WatchOp, since: Date)] = [:]
+    private enum WatchOp { case connect, disconnect }
     private var statusItem: NSStatusItem!
     let menu = NSMenu()
 
@@ -42,6 +48,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         notifier.onAction = { [weak self] action, tunnel, profile in self?.notificationAction(action, tunnel, profile) }
         notifier.setUp()
+        hints.anchor = statusItem.button
+        hints.menuOpen = { [weak self] in self?.menuOpen ?? false }
 
         core.onNotification = { [weak self] method, data in self?.coreNotification(method, data) }
         core.onRequest = { [weak self] method, data, reply in self?.coreRequest(method, data, reply) }
@@ -63,6 +71,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// For the test driver: refresh state and rebuild the menu (normally triggered by the menu closing).
     func refreshForTest() { refresh() }
+
+    #if DEBUG
+    /// For the test driver: mark a tunnel as connecting at the user's request (no RPC), and feed core events.
+    func watchForTest(_ id: String) { watch(id, .connect) }
+    func coreEventForTest(_ method: String, _ json: String) { coreNotification(method, Data(json.utf8)) }
+    #endif
 
     private func startCore() {
         coreDown = nil
@@ -132,10 +146,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     print("TRACE \(Date().timeIntervalSince1970) state.changed \(t.name) \(t.state) rev=\(t.rev ?? 0) old=\(snap.tunnels[i].rev ?? 0)")
                 }
                 #endif
+                let old = snap.tunnels[i]
                 snap.tunnels[i] = merge(t, over: snap.tunnels[i])
                 snapshot = snap
                 rebuild()
                 refreshDetailWindows()
+                tunnelHint(old: old, new: snap.tunnels[i])
             }
         case "login.prompt":
             // SSO sign-in (4.2): open the AWS verification page and show the code it displays, so the user can
@@ -151,7 +167,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         case "notify":
             if let e = try? JSONDecoder().decode(NotifyEvent.self, from: data) {
-                notifier.post(e)
+                present(e)
                 refresh() // config reloads, expired credentials etc. all affect the menu
             }
         default:
@@ -247,6 +263,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         log.info("menu opened, \(menu.items.count) items")
+        notifier.checkAvailable() // for the note under "Show Operation Hints"
         #if DEBUG
         if ProcessInfo.processInfo.environment["SSMT_UI_TRACE"] != nil { print("TRACE menuWillOpen \(menu === self.menu)") }
         #endif
@@ -260,6 +277,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Apply state changes that arrived while open, and refresh so the next open is current (time left etc.).
         if needsRebuild { rebuild() }
         refresh()
+        hints.menuClosed()
     }
 
     /// Animation of the "working" icon; runs only while something is in progress.
@@ -511,7 +529,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard running || t.instance?.gone != true else { return }
         let alt = ActionItem(L(running ? "tunnel.disconnect_named" : "tunnel.connect_named", ["name": t.name])) { [weak self] in
             if running {
-                self?.core.call("tunnel.disconnect", ["id": t.id], as: Empty.self) { _ in }
+                self?.disconnect(t)
             } else {
                 self?.connectAsking(t)
             }
@@ -550,7 +568,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let running = ["connected", "connecting", "retrying"].contains(t.state)
         if running {
             sub.addItem(ActionItem(L("tunnel.disconnect")) { [weak self] in
-                self?.core.call("tunnel.disconnect", ["id": t.id], as: Empty.self) { _ in }
+                self?.disconnect(t)
             })
         } else if t.instance?.gone != true {
             sub.addItem(ActionItem(L("tunnel.connect")) { [weak self] in self?.connectAsking(t) })
@@ -709,12 +727,107 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         sub.addItem(auto)
         sub.addItem(loginItem())
         sub.addItem(languageItem())
+        let hintsItem = ActionItem(L("settings.hints")) { [weak self] in
+            HintCenter.enabled.toggle()
+            self?.rebuild()
+        }
+        hintsItem.state = HintCenter.enabled ? .on : .off
+        hintsItem.toolTip = L("settings.hints.tip")
+        sub.addItem(hintsItem)
+        if !notifier.available {
+            // Without system notifications background events show as hints too, whatever the setting says (4.4).
+            let note = ActionItem(L("settings.hints.fallback"), nil)
+            note.indentationLevel = 1
+            sub.addItem(note)
+        }
         sub.addItem(.separator())
         sub.addItem(ActionItem(L("settings.edit_config"), key: "e") { [weak self] in self?.editConfig() })
         sub.addItem(ActionItem(L("settings.reload_config"), key: "r") { [weak self] in self?.core.call("config.reload", as: Empty.self) { _ in } })
         // "Open Logs Folder" is in About, next to "Copy Diagnostics"; the menu also offers it directly when the core fails.
         item.submenu = sub
         return item
+    }
+
+    // MARK: - Hints (4.4)
+
+    /// A hint for something the user just did; nothing when hints are off.
+    private func feedback(_ key: String, _ style: Hint.Style, _ title: String, _ detail: String? = nil) {
+        guard HintCenter.enabled else { return }
+        hints.show(Hint(key: key, style: style, title: title, detail: detail))
+    }
+
+    private func watch(_ id: String, _ op: WatchOp) {
+        let since = Date()
+        watching[id] = (op, since)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 600) { [weak self] in
+            if self?.watching[id]?.since == since { self?.watching[id] = nil }
+        }
+    }
+
+    private func disconnect(_ t: TunnelStatus) {
+        watch(t.id, .disconnect)
+        core.call("tunnel.disconnect", ["id": t.id], as: Empty.self) { _ in }
+    }
+
+    /// The outcome of a connect or disconnect the user started, from the tunnel's state changes. Failures come as a
+    /// notify event right after the state (with the reason and a suggested action), so they are handled in present(_:);
+    /// the state only covers a failure that brings no event.
+    private func tunnelHint(old: TunnelStatus, new: TunnelStatus) {
+        guard let w = watching[new.id] else { return }
+        let running = ["connecting", "retrying"].contains(new.state)
+        switch w.op {
+        case .connect where new.starting == true && old.starting != true:
+            if HintCenter.enabled { hints.show(Hint(key: new.id, style: .info, title: L("hint.starting", ["name": new.name]),
+                                                    detail: L("hint.starting.detail"), inProgress: true)) }
+        case .connect where new.state == "connected":
+            watching[new.id] = nil
+            let local = "127.0.0.1:\(new.localPort)"
+            feedback(new.id, .success, L("hint.connected", ["name": new.name]),
+                     new.remotePort.map { L("tunnel.tip_mapping", ["local": local, "remote": $0]) } ?? local)
+        case .connect where !running:
+            // Ended without connecting. Give the notify event a moment to arrive and take over.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self, self.watching[new.id]?.since == w.since else { return }
+                self.watching[new.id] = nil
+                if let err = new.lastError {
+                    self.feedback(new.id, .failure, L("hint.connect_failed", ["name": new.name]), err.full)
+                } else {
+                    self.hints.dismiss(key: new.id) // canceled while waiting for the instance
+                }
+            }
+        case .disconnect where !running && new.state != "connected":
+            watching[new.id] = nil
+            feedback(new.id, .success, L("hint.disconnected", ["name": new.name]))
+        default:
+            break
+        }
+    }
+
+    /// A notify event from the core. The failure of a connect the user just started is a hint, not a notification
+    /// (they are looking at it); everything else is a system notification, or a sticky hint when those are unavailable.
+    private func present(_ e: NotifyEvent) {
+        let t = e.tunnel.flatMap { name in snapshot?.tunnels.first { $0.name == name } }
+        let failure = e.level == "error" || ["force-connect", "start-connect", "login"].contains(e.action ?? "")
+        if HintCenter.enabled, let t, failure, watching[t.id]?.op == .connect {
+            watching[t.id] = nil
+            hints.show(Hint(key: t.id, style: .failure, title: L("hint.connect_failed", ["name": t.name]), detail: e.msg.full,
+                            actions: hintActions(e), onClick: { [weak self] in self?.details(t) }))
+            return
+        }
+        notifier.post(e) { [weak self] e in
+            guard let self else { return }
+            let title = [e.msg.text, e.tunnel ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            self.hints.show(Hint(key: "notify." + UUID().uuidString, style: e.level == "info" ? .info : .failure, title: title,
+                                 detail: e.msg.detail, actions: self.hintActions(e), sticky: true))
+        }
+    }
+
+    /// The buttons of a notification, as hint buttons.
+    private func hintActions(_ e: NotifyEvent) -> [(title: String, run: () -> Void)] {
+        let titles = ["login": "notify.action.login", "force-connect": "notify.action.force_connect",
+                      "start-connect": "notify.action.start_connect", "edit-config": "notify.action.edit_config"]
+        guard let a = e.action, let key = titles[a] else { return [] }
+        return [(L(key), { [weak self] in self?.notificationAction(a, e.tunnel ?? "", e.profile ?? "") })]
     }
 
     // MARK: - Actions
@@ -736,6 +849,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             switch r {
             case .success:
                 self?.refresh()
+                self?.feedback("login." + profile, .success, L("hint.signed_in", ["profile": profile]))
                 // First sign-in with no tunnels for it yet triggers discovery (4.3); so does coming from "Refresh Instances".
                 if !hadTunnels || thenScan { self?.scan(profile) }
             case .failure(let e):
@@ -776,6 +890,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func connect(_ t: TunnelStatus, force: Bool, start: Bool = false) {
+        watch(t.id, .connect)
         if var snap = snapshot, let i = snap.tunnels.firstIndex(where: { $0.id == t.id }),
            !["connected", "connecting", "retrying"].contains(snap.tunnels[i].state) {
             pendingConnect[t.id] = snap.tunnels[i].rev ?? 0
@@ -795,8 +910,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         core.call("tunnel.connect", ["id": t.id, "force": force, "startInstance": start], as: Empty.self) { [weak self] r in
             if case .failure(let e) = r {
                 self?.pendingConnect[t.id] = nil
+                self?.watching[t.id] = nil
                 self?.refresh()
-                UI.inform(L("alert.connect_failed"), e.userMessage, style: .warning)
+                if HintCenter.enabled {
+                    self?.hints.show(Hint(key: t.id, style: .failure, title: L("hint.connect_failed", ["name": t.name]), detail: e.userMessage))
+                } else {
+                    UI.inform(L("alert.connect_failed"), e.userMessage, style: .warning)
+                }
             }
         }
     }
@@ -814,7 +934,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard !ids.isEmpty else { thenRemove(); return }
             // Add first: the scan's plan (names, ports) was computed against the config as it was.
             self.core.call("discovery.apply", ["scanId": v.scanId, "instanceIds": ids], as: [String: Int].self) { r in
-                if case .failure(let e) = r { UI.inform(L("alert.write_failed"), e.userMessage, style: .warning) }
+                switch r {
+                case .failure(let e): UI.inform(L("alert.write_failed"), e.userMessage, style: .warning)
+                case .success(let v):
+                    let n = v["written"] ?? 0
+                    if n > 0 { self.feedback("scan", .success, L(n == 1 ? "hint.added.one" : "hint.added", ["count": n, "profile": profile])) }
+                }
                 thenRemove()
             }
         }, onScanAll: { [weak self] in
@@ -871,7 +996,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard let self, let model else { return }
                 let cur = model.view.tunnel
                 if ["connected", "connecting", "retrying"].contains(cur.state) {
-                    self.core.call("tunnel.disconnect", ["id": cur.id], as: Empty.self) { _ in }
+                    self.disconnect(cur)
                 } else {
                     self.connectAsking(cur)
                 }
@@ -959,7 +1084,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func removeTunnels(_ ids: [String]) {
         core.call("tunnel.remove", ["ids": ids], as: RemoveResult.self) { [weak self] r in
-            if case .failure(let e) = r { UI.inform(L("alert.remove_failed"), e.userMessage, style: .warning) }
+            switch r {
+            case .failure(let e): UI.inform(L("alert.remove_failed"), e.userMessage, style: .warning)
+            case .success(let v):
+                self?.feedback("remove", .success, L(v.removed.count == 1 ? "hint.removed.one" : "hint.removed",
+                                                     ["count": v.removed.count, "names": v.removed.joined(separator: ", ")]))
+            }
             self?.refresh()
         }
     }
@@ -976,7 +1106,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !running.isEmpty { body += "\n\n" + L("stop.confirm.running", ["names": running.joined(separator: ", ")]) }
         guard UI.confirm(L("stop.confirm", ["name": t.name]), body, ok: L("button.stop_instance")) else { return }
         core.call("instance.stop", ["id": t.id], as: Empty.self) { [weak self] r in
-            if case .failure(let e) = r { UI.inform(L("alert.stop_failed"), e.userMessage, style: .warning) }
+            switch r {
+            case .failure(let e): UI.inform(L("alert.stop_failed"), e.userMessage, style: .warning)
+            case .success: self?.feedback(t.id, .info, L("hint.stopping", ["name": t.name]), L("hint.stopping.detail"))
+            }
             self?.refresh()
         }
     }

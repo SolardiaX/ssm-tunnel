@@ -182,6 +182,23 @@
 "settings.needs_approval.body" = "系统设置 › 通用 › 登录项 里打开 SSM Tunnel。";
 "settings.edit_config" = "编辑配置";
 "settings.reload_config" = "重新加载配置";
+/* Operation hints (4.4) */
+"hint.connected" = "{name} 已连接";
+"hint.disconnected" = "{name} 已断开";
+"hint.connect_failed" = "{name} 连接失败";
+"hint.starting" = "正在启动 {name} 所在的实例…";
+"hint.starting.detail" = "SSM Agent 上线后会自动连接，通常不超过两分钟。";
+"hint.stopping" = "正在停止 {name} 所在的实例…";
+"hint.stopping.detail" = "停止后菜单会显示\"实例已停止\"。";
+"hint.added" = "已为 {profile} 写入 {count} 台实例";
+"hint.added.one" = "已为 {profile} 写入 1 台实例";
+"hint.removed" = "已从配置中移除 {count} 条隧道";
+"hint.removed.one" = "已从配置中移除 {names}";
+"hint.signed_in" = "已登录 {profile}";
+"hint.more" = "还有 {count} 条";
+"settings.hints" = "显示操作提示";
+"settings.hints.tip" = "在菜单栏图标下方简短提示刚才操作的结果：已连接、已断开，以及失败的原因";
+"settings.hints.fallback" = "系统通知已关闭：后台事件也以提示显示";
 "settings.language" = "语言";
 "settings.language.system" = "跟随系统（{language}）";
 

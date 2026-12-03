@@ -145,6 +145,13 @@ table.legend td code { color: var(--muted); }
 .nicon { flex: 0 0 34px; height: 34px; border-radius: 8px; background: linear-gradient(160deg, #3f8cff, #1a4fd6); display: flex; align-items: center; justify-content: center; }
 .nicon .sf { width: 22px; height: 22px; }
 .ntext { flex: 1; min-width: 0; } .ntitle { font-weight: 600; } .nbody { color: var(--sec); font-size: 12px; }
+.hint { display: flex; align-items: flex-start; gap: 10px; width: 320px; box-sizing: border-box; padding: 12px; border-radius: 10px;
+  background: var(--menu-bg); -webkit-backdrop-filter: blur(28px) saturate(1.8); backdrop-filter: blur(28px) saturate(1.8);
+  border: .5px solid var(--menu-line); box-shadow: 0 8px 24px rgba(0,0,0,.16); font-size: 13px; color: var(--label); }
+.hint > .sf { flex: 0 0 18px; width: 18px; height: 18px; }
+.hact { display: inline-block; margin-top: 6px; padding: 1px 8px; border-radius: 5px; background: var(--box); font-size: 12px; }
+.hmore { margin-top: 4px; font-size: 11px; color: var(--muted); }
+.hx { flex: 0 0 auto; color: var(--sec); font-size: 14px; line-height: 1; }
 .nact { flex: 0 0 auto; padding: 3px 10px; border-radius: 999px; background: var(--box); font-size: 12px; }
 pre.copy { margin: 0; padding: 12px 14px; border-radius: 10px; background: var(--win); color: var(--label); font: 12px/1.55 var(--mono);
   box-shadow: 0 8px 24px rgba(0,0,0,.14); overflow-x: auto; max-width: 100%; }
