@@ -1,7 +1,10 @@
 name: ci
 
 on:
+  # Branches only: a version tag points at a commit the branch push already tested, and tags get their own build
+  # in release.yml.
   push:
+    branches: ["**"]
   pull_request:
 
 permissions:
