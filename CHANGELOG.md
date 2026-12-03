@@ -1,3 +1,14 @@
+## v0.6.0 (2026-12-03)
+
+### Feat
+
+- **ui**: show operation hints under the menu bar icon
+- **config**: remove tunnels whose instance no longer exists
+
+### Fix
+
+- **cli**: stop requiring the AWS CLI in doctor for SSO profiles
+
 ## v0.5.3 (2026-12-03)
 
 ### Fix
