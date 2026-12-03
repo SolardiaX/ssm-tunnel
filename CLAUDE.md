@@ -30,6 +30,9 @@ Guidance for AI coding agents working in this repository.
   annotated git tag `vX.Y.Z`; `make build` and `build-app.sh` derive everything from `git describe`.
 - `make bump` runs `cz bump`: it computes the next version from the commits, updates `CHANGELOG.md` (English only,
   generated) and creates the release commit and tag. Ask before bumping, and never push tags without being asked.
+- Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`: CLI archives for Linux, Windows and macOS, the macOS
+  app as a zip, `SHA256SUMS`, and a GitHub Release whose notes are that version's `CHANGELOG.md` section. So a pushed
+  tag is a public release.
 
 ## Language and i18n
 
@@ -56,8 +59,9 @@ Guidance for AI coding agents working in this repository.
 - The project is Apache-2.0 (`LICENSE`, `NOTICE`, copyright "The ssm-tunnel contributors").
 - New dependencies must have a license compatible with distributing under Apache-2.0: Apache-2.0, MIT, BSD, ISC
   are fine; ask before adding anything copyleft (GPL, LGPL, AGPL, MPL, EPL) or without a license.
-- **Don't publish release builds that bundle session-manager-plugin** until redistribution under the AWS Customer
-  Agreement is confirmed (its NOTICE calls the binary "AWS Content"; design doc section 10). Local and CI builds are fine.
+- Redistributing session-manager-plugin inside the app was confirmed on 2026-12-03 (its NOTICE calls the binary
+  "AWS Content"; design doc section 10). Keep bundling only the pinned, hash- and signature-checked copy
+  (`tools/fetch-plugin.sh`) together with its LICENSE, NOTICE and THIRD-PARTY files.
 - Binary distributions ship the licenses of everything linked in: `tools/gennotices` (run by `build-app.sh`)
   collects them for the Go modules; session-manager-plugin's own files are copied alongside.
 

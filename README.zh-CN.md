@@ -164,7 +164,17 @@ app 仅有的 EC2 写操作，每次都会先确认。EBS 卷用客户托管 KMS
 
 ## 安装
 
-目前还没有发布二进制版本，需要从源码构建（需要 Go 和 Xcode）：
+从 [Releases](../../releases) 下载最新版本：
+
+- **macOS app**：`SSM-Tunnel-<版本>-macos.zip`（macOS 13 或更高版本，支持 Apple 芯片和 Intel；已附带
+  session-manager-plugin）。解压后把 `SSM Tunnel.app` 移到"应用程序"。app 还没有经过公证，首次启动会被 macOS
+  拦下：打开"系统设置 ›  隐私与安全性"，点"仍要打开"；或者运行
+  `xattr -dr com.apple.quarantine "/Applications/SSM Tunnel.app"`。
+- **CLI**：`ssmt_<版本>_<系统>_<架构>`，提供 macOS（通用二进制）、Linux 和 Windows 版本。Linux 和 Windows 上还需要安装
+  [session-manager-plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)。
+- `SHA256SUMS` 是所有文件的校验和。
+
+也可以从源码构建（需要 Go 和 Xcode）：
 
 ```sh
 git clone <仓库地址> ssm-tunnel && cd ssm-tunnel

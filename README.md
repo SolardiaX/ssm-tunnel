@@ -173,7 +173,18 @@ the design document.
 
 ## Install
 
-There are no binary releases yet. Build from source (needs Go and Xcode):
+Download the latest build from [Releases](../../releases):
+
+- **macOS app**: `SSM-Tunnel-<version>-macos.zip` (macOS 13 or later, Apple silicon and Intel; session-manager-plugin
+  is bundled). Unzip it and move `SSM Tunnel.app` to Applications. The app is not notarized yet, so macOS blocks the
+  first launch: open System Settings › Privacy & Security and click Open Anyway, or run
+  `xattr -dr com.apple.quarantine "/Applications/SSM Tunnel.app"`.
+- **CLI**: `ssmt_<version>_<os>_<arch>` for macOS (universal), Linux and Windows. On Linux and Windows, install
+  [session-manager-plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)
+  as well.
+- `SHA256SUMS` lists the checksums of all files.
+
+Or build from source (needs Go and Xcode):
 
 ```sh
 git clone <repository URL> ssm-tunnel && cd ssm-tunnel

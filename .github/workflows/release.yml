@@ -1,0 +1,133 @@
+name: release
+
+# Pushing a version tag (made by `make bump`, see .cz.toml) builds the CLI for every platform and the macOS app, then
+# publishes a GitHub Release with the changelog section of that version. Nothing else publishes anything.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+jobs:
+  cli:
+    name: CLI ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: windows, goarch: amd64 }
+          - { goos: windows, goarch: arm64 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build and package
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0" # the cgo clipboard is macOS only
+          VERSION: ${{ github.ref_name }}
+        run: |
+          name="ssmt_${VERSION#v}_${GOOS}_${GOARCH}"
+          exe=ssmt; [[ "$GOOS" == windows ]] && exe=ssmt.exe
+          mkdir -p "dist/$name"
+          go build -trimpath -ldflags "-s -w -X ssm-tunnel/internal/cli.Version=$VERSION" -o "dist/$name/$exe" ./cmd/ssmt
+          # Binary distributions ship the licenses of everything linked in (go list sees GOOS/GOARCH from the env).
+          cp LICENSE NOTICE "dist/$name/"
+          # Build the tool for the runner itself; with GOOS set, `go run` would build a binary for the target.
+          env -u GOOS -u GOARCH go build -o "$RUNNER_TEMP/gennotices" ./tools/gennotices
+          "$RUNNER_TEMP/gennotices" > "dist/$name/THIRD-PARTY-NOTICES.txt"
+          cd dist
+          if [[ "$GOOS" == windows ]]; then zip -qr "$name.zip" "$name"; else tar -czf "$name.tar.gz" "$name"; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  macos:
+    name: macOS app and CLI
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # build-app.sh uses the commit count as CFBundleVersion
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Package SSM Tunnel.app (universal, bundled plugin)
+        env:
+          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+          VERSION: ${{ github.ref_name }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        # fetch-plugin.sh downloads the pinned plugin and checks its SHA-256 and Amazon's signature; a mismatch fails the release.
+        run: UNIVERSAL=1 ui/macos/build-app.sh build
+      - name: Archive
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          app="build/SSM Tunnel.app"
+          test -x "$app/Contents/Helpers/session-manager-plugin" || { echo "the plugin is missing from the app"; exit 1; }
+          # ditto keeps the bundle's signature and extended attributes intact (plain zip can break the seal).
+          ditto -c -k --keepParent "$app" "dist/SSM-Tunnel-${VERSION#v}-macos.zip"
+          # The macOS CLI is the app's universal core (cgo clipboard), shipped on its own as well.
+          name="ssmt_${VERSION#v}_darwin_universal"
+          mkdir -p "dist/$name"
+          cp "$app/Contents/Helpers/ssmt" "dist/$name/"
+          cp LICENSE NOTICE "dist/$name/"
+          cp "$app/Contents/Resources/Licenses/THIRD-PARTY-NOTICES.txt" "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: [cli, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # The section "## vX.Y.Z (date)" up to the next "## " heading, without the heading itself.
+          awk -v v="$VERSION" '$1 == "##" { if (on) exit; on = ($2 == v); next } on' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "CHANGELOG.md has no section for $VERSION; tag with make bump"; exit 1; }
+          cat >> notes.md <<'EOF'
+
+          ---
+
+          **Downloads**
+          - `SSM-Tunnel-*-macos.zip`: the menu bar app for macOS 13 or later (Apple silicon and Intel), with session-manager-plugin bundled.
+          - `ssmt_*`: the command line tool. The Linux and Windows builds need [session-manager-plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) on `PATH`.
+          - `SHA256SUMS`: checksums of all files.
+
+          The app is not notarized yet, so macOS blocks it on first launch: open System Settings › Privacy & Security and click Open Anyway, or run `xattr -dr com.apple.quarantine "/Applications/SSM Tunnel.app"`.
+          EOF
+      - name: Checksums
+        run: cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: gh release create "$VERSION" dist/* --verify-tag --title "$VERSION" --notes-file notes.md

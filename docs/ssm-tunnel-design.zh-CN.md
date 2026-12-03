@@ -1393,7 +1393,7 @@ net localgroup Administrators devadmin /add
 | GUI 工具能否跟随 `Include` | 阶段 2 | Termius、Royal TSX 等号称支持从 `~/.ssh/config` 导入主机，要实测它们会不会读 `Include` 引入的片段（见 4.10、9.4） |
 | `HashKnownHosts` 的实际分布 | 阶段 1 | 确认常见 Linux 发行版和 macOS 的默认值（本机实测 macOS 是 `no`），以及用户已有哈希条目时的提示文案 |
 | plugin 版本兼容范围 | 阶段 1 | 1.2.835.0 上已验证 6 个位置参数的格式。要确认更低和更高版本是否一致，并定下自检时的最低版本 |
-| 再分发 session-manager-plugin 二进制 | **阻塞公开发布** | app 随包附带 AWS 编译好的 plugin。它的 LICENSE 是 Apache-2.0，但 NOTICE 写明这个二进制"constitutes AWS Content as defined in the AWS Customer Agreement"，按该协议授权。**已决定：暂时维持随包附带，在发布正式构建之前，先向 AWS（或法务）确认协议是否允许在 app 里再分发它。** 如果不允许，备选方案是用 Apache-2.0 的源码（aws/session-manager-plugin）自己编译，或者不再随包附带、改为要求本机安装 |
+| ~~再分发 session-manager-plugin 二进制~~ | **已确认（2026-12-03）** | app 随包附带 AWS 编译好的 plugin。它的 LICENSE 是 Apache-2.0，但 NOTICE 写明这个二进制"constitutes AWS Content as defined in the AWS Customer Agreement"，按该协议授权。已确认可以在 app 里再分发，所以正式构建会附带它：只附带 `tools/fetch-plugin.sh` 校验过哈希和 Amazon 签名的固定版本，并附上它的 LICENSE、NOTICE 和 THIRD-PARTY 文件。Linux 和 Windows 的 CLI 压缩包不附带，使用 `PATH` 里的那一个。推送版本 tag 时由 `.github/workflows/release.yml` 构建发布 |
 
 ## 11. 推进顺序
 
