@@ -42,22 +42,10 @@ func HostKeyTargets(ctx context.Context, env *Env, cfg *config.Config, scope Hos
 			add(t.Target)
 		}
 	case ScopeStale:
-		skipped = map[string]msg.M{}
-		for _, p := range cfg.Profiles {
-			if len(p.Tunnels) == 0 {
-				continue
-			}
-			res, err := Scan(ctx, env, cfg, p.Name, ScanOptions{})
-			if err != nil {
-				skipped[p.Name] = msg.From(err)
-				continue
-			}
-			for r, e := range res.Failed {
-				skipped[p.Name+" · "+r] = msg.New(msg.KeyError, "error", e)
-			}
-			for _, t := range res.Plan.Gone {
-				add(t.Target)
-			}
+		var gone []*config.Tunnel
+		gone, skipped = GoneTunnels(ctx, env, cfg)
+		for _, t := range gone {
+			add(t.Target)
 		}
 	default:
 		return nil, nil, &UsageError{fmt.Errorf("unknown scope %q", scope)}

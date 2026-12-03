@@ -13,6 +13,7 @@
 "button.connect_anyway" = "Connect Anyway";
 "button.start_and_connect" = "Start and Connect";
 "button.stop_instance" = "Stop Instance";
+"button.remove" = "Remove";
 "button.copy" = "Copy";
 "button.delete" = "Delete";
 "button.refresh" = "Refresh";
@@ -83,6 +84,9 @@
 "stop.confirm.body" = "This stops EC2 instance {instance} ({profile} · {region}) with ec2:StopInstances. Data on instance store volumes is lost; EBS volumes are kept.";
 "stop.confirm.shared" = "Tunnels on this instance: {names}";
 "stop.confirm.running" = "These tunnels will be disconnected: {names}";
+"remove.confirm" = "Remove {count} tunnels from the config?";
+"remove.confirm.one" = "Remove {name} from the config?";
+"remove.confirm.body" = "{names}\n\nTheir local ports and SSH aliases go away, so connections saved in your tools stop working. Host keys of instances no other tunnel uses are removed from known_hosts as well.";
 
 "tunnel.connect" = "Connect";
 "tunnel.disconnect" = "Disconnect";
@@ -93,17 +97,19 @@
 "tunnel.tip_option_disconnect" = "Hold ⌥ to disconnect directly";
 "tunnel.tip_mapping" = "{local} → instance port {remote}";
 "tunnel.old_agent" = "SSM Agent older than 3.0.222: one connection at a time";
-"tunnel.gone_tip" = "You can delete this tunnel from the config";
+"tunnel.gone_tip" = "Use Remove from Config… to delete this tunnel, or Refresh Instances to review all of them";
 "tunnel.details" = "Details…";
 "tunnel.connection_info" = "Connection Info";
 "tunnel.copy_rdp_password" = "Copy RDP Password";
 "tunnel.delete_rdp_accounts" = "Delete ssmt-* Accounts on the Instance…";
 "tunnel.stop_instance" = "Stop Instance…";
+"tunnel.remove_from_config" = "Remove from Config…";
 
 "alert.copy_failed" = "Copy failed";
 "alert.copied" = "Copied";
 "alert.connect_failed" = "Connect failed";
 "alert.stop_failed" = "Could not stop the instance";
+"alert.remove_failed" = "Could not remove the tunnels";
 "alert.sign_in_failed" = "Sign-in to {profile} failed";
 "alert.write_failed" = "Couldn't write the config";
 "alert.needs_sign_in" = "{profile} needs to sign in first";
@@ -203,6 +209,9 @@
 "scan.scan_all" = "Scan All Regions";
 "scan.add" = "Add {count} Instances";
 "scan.add.one" = "Add 1 Instance";
+"scan.remove" = "Remove {count}";
+"scan.apply_both" = "Add {add} · Remove {remove}";
+"scan.gone.header" = "{count} tunnels in the config point at instances that no longer exist. Select the ones to remove from the config:";
 "scan.failed" = "Scan failed";
 "scan.progress.auth" = "Verifying credentials…";
 "scan.progress.regions" = "Listing the account's enabled regions…";

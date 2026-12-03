@@ -46,6 +46,7 @@
 | `discovery.scan` | `{profile, allRegions?}` | `ScanView` | 只读；结果暂存在 core 里。配置里没写 `regions` 时扫描所有已启用的 region；`allRegions` 为 true 时写了也扫全部。凭证无效时返回 `-32004`，界面提示先登录 |
 | `discovery.apply` | `{scanId, instanceIds: [...]}` | `{written}` | 只追加勾选的新实例，并把这个 profile 下有隧道的 region 记进它的 `regions`；扫描结果过期时报错 |
 | `tunnel.connect` | `{id, force?, startInstance?, noIdleTimeout?}` | `{}` | 立即返回，进度通过事件推送。`force` 用于"仍然尝试连接"。`startInstance` 表示实例已停止时先启动它（`ec2:StartInstances`）：**只在用户确认"启动并连接"之后**才能带上 |
+| `tunnel.remove` | `{ids: [...]}` | `{removed: [名称], hostKeys}` | 从配置中移除这些隧道，并删掉不再被任何隧道使用的实例的 known_hosts 记录（4.3）。**只在用户确认之后**才能调用；正在运行的隧道会先被断开 |
 | `instance.stop` | `{id}` | `{}` | 先断开本 core 在这台实例上的隧道，再停止隧道所在的实例（`ec2:StopInstances`）。**只在用户确认之后**才能调用。EC2 接受停止请求后即返回，之后的状态通过快照推送 |
 | `tunnel.disconnect` | `{id}` | `{}` | 等收尾完成才返回（最多约 40 秒） |
 | `tunnel.disconnectAll` | `{}` | `{}` | |
@@ -149,7 +150,8 @@
  "candidates":[{"instanceId":"i-…","region":"ap-northeast-1","label":"docker test","platform":"Ubuntu 24.04",
                 "name":"docker-test","remotePort":22,"osUser":"ubuntu","localPort":23001,"writable":true,
                 "notes":[{"key":"scan.note.old_agent","args":{"version":"3.0.222.0"}}]}],   // notes：可选的 Msg 列表
- "gone":["<隧道标识>"]}
+ "gone":["<隧道标识>"],                       // 实例在扫描过的 region 里已不存在的隧道
+ "goneTunnels":[{"id":"<隧道标识>","name":"old-box","target":"i-…","region":"ap-northeast-1","localPort":23003}]}  // 同上，供界面提供移除
 ```
 
 `Info` 的字段见 `internal/connectinfo`：每一项是 `{key, value, note?}`（界面用 `info.<key>` 作标签，`note` 是 `Msg`），另有可选的 `remark`（`Msg`）和 `warnings`（`[Msg]`）。`rdpProvision: true` 表示这条 RDP 隧道开启了 `rdp.provision_account`（只有这时界面才提供删除 `ssmt-*` 账号）。这类隧道在知道用户名后会带 `rdp_user` 项：已下发的账号，或者连接前按已登录身份推导出的账号。

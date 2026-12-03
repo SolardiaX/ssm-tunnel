@@ -161,6 +161,17 @@ struct ScanView: Decodable {
     var failed: [String: Msg]?
     var candidates: [Candidate]?
     var gone: [String]?
+    /// The same tunnels with what the window shows; the window offers to remove them (4.3).
+    var goneTunnels: [GoneTunnel]?
+}
+
+/// A tunnel whose instance no longer exists, from a scan.
+struct GoneTunnel: Decodable, Identifiable {
+    var id: String
+    var name: String
+    var target: String
+    var region: String
+    var localPort: Int
 }
 
 struct Candidate: Decodable, Identifiable {
@@ -237,4 +248,10 @@ struct InstanceDetail: Decodable {
     var launchTime: String?
     var iamInstanceProfile: String?
     var lastPing: String?
+}
+
+/// tunnel.remove: the removed tunnels and how many known_hosts entries went with them.
+struct RemoveResult: Decodable {
+    var removed: [String]
+    var hostKeys: Int
 }

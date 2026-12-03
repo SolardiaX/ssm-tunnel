@@ -261,6 +261,20 @@ func registerMethods(conn *rpc.Conn, m *core.Manager) {
 		m.Disconnect("", in.ID)
 		return none{}, nil
 	})
+	handle("tunnel.remove", func(_ context.Context, p json.RawMessage) (any, error) {
+		var in struct {
+			IDs []string `json:"ids"`
+		}
+		if err := rpc.Decode(p, &in); err != nil {
+			return nil, err
+		}
+		// The UI confirmed (4.3); only tunnel IDs from the config are accepted (5.4).
+		res, err := m.RemoveTunnels(in.IDs)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"removed": res.Removed, "hostKeys": res.HostKeys}, nil
+	})
 	handle("instance.stop", func(_ context.Context, p json.RawMessage) (any, error) {
 		var in byID
 		if err := rpc.Decode(p, &in); err != nil {

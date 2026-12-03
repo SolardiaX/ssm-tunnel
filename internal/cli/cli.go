@@ -112,6 +112,7 @@ Commands (see design doc 5.5):
   hostkey forget <name>|--all|--stale    remove host key entries from known_hosts
   rdp forget <name> [--yes]              delete the ssmt-* accounts the app created on the instance
   config path|reload|check               config file operations
+  config prune [--yes]                   remove tunnels whose instance no longer exists
   doctor                                 startup self-check
   version [--json]                       print the version (also --version)
   serve --stdio                          JSON-RPC service for the UI`)

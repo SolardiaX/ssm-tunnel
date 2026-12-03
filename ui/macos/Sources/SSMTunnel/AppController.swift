@@ -555,10 +555,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if t.instance?.gone != true {
             sub.addItem(ActionItem(L("tunnel.connect")) { [weak self] in self?.connectAsking(t) })
         } else {
-            // The instance is gone: keep it in the config and let the user decide whether to delete it (4.3).
+            // The instance is gone: keep it in the config and let the user decide whether to remove it (4.3).
             let gone = ActionItem(L("state.instance_gone"), nil)
             gone.toolTip = L("tunnel.gone_tip")
             sub.addItem(gone)
+            sub.addItem(ActionItem(L("tunnel.remove_from_config")) { [weak self] in
+                guard let self, self.confirmRemove([t.name]) else { return }
+                self.removeTunnels([t.id])
+            })
         }
         sub.addItem(infoMenuItem(t))
         sub.addItem(ActionItem(L("tunnel.details")) { [weak self] in self?.details(t) })
@@ -799,10 +803,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Refresh Instances: open the window right away with progress (the core pushes scan.progress), then show results (4.3).
     private func scan(_ profile: String, allRegions: Bool = false, window: ScanWindowController? = nil) {
-        let wc = window ?? ScanWindowController(profile: profile, onApply: { [weak self] v, ids in
-            self?.core.call("discovery.apply", ["scanId": v.scanId, "instanceIds": ids], as: [String: Int].self) { r in
+        let wc = window ?? ScanWindowController(profile: profile, onApply: { [weak self] v, ids, removeIDs in
+            guard let self else { return }
+            // Removing is confirmed on its own (it is destructive); declining it still adds the selected instances.
+            let gone = (v.goneTunnels ?? []).filter { removeIDs.contains($0.id) }
+            let doRemove = !gone.isEmpty && self.confirmRemove(gone.map(\.name))
+            let thenRemove = { [weak self] in
+                if doRemove { self?.removeTunnels(gone.map(\.id)) } else { self?.refresh() }
+            }
+            guard !ids.isEmpty else { thenRemove(); return }
+            // Add first: the scan's plan (names, ports) was computed against the config as it was.
+            self.core.call("discovery.apply", ["scanId": v.scanId, "instanceIds": ids], as: [String: Int].self) { r in
                 if case .failure(let e) = r { UI.inform(L("alert.write_failed"), e.userMessage, style: .warning) }
-                self?.refresh()
+                thenRemove()
             }
         }, onScanAll: { [weak self] in
             guard let self, let wc = self.scanWindow else { return }
@@ -935,6 +948,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 case .failure(let e): UI.inform(L("hostkey.clean_failed"), e.userMessage, style: .warning)
                 }
             }
+        }
+    }
+
+    /// Removing tunnels from the config is confirmed every time, naming them; their host keys go too (4.3, 4.6).
+    private func confirmRemove(_ names: [String]) -> Bool {
+        let title = names.count == 1 ? L("remove.confirm.one", ["name": names[0]]) : L("remove.confirm", ["count": names.count])
+        return UI.confirm(title, L("remove.confirm.body", ["names": names.joined(separator: ", ")]), ok: L("button.remove"))
+    }
+
+    private func removeTunnels(_ ids: [String]) {
+        core.call("tunnel.remove", ["ids": ids], as: RemoveResult.self) { [weak self] r in
+            if case .failure(let e) = r { UI.inform(L("alert.remove_failed"), e.userMessage, style: .warning) }
+            self?.refresh()
         }
     }
 

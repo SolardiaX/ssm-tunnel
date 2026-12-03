@@ -25,7 +25,7 @@ type Instance struct {
 	Region string
 	// Name is the EC2 Name tag, for display only; never used to build commands or match instances.
 	Name  string
-	State string // running or stopped
+	State string // pending, running, stopping or stopped
 
 	Registered   bool   // whether registered with SSM
 	PingStatus   string // Online, ConnectionLost, etc.; a cached value, not a guarantee (4.5)
@@ -89,7 +89,7 @@ type Clients struct {
 	Images ec2.DescribeImagesAPIClient
 }
 
-// ScanRegion lists running and stopped instances in a region and fills in SSM registration info.
+// ScanRegion lists the instances that exist (not terminated or shutting down) in a region and fills in SSM registration info.
 // The caller must create Clients with this region set explicitly (a pitfall hit in testing, section 6).
 func ScanRegion(ctx context.Context, c Clients, region string) ([]Instance, error) {
 	ctx, cancel := context.WithTimeout(ctx, ScanTimeout)
@@ -97,8 +97,9 @@ func ScanRegion(ctx context.Context, c Clients, region string) ([]Instance, erro
 
 	byID := map[string]*Instance{}
 	pager := ec2.NewDescribeInstancesPaginator(c.EC2, &ec2.DescribeInstancesInput{
-		// Filter out terminated and shutting-down, otherwise destroyed instances show up in the list (4.3).
-		Filters: []ec2types.Filter{{Name: aws.String("instance-state-name"), Values: []string{"running", "stopped"}}},
+		// Filter out terminated and shutting-down, otherwise destroyed instances show up in the list (4.3). Keep
+		// pending and stopping: leaving them out would report their tunnels as gone, and gone tunnels can be removed.
+		Filters: []ec2types.Filter{{Name: aws.String("instance-state-name"), Values: []string{"pending", "running", "stopping", "stopped"}}},
 	})
 	for pager.HasMorePages() {
 		page, err := pager.NextPage(ctx)

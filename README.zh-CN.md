@@ -239,6 +239,7 @@ ssmt key show|rotate                          app 管理的 SSH 密钥
 ssmt hostkey forget <name>|--all|--stale      清除 known_hosts 里的主机密钥记录
 ssmt rdp forget <name>                        删除 app 在实例上创建的 ssmt-* 账号
 ssmt config path|check|reload                 配置文件
+ssmt config prune [--yes]                     移除实例已不存在的隧道
 ssmt doctor                                   只读的自检
 ssmt version [--json]                         版本、commit 和协议版本（也可以用 --version）
 ssmt serve --stdio                            app 使用的 JSON-RPC 服务

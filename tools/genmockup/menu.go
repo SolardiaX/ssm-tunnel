@@ -481,7 +481,7 @@ func (p *page) tunnelMenu(t *tunnel, hlInfo bool) []item {
 	default:
 		it := mi(p.L("state.instance_gone"))
 		it.disabled, it.tip = true, p.L("tunnel.gone_tip")
-		out = []item{it}
+		out = []item{it, mi(p.L("tunnel.remove_from_config"))}
 	}
 	info := mi(p.L("tunnel.connection_info"))
 	info.submenu, info.hl, info.sid = true, hlInfo, "info"
@@ -494,6 +494,9 @@ func (p *page) tunnelMenu(t *tunnel, hlInfo bool) []item {
 		if !t.noProvision { // only where the app manages accounts (rdpProvision)
 			out = append(out, mi(p.L("tunnel.delete_rdp_accounts")))
 		}
+	}
+	if t.instance != nil && t.instance.state == "running" { // as in the app: only while EC2 says running
+		out = append(out, sep, mi(p.L("tunnel.stop_instance")))
 	}
 	return out
 }

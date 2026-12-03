@@ -712,6 +712,17 @@ type ScanView struct {
 	Failed     map[string]msg.M `json:"failed,omitempty"`
 	Candidates []CandidateView  `json:"candidates"`
 	Gone       []string         `json:"gone,omitempty"` // IDs of tunnels whose instance no longer exists
+	// GoneTunnels describes the same tunnels for the window, which offers to remove them (4.3).
+	GoneTunnels []GoneView `json:"goneTunnels,omitempty"`
+}
+
+// GoneView is a tunnel whose instance no longer exists, as listed in the scan window.
+type GoneView struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Target    string `json:"target"`
+	Region    string `json:"region"`
+	LocalPort int    `json:"localPort"`
 }
 
 // CandidateView is one row in the scan confirmation dialog. The Name tag is for display only and always shown with the instance ID (4.3).
@@ -777,6 +788,7 @@ func (m *Manager) Scan(ctx context.Context, profile string, opts ScanOptions) (*
 	}
 	for _, t := range res.Plan.Gone {
 		v.Gone = append(v.Gone, t.ID().String())
+		v.GoneTunnels = append(v.GoneTunnels, GoneView{ID: t.ID().String(), Name: t.Name, Target: t.Target, Region: t.Region, LocalPort: t.LocalPort})
 	}
 	return v, nil
 }
@@ -1058,4 +1070,43 @@ func (m *Manager) StopInstance(id string) error {
 		m.refreshInstances(ctx, t.Profile)
 	}()
 	return nil
+}
+
+// RemoveTunnels removes tunnels from the config ("Remove from Config…" in the menu and the scan window, 4.3). The UI
+// confirms first. Only IDs of tunnels in the config are accepted (5.4); running ones are disconnected first.
+func (m *Manager) RemoveTunnels(ids []string) (*RemoveResult, error) {
+	var ts []*config.Tunnel
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		_, t, err := m.tunnelByID(id)
+		if err != nil {
+			return nil, err
+		}
+		ts = append(ts, t)
+	}
+	if len(ts) == 0 {
+		return &RemoveResult{}, nil
+	}
+	for _, t := range ts {
+		m.Disconnect(t.Name, t.ID().String())
+	}
+	out, newCfg, res, err := RemoveTunnels(m.env, m.cfgPath, ts, m.configOptions())
+	if err != nil {
+		return nil, err
+	}
+	m.watcher.NoteWritten(out, newCfg) // our own write: hot reload does not notify (4.8)
+	m.mu.Lock()
+	m.cfg, m.cfgErr = newCfg, nil
+	for _, t := range ts {
+		delete(m.status, t.ID().String())
+		delete(m.instances, t.ID().String())
+	}
+	m.mu.Unlock()
+	RegenSSHConfig(newCfg, m.hooks)
+	m.emitAll()
+	return res, nil
 }

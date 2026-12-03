@@ -119,7 +119,7 @@ func printPlan(p *discovery.Plan, scanned []string) {
 		}
 	}
 	for _, t := range p.Gone {
-		fmt.Printf("  - %-14s %s  instance no longer exists (kept in the config; delete it manually if needed)\n", t.Name, t.Target)
+		fmt.Printf("  - %-14s %s  instance no longer exists (kept in the config; ssmt config prune removes it)\n", t.Name, t.Target)
 	}
 }
 

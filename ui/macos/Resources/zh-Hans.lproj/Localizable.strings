@@ -13,6 +13,7 @@
 "button.connect_anyway" = "仍然连接";
 "button.start_and_connect" = "启动并连接";
 "button.stop_instance" = "停止实例";
+"button.remove" = "移除";
 "button.copy" = "复制";
 "button.delete" = "删除";
 "button.refresh" = "刷新";
@@ -83,6 +84,9 @@
 "stop.confirm.body" = "这会用 ec2:StopInstances 停止 EC2 实例 {instance}（{profile} · {region}）。实例存储卷上的数据会丢失，EBS 卷会保留。";
 "stop.confirm.shared" = "这台实例上的隧道：{names}";
 "stop.confirm.running" = "以下隧道会被断开：{names}";
+"remove.confirm" = "要从配置中移除 {count} 条隧道吗？";
+"remove.confirm.one" = "要从配置中移除 {name} 吗？";
+"remove.confirm.body" = "{names}\n\n它们的本地端口和 SSH 别名会随之消失，工具里保存的连接将无法使用。不再被其他隧道使用的实例，其主机密钥也会从 known_hosts 中删除。";
 
 "tunnel.connect" = "连接";
 "tunnel.disconnect" = "断开";
@@ -93,17 +97,19 @@
 "tunnel.tip_option_disconnect" = "按住 ⌥ 可以直接断开";
 "tunnel.tip_mapping" = "{local} → 实例端口 {remote}";
 "tunnel.old_agent" = "SSM Agent 低于 3.0.222，同时只支持一条连接";
-"tunnel.gone_tip" = "可以在配置里删掉这条隧道";
+"tunnel.gone_tip" = "用\"从配置中移除…\"删除这条隧道，或者在\"刷新实例列表\"里统一处理";
 "tunnel.details" = "详情…";
 "tunnel.connection_info" = "连接信息";
 "tunnel.copy_rdp_password" = "复制 RDP 密码";
 "tunnel.delete_rdp_accounts" = "删除实例上的 ssmt-* 账号…";
 "tunnel.stop_instance" = "停止实例…";
+"tunnel.remove_from_config" = "从配置中移除…";
 
 "alert.copy_failed" = "复制失败";
 "alert.copied" = "已复制";
 "alert.connect_failed" = "连接失败";
 "alert.stop_failed" = "无法停止实例";
+"alert.remove_failed" = "无法移除隧道";
 "alert.sign_in_failed" = "{profile} 登录失败";
 "alert.write_failed" = "写入失败";
 "alert.needs_sign_in" = "{profile} 需要先登录";
@@ -203,6 +209,9 @@
 "scan.scan_all" = "扫描全部 region";
 "scan.add" = "写入 {count} 台实例";
 "scan.add.one" = "写入 1 台实例";
+"scan.remove" = "移除 {count} 条";
+"scan.apply_both" = "写入 {add} 台 · 移除 {remove} 条";
+"scan.gone.header" = "配置里有 {count} 条隧道指向已不存在的实例，勾选要从配置中移除的：";
 "scan.failed" = "扫描失败";
 "scan.progress.auth" = "正在验证凭证…";
 "scan.progress.regions" = "正在列出账号里已启用的 region…";

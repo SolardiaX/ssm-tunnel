@@ -9,8 +9,11 @@ import (
 )
 
 func cmdConfig(args []string) (int, error) {
+	if len(args) >= 1 && args[0] == "prune" {
+		return cmdConfigPrune(args[1:])
+	}
 	if len(args) != 1 {
-		return ExitUsage, errors.New("usage: ssmt config path|check|reload")
+		return ExitUsage, errors.New("usage: ssmt config path|check|reload|prune [--yes]")
 	}
 	path, err := paths.ConfigFile()
 	if err != nil {

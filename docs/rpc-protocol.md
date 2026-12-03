@@ -46,6 +46,7 @@ If the protocol versions differ, `-32002` is returned and the UI should suggest 
 | `discovery.scan` | `{profile, allRegions?}` | `ScanView` | Read-only; results are held in the core. When the config has no `regions`, scans every enabled region; when `allRegions` is true, scans all even if `regions` is set. Returns `-32004` when credentials are invalid, and the UI prompts the user to sign in first |
 | `discovery.apply` | `{scanId, instanceIds: [...]}` | `{written}` | Appends only the selected new instances, and records the regions that have tunnels under this profile into its `regions`; errors if the scan result has expired |
 | `tunnel.connect` | `{id, force?, startInstance?, noIdleTimeout?}` | `{}` | Returns immediately; progress is pushed via events. `force` is for "Connect Anyway". `startInstance` starts the instance first if it is stopped (`ec2:StartInstances`): send it **only after the user confirmed** "Start and Connect" |
+| `tunnel.remove` | `{ids: [...]}` | `{removed: [names], hostKeys}` | Removes the tunnels from the config, and the known_hosts entries of instances no remaining tunnel uses (4.3). Send it **only after the user confirmed**; running tunnels are disconnected first |
 | `instance.stop` | `{id}` | `{}` | Stops the instance behind the tunnel (`ec2:StopInstances`) after disconnecting this core's tunnels on it. Send it **only after the user confirmed**. Returns once EC2 accepted the stop; the status follows in snapshots |
 | `tunnel.disconnect` | `{id}` | `{}` | Returns only after wind-down completes (up to about 40 seconds) |
 | `tunnel.disconnectAll` | `{}` | `{}` | |
@@ -149,7 +150,8 @@ Requests (core → UI, reply required):
  "candidates":[{"instanceId":"i-…","region":"ap-northeast-1","label":"docker test","platform":"Ubuntu 24.04",
                 "name":"docker-test","remotePort":22,"osUser":"ubuntu","localPort":23001,"writable":true,
                 "notes":[{"key":"scan.note.old_agent","args":{"version":"3.0.222.0"}}]}],   // notes: optional Msg list
- "gone":["<tunnel id>"]}
+ "gone":["<tunnel id>"],                      // tunnels whose instance no longer exists in a scanned region
+ "goneTunnels":[{"id":"<tunnel id>","name":"old-box","target":"i-…","region":"ap-northeast-1","localPort":23003}]}  // the same, for the window to offer removal
 ```
 
 For the fields of `Info`, see `internal/connectinfo`: each item is `{key, value, note?}` (the UI labels it as `info.<key>`; `note` is a `Msg`), plus an optional `remark` (`Msg`) and `warnings` (`[Msg]`). `rdpProvision: true` marks RDP tunnels with `rdp.provision_account` (the UI offers deleting the `ssmt-*` accounts only then). For those, an `rdp_user` item is present once the user is known: the provisioned account, or one derived from the signed-in identity before connecting.

@@ -6,11 +6,13 @@ import SwiftUI
 struct ScanView_: View {
     let scan: ScanView
     @State var selected: Set<String>
-    let onApply: (Set<String>) -> Void
+    /// Tunnels to remove: never preselected, removing is an explicit choice (4.3).
+    @State var remove: Set<String> = []
+    let onApply: (Set<String>, Set<String>) -> Void
     let onCancel: () -> Void
     let onScanAll: () -> Void
 
-    init(scan: ScanView, onApply: @escaping (Set<String>) -> Void, onCancel: @escaping () -> Void, onScanAll: @escaping () -> Void) {
+    init(scan: ScanView, onApply: @escaping (Set<String>, Set<String>) -> Void, onCancel: @escaping () -> Void, onScanAll: @escaping () -> Void) {
         self.scan = scan
         self.onApply = onApply
         self.onCancel = onCancel
@@ -62,6 +64,17 @@ struct ScanView_: View {
             .frame(minHeight: 220)
             let notes = candidates.flatMap { c in c.writable ? (c.notes ?? []).map { (c.name ?? c.instanceId) + L("detail.separator") + $0.full } : [] }
             ForEach(notes, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
+            if let gone = scan.goneTunnels, !gone.isEmpty {
+                Divider()
+                Text(L("scan.gone.header", ["count": gone.count])).font(.callout)
+                ForEach(gone) { g in
+                    Toggle(isOn: Binding(
+                        get: { remove.contains(g.id) },
+                        set: { on in if on { remove.insert(g.id) } else { remove.remove(g.id) } })) {
+                        Text("\(g.name)  ").bold() + Text("\(g.target) · \(g.region) · :\(g.localPort)").font(.system(.body, design: .monospaced))
+                    }
+                }
+            }
             Text(L("scan.account_level"))
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
@@ -71,12 +84,18 @@ struct ScanView_: View {
                 }
                 Spacer()
                 Button(L("button.cancel"), action: onCancel).keyboardShortcut(.cancelAction)
-                Button(L(selected.count == 1 ? "scan.add.one" : "scan.add", ["count": selected.count])) { onApply(selected) }
-                    .keyboardShortcut(.defaultAction).disabled(selected.isEmpty)
+                Button(applyLabel) { onApply(selected, remove) }
+                    .keyboardShortcut(.defaultAction).disabled(selected.isEmpty && remove.isEmpty)
             }
         }
         .padding(20)
         .frame(minWidth: 940, minHeight: 400)
+    }
+
+    var applyLabel: String {
+        if remove.isEmpty { return L(selected.count == 1 ? "scan.add.one" : "scan.add", ["count": selected.count]) }
+        if selected.isEmpty { return L("scan.remove", ["count": remove.count]) }
+        return L("scan.apply_both", ["add": selected.count, "remove": remove.count])
     }
 
     func statusText(_ c: Candidate) -> String {
@@ -126,7 +145,7 @@ final class ScanModel: ObservableObject {
 
 struct ScanWindowView: View {
     @ObservedObject var model: ScanModel
-    let onApply: (ScanView, Set<String>) -> Void
+    let onApply: (ScanView, Set<String>, Set<String>) -> Void
     let onCancel: () -> Void
     let onScanAll: () -> Void
     @ObservedObject private var lang = LanguageObserver.shared
@@ -150,7 +169,7 @@ struct ScanWindowView: View {
             .padding(40)
             .frame(minWidth: 940, minHeight: 400)
         case .done(let scan):
-            ScanView_(scan: scan, onApply: { onApply(scan, $0) }, onCancel: onCancel, onScanAll: onScanAll)
+            ScanView_(scan: scan, onApply: { onApply(scan, $0, $1) }, onCancel: onCancel, onScanAll: onScanAll)
                 .id(scan.scanId) // recompute the default selection for a new result
         }
     }
@@ -161,7 +180,7 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate {
     /// The window was closed (canceled): results that arrive later are dropped.
     private(set) var closed = false
 
-    init(profile: String, onApply: @escaping (ScanView, [String]) -> Void, onScanAll: @escaping () -> Void) {
+    init(profile: String, onApply: @escaping (ScanView, [String], [String]) -> Void, onScanAll: @escaping () -> Void) {
         model = ScanModel(profile: profile)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 980, height: 480),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -173,7 +192,7 @@ final class ScanWindowController: NSWindowController, NSWindowDelegate {
             window?.title = L("scan.title", ["profile": profile])
         }
         let view = ScanWindowView(model: model,
-                                  onApply: { [weak self] scan, sel in onApply(scan, Array(sel)); self?.close() },
+                                  onApply: { [weak self] scan, sel, rm in self?.close(); onApply(scan, Array(sel), Array(rm)) },
                                   onCancel: { [weak self] in self?.close() },
                                   onScanAll: { [weak self] in
                                       self?.model.phase = .scanning("scan.progress.regions", [:])
