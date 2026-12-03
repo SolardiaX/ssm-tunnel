@@ -1,3 +1,9 @@
+## v0.5.3 (2026-12-03)
+
+### Fix
+
+- make tests pass on Windows and find aws.exe there
+
 ## v0.5.2 (2026-12-02)
 
 ### Fix
