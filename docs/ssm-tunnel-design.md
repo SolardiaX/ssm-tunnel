@@ -2,20 +2,6 @@ English | [简体中文](ssm-tunnel-design.zh-CN.md)
 
 # SSM Tunnel Design Document
 
-> Status: Draft v6.7 · Date: 2026-12-02
-> Changes in v6.7: operation hints under the menu bar icon answer what the user just did, and replace the system notification for a connect the user just started; background events stay system notifications, with hints as the fallback when notifications are unavailable, on every platform (4.4).
-> Changes in v6.6: tunnels whose instance no longer exists can be removed explicitly, from the menu, the scan window or `ssmt config prune`, taking their known_hosts entries with them; scans keep `pending` and `stopping` instances so they are never taken for gone (4.3, 4.4, 4.6, 5.5).
-> Changes in v6.5: a failed "Start and Connect" ends with its own reason `start_failed` and a message per cause (no capacity, vCPU quota, KMS key) instead of "agent offline" (4.5); stopped instances can be added from a scan even though SSM has no record of them; the platform comes from EC2 and the login user from the AMI name (`ec2:DescribeImages`, optional) (4.3, Section 6).
-> Changes in v6.4: `ssmt up` is renamed `ssmt connect`; new `ssmt start` / `ssmt stop` and a "Stop Instance…" menu item start and stop the instance behind a tunnel, confirmed every time (`ec2:StopInstances`, optional) (4.4, 4.5, 5.5, Section 6).
-> Changes in v6.3: connecting to a stopped instance offers "Start and Connect" (`ec2:StartInstances`, confirmed every time) and waits for its SSM Agent (4.4, 4.5); missing permissions get their own messages instead of an empty list or a misleading "No access" (4.3, 4.5, Section 6); Section 6 lists which permission each feature needs and what happens without it.
-> Changes in v6.2: when the config has no `regions`, scan every enabled region in the account (requires `ec2:DescribeRegions`), silently skip regions blocked by SCPs, record regions that have instances into `regions` on write, and offer "Scan All Regions" (4.3, Section 6); every usable profile can refresh its instance list, and invalid credentials prompt the user to sign in first (4.4); credentials come only from `~/.aws/` (4.2).
-> Changes in v6.1: instance discovery deduplicates by instance ID across the whole config (4.3); clarified the meaning of `hostkey forget --stale` and added `--all`, with no option to wipe every `i-*` entry (4.6, 5.5); no instance-ID alias when one instance has several SSH tunnels (4.10.2); measured dual-stack bind behavior on macOS and Windows' `SO_EXCLUSIVEADDRUSE` (4.5, Section 10).
-> Changes in v6: added the "core lifetime follows the UI" principle, and on that basis removed two subsystems: the standalone daemon and the local socket; rewrote session management in 4.5 (orphan ownership criteria, session IDs that change, termination reason enum, error classification); added 4.12 sleep/wake and network changes and 4.13 layered probes; filled in half-close semantics for relay forwarding, errno classification for dual-stack bind, and atomicity of the idle check.
-> Changes in v5 (after a review round): `::1` bind failures are handled by cause (`EADDRINUSE` must not fall back); lock granularity split into manager lock / no global lock / shared-state lock, fixing the contradiction between the "single-instance lock" and multiple `ssmt up` processes; documented that `idle_timeout: 0` does not prevent the server-side idle timeout; copied commands now include `HashKnownHosts=no`; forwarding failures set the error state instead of silently closing the connection; ports are bound directly to avoid TOCTOU; `ssmt key forget` renamed to `ssmt hostkey forget`; truncated RDP account names get a collision-avoiding hash; dropped the scheduled credential-expiry reminder.
-> Changes in v4: the plugin-related open items in Section 10 were verified by testing (see 4.5); corrected the IAM policy in Section 6 (checked with the IAM policy simulator and AWS documentation); added the CLI command set and a known_hosts cleanup entry point (using the default `~/.ssh/known_hosts`); listen addresses now cover both IPv4 and IPv6; added details on rollback after connection failure, the idle-timer race, and naming rules for instance discovery.
-> Changes in v3: the architecture became "a single core (Go, also the `ssmt` CLI) + a native UI per platform", with UI and core communicating over a pipe; `session-manager-plugin` is bundled with the app; added client tool support (connection info, SSH config snippet) and the rollout order.
-> Changes in v2: added the user workflow, accounts and credentials, instance discovery, SSH public key push, and config watching; tunnels now listen on local ports in the app itself (relay); technology choice changed to SDK + plugin.
-
 ## 1. Background
 
 - Creating or importing a **static key pair** on EC2 is flagged as high risk by security checks, for four reasons: static private keys have no MFA, key files are easily lost or leaked, they cannot be managed centrally, and there is no audit trail.
@@ -23,7 +9,7 @@ English | [简体中文](ssm-tunnel-design.zh-CN.md)
 - The team is used to traditional SSH tools (Royal TSX, Termius, etc.) and Microsoft Remote Desktop for connecting to EC2, and none of these support SSM natively.
 - Once instances have no key pair, SSH login has to use **EC2 Instance Connect** to push a temporary public key (valid for 60 seconds). Doing this by hand is tedious.
 
-**Goal**: build a local tool that maps SSM port forwarding to fixed ports on `127.0.0.1` and pushes the SSH public key automatically when needed, so existing tools work by connecting to a fixed address. It ships as a CLI (`ssmt`, all platforms) plus tray UIs for macOS and Windows (see Sections 5 and 11).
+**Goal**: build a local tool that maps SSM port forwarding to fixed ports on `127.0.0.1` and pushes the SSH public key automatically when needed, so existing tools work by connecting to a fixed address. It ships as a CLI (`ssmt`, all platforms) plus tray UIs for macOS and Windows (see Section 5).
 
 ## 2. Design Principles
 
@@ -664,7 +650,7 @@ func (t *Tunnel) connClosed() {
 
   **The lock must be taken on a separate sidecar file** (`.../ssmt/state.lock`), **never on the protected file itself**. Because `flock` binds to **the inode, not the path**, and `config.yaml`, `known_hosts`, and the key are exactly the files we ourselves require to be replaced atomically via "write temporary file + rename" — once one is replaced, the old lock stays on the unlinked inode, and a second process gets the lock on the new inode anyway, so **mutual exclusion silently stops working**. The failure is silent — the second process reports no error, and both sides believe they hold the lock. A sidecar lock and "replace protected files by rename" don't conflict; they complement each other. The implementation needs a dedicated test that mutual exclusion still holds after the lock file is replaced or deleted.
 - **`state.json` is not covered by this lock**; it uses **last-write-wins**. `serve` and multiple `ssmt connect` processes all write it (`pids/`, "show only once" flags, `AccessDenied` memory), and concurrent writes may overwrite each other, but it contains nothing that can't be rebuilt — the worst case is a notice shown once more or sequence numbers re-inferred from the config (see 4.1). Every write still goes through "temporary file + rename", so the file itself is never corrupted. Under `pids/` each tunnel has its own file, so there are no conflicts by construction.
-- **Startup self-check**: check that `session-manager-plugin` exists and its version meets the minimum. If there are SSO profiles, also check that `aws` CLI v2 is available (the MVP uses it only for SSO sign-in). If anything is missing, show installation guidance at the top of the menu.
+- **Startup self-check**: check that `session-manager-plugin` exists and its version meets the minimum. The AWS CLI is not needed (SSO sign-in is native, 4.2); only with `SSMT_SSO_LOGIN=aws-cli` is `aws` CLI v2 checked. If anything is missing, show installation guidance at the top of the menu.
 - **Sleep/wake and network changes**: after waking, check each tunnel's plugin process. Processes that have exited are retried as "other abnormal"; for expired credentials, prompt to sign in.
 - **Launch at login (optional)**: `SMAppService` or a LaunchAgent on macOS, the registry Run key on Windows, XDG autostart on Linux.
 - **Every external call needs its own deadline**, all derived from one root ctx. Without per-call deadlines, one hung call (stalled network, corporate identity prompt, paused VPN) **blocks the goroutine that issued it forever**, and that goroutine may be the one running credential refresh, session cleanup, or startup — after which only a restart recovers. Give operations that may be interactive a longer budget (`aws sso login` waits for the user to click in the browser; **without a timeout it hangs forever**), and read-only queries a short one.
@@ -813,7 +799,7 @@ In essence, this redoes EC2's scheme of encrypting the Administrator password wi
 - The core clears the clipboard after 60 seconds, and before clearing it **first checks that the clipboard still holds that password**; otherwise it leaves it alone — so it doesn't wipe something else the user copied in the meantime.
 - When the tunnel disconnects, the core immediately clears the password from memory, the placeholder in the menu disappears, and no history is kept.
 - **The core must use the native system clipboard API** (`NSPasteboard` on macOS, `SetClipboardData` on Windows), not external commands like `pbcopy`, otherwise it violates rule 8 in Section 7.
-- **The Linux CLI stage doesn't use the clipboard**: `ssmt connect` prints the password directly to the terminal. Taking clipboard ownership without a GUI requires connecting to X11/Wayland and running an event loop, which isn't worth the extra dependency.
+- **On Linux the CLI doesn't use the clipboard**: `ssmt connect` prints the password directly to the terminal. Taking clipboard ownership without a GUI requires connecting to X11/Wayland and running an event loop, which isn't worth the extra dependency.
 
 The **RDP user name** is not a secret; it is passed over RPC as usual and shown directly.
 
@@ -891,7 +877,7 @@ An SSM tunnel has two layers:
 | Option | Approach | Conclusion |
 |---|---|---|
 | ① CLI + plugin | Start an `aws ssm start-session` child process | Not adopted. Depends on two external programs, and errors can only be parsed from stderr |
-| ② SDK + plugin + relay | The SDK handles the control plane, the plugin is started directly, and the app listens on the local port itself | **Adopted for the MVP.** AWS is responsible for protocol compatibility, the security review scope is small, and the relay solves idle detection and the timing of public key pushes |
+| ② SDK + plugin + relay | The SDK handles the control plane, the plugin is started directly, and the app listens on the local port itself | **Adopted.** AWS is responsible for protocol compatibility, the security review scope is small, and the relay solves idle detection and the timing of public key pushes |
 | ③ SDK + embedded data channel | Compile the official plugin's data channel code in as a library, or implement the protocol ourselves | Consider later. Benefits: a single binary and no token on the command line; cost: tracking an undocumented protocol long-term |
 
 The one drawback of option ② that can't be eliminated: **the token returned by `StartSession` appears in the plugin's command-line arguments** (see 7.1).
@@ -932,7 +918,7 @@ The one drawback of option ② that can't be eliminated: **the token returned by
 |---|---|---|
 | macOS | Swift, AppKit (`NSStatusItem` + `NSMenu`) + SwiftUI windows | Menus support colored text and SF Symbols; `UNUserNotificationCenter` supports notifications with buttons; `SMAppService` for launch at login; the app is `LSUIElement`, not shown in the Dock |
 | Windows | C#, WPF + tray icon (`NotifyIcon` or H.NotifyIcon) | WinUI 3 has no tray control of its own, hence WPF; Toast notifications support buttons, but an app not packaged as MSIX must register an app identity (AUMID) to post them; without them, hints are the fallback (4.4); launch at login via the registry Run key or an MSIX startup task |
-| Linux | Phase one provides only the `ssmt` CLI | Later, if needed, a simple tray with Go's systray or GTK; notifications through `org.freedesktop.Notifications`, checking the server's `actions` capability, with hints as the fallback (4.4) |
+| Linux | Only the `ssmt` CLI for now | Later, if needed, a simple tray with Go's systray or GTK; notifications through `org.freedesktop.Notifications`, checking the server's `actions` capability, with hints as the fallback (4.4) |
 
 The UI layer is only responsible for: showing menus and windows, turning user actions into RPC calls, and showing the state and notifications the core pushes. **The UI does not read or write config files, does not call AWS, and does not handle any credentials or keys** — it can't even get the RDP password; copying the password is done by having the core write the clipboard itself (see 4.11).
 
@@ -996,7 +982,7 @@ The full protocol (message format, each method's parameters and results, events,
 
 ### 5.5 CLI (`ssmt`)
 
-The core and the CLI are the same binary. Phase one has only the CLI, so this command set is phase one's deliverable interface.
+The core and the CLI are the same binary.
 
 | Command | Purpose |
 |---|---|
@@ -1118,7 +1104,7 @@ The policy below is a ready-to-use template, verified with the IAM policy simula
 | `sts:GetCallerIdentity` | Needs no grant in the policy; any principal can call it |
 | The session-id condition on `TerminateSession` | **Holds for assumed roles.** Note that the session ID (like `<role session name>-<random suffix>`) and `${aws:userid}` (like `AROA…:<role session name>`) are **literally completely different, yet the condition passes**, which shows the value of that implicit tag is the userid — so don't write `session/${aws:userid}-*` to guess the prefix |
 | Whether the restrictions really take effect | Unauthorized documents, `osuser=root`, `ssm:DescribeSessions`, and `ec2:StopInstances` were all `AccessDenied` |
-| Not verified | `AWS-StartNonInteractiveCommand`, used by 4.11 — the account had no Windows instance. Also, the instance restriction used in testing was an **explicit ARN**, not the tag condition below. `ec2:DescribeRegions` was added in v6.2 and `ec2:StartInstances` / `ec2:StopInstances` in v6.3 / v6.4; none has yet been run with a role that has only this policy (they work in testing with Admin credentials) |
+| Not verified | `AWS-StartNonInteractiveCommand`, used by 4.11 — the account had no Windows instance. Also, the instance restriction used in testing was an **explicit ARN**, not the tag condition below. `ec2:DescribeRegions`, `ec2:DescribeImages`, `ec2:StartInstances` and `ec2:StopInstances` were added later and have not yet been run with a role that has only this policy (they work in testing with Admin credentials) |
 
 Testing also turned up a pitfall that matters for the implementation: **every SDK call must pass the region explicitly**; don't rely on `AWS_DEFAULT_REGION` or the profile's default region — the first test failed because of this, with `DescribeInstances` reporting `InvalidInstanceID.NotFound` and `DescribeInstanceInformation` returning empty, the same pitfall hit earlier while investigating `TargetNotConnected`.
 
@@ -1137,7 +1123,7 @@ Some easy mistakes when writing this policy:
 
 If the organization requires custom session documents, a document name per profile can be specified in the config later.
 
-## 7. Security Baseline (Mandatory Even for the MVP)
+## 7. Security Baseline
 
 1. **Listen only on local loopback addresses**: the app listens on `127.0.0.1` and `::1`, and the plugin's random port is also loopback only. No external addresses are ever listened on.
 2. **Store no AWS credentials or passwords.** Config and state files contain only profile names, no tokens; RDP and SSH login credentials are managed by the user's own tools. For the SSH key the app manages itself, see the next item.
@@ -1169,9 +1155,9 @@ If the organization requires custom session documents, a document name per profi
 | Host key verification | Tunnel addresses are all loopback, so `HostKeyAlias` must be used to record by instance ID in `~/.ssh/known_hosts`, otherwise port reuse causes false alarms (see 4.6). The first connection is still a trust prompt, same as ordinary SSH. **GUI tools and RDP clients don't support this mechanism**; they remember host keys or certificates by address, and can only be cleaned up in each tool itself |
 | SSH over SSM doesn't record session content | SSM only sees encrypted SSH data, and CloudTrail records only session start and end. When command-level auditing is needed, use an SSM shell (`aws ssm start-session`), which can record the full session content to S3 or CloudWatch Logs |
 
-## 8. Discussed but Not Implemented for Now
+## 8. Alternatives Considered
 
-| Feature | Why not / what to watch for if done later |
+| Option | Decision and reasons |
 |---|---|
 | On-demand sessions (call `StartSession` only when a connection comes in) | The port would stay listening permanently, which is only safe with process identification and first-connection confirmation. Also, each session takes 1–2 seconds to establish, which hurts RDP reconnects |
 | Standby state (keep the local listener after an idle disconnect and rebuild the session automatically when a connection comes in) | **Decided against.** When a session ends, it ends, consistent with `aws ssm start-session` and `aws sso login`; ports listen only while the user is actively connected. The alternative is to raise `idle_timeout`, or set it to 0 |
@@ -1194,7 +1180,6 @@ If the organization requires custom session documents, a document name per profi
 | Standalone background daemon / system service registration | **Decided against** (see Section 2). This also saves: daemonization (Go can't `fork` cleanly; it can only re-exec + `Setsid`, and the parent must wait for the child's readiness signal before reporting success), service manager restart policies, and **encoding "was it stopped by the user" in the exit code** — under policies like launchd's `KeepAlive{SuccessfulExit: false}`, a user-initiated stop and a SIGTERM from the system are the same signal and can't be told apart, so an extra "stop marker file" is required, otherwise after being killed by the system it **silently stays dead and is never started again** |
 | Cross-platform GUI frameworks (Qt, wxWidgets, Tauri, `fyne.io/systray`, Avalonia, etc.) | **Decided against**; native UIs per platform instead (see 5.2). Qt is LGPLv3, requiring dynamic linking and providing source code, and it conflicts with macOS signing's library validation; the other frameworks each fall short on colored menus, notifications with buttons, or window capabilities. The UI layer is thin, so the cost of writing it separately per platform is acceptable |
 | Team-shared config | If done, the shared file may contain only data, never commands, and must be protected against tampering |
-| Starting stopped instances | This is a write operation; not in the MVP |
 
 ## 9. Appendix
 
@@ -1377,44 +1362,32 @@ So the real value of the policy in Section 6 is: **people using this tool don't 
 
 ## 10. Open Questions and Pending Decisions
 
-"When needed" refers to the phases in Section 11. The two items marked **blocking** need answers before work starts: one decides whether least privilege is sufficient, the other whether to build RDP tunnels.
+Things still to verify or decide. Settled items are struck through and kept for what was found.
 
-| Item | When needed | Description |
+| Item | Status | Description |
 |---|---|---|
-| Rate limits on `SendSSHPublicKey` | Phase 1 | Confirm the actual limits, then tune the 45-second reuse window |
-| Recognizing errors from expired credentials | Phase 1 | Collect the actual error types and messages for SSO, `credential_process` (with the identity behind it expired), and AssumeRole |
-| Default of `idle_session_window` | Phase 1 | Tentatively 60 seconds; adjust based on actual server-side idle timeout behavior |
-| Mapping from `PlatformName` to default login user | Phase 1 | Fill in RHEL, SUSE, Debian, Rocky, and other distributions |
-| Technical validation of each platform's UI | Phase 0 | macOS: `NSMenu` colored text and submenus, notifications with buttons, `LSUIElement`; Windows: WPF tray icon and multi-level menus, Toast notifications with buttons (unpackaged apps must register an AUMID). Build a minimal prototype for each |
+| Rate limits on `SendSSHPublicKey` | Open | Confirm the actual limits, then tune the 45-second reuse window |
+| Recognizing errors from expired credentials | Open | Collect the actual error types and messages for SSO, `credential_process` (with the identity behind it expired), and AssumeRole |
+| Default of `idle_session_window` | Open | Tentatively 60 seconds; adjust based on actual server-side idle timeout behavior |
+| Mapping from `PlatformName` to default login user | Open | Fill in RHEL, SUSE, Debian, Rocky, and other distributions |
+| Technical validation of each platform's UI | Done on macOS; open on Windows | macOS: `NSMenu` colored text and submenus, notifications with buttons, `LSUIElement`; Windows: WPF tray icon and multi-level menus, Toast notifications with buttons (unpackaged apps must register an AUMID). Build a minimal prototype for each |
 | ~~Details of the JSON-RPC protocol~~ | **Done** | See `docs/rpc-protocol.md` (protocol version 1) |
-| Distribution channels | Phase 0 | How the CLI (Homebrew / GitHub Releases) and the app (the organization's software distribution system) are onboarded, and the requirements for signing, notarization, and auto-update |
+| Distribution channels | GitHub Releases done | `.github/workflows/release.yml` publishes the CLI archives and the macOS app on every version tag. Still open: Homebrew, Developer ID signing and notarization of the app, the organization's software distribution system, and auto-update |
 | ~~End-to-end test of the Section 6 policy~~ | **Done** | Passed with a temporary role that had only this policy, no missing actions (see "Confirmed by testing" in Section 6). `AWS-StartNonInteractiveCommand`, used by 4.11, is not yet verified — the account had no Windows instance |
-| Actual behavior of the `::1` listener | Phase 1 | The plugin listening only on IPv4 is confirmed (see 4.5). Still need to confirm how each client (Termius, Windows App, WinSCP) behaves with the app's dual-stack listening |
-| PowerShell compatibility of 4.11 | Phase 1 | Windows PowerShell 5.1 (.NET Framework) has no `ImportSubjectPublicKeyInfo`; importing an RSA public key requires `RSACryptoServiceProvider.FromXmlString`, so the public key may have to be passed in .NET XML format. Verify the script separately on Server 2016/2019/2022 |
-| Whether the core can write the clipboard | Implemented on macOS; Windows pending Phase 3 | **macOS**: a windowless command-line process can write `NSPasteboard` via cgo (verified in tests with a private named pasteboard); writes include `org.nspasteboard.ConcealedType`. Before clearing after 60 seconds, `changeCount` tells whether anyone else has written the clipboard, with no need to read the content back for comparison. **Windows**: whether `SetClipboardData` needs a message loop is still to be verified |
-| RSA padding in 4.11 | Phase 1 | Both ends must agree. PS 5.1's `RSACryptoServiceProvider.Encrypt($bytes, $true)` is **OAEP-SHA1**, while Go's `rsa.DecryptOAEP` is commonly used with SHA-256. Decide which to use, or switch to `RSACng` on the instance side to support SHA-256 |
-| Reading the output in 4.11 | Phase 1 | Confirm that `AWS-StartNonInteractiveCommand` with `separateOutputStream` reliably returns the base64 ciphertext, and what the timeout should be |
-| Whether `credential_process`-style corporate credential tools allow custom narrow roles | Phase 0 | If not, these accounts can only keep using the pre-provisioned Admin role, and the least-privilege policy can only be applied in Identity Center accounts (see Appendix 9.5) |
+| Actual behavior of the `::1` listener | Open | The plugin listening only on IPv4 is confirmed (see 4.5). Still need to confirm how each client (Termius, Windows App, WinSCP) behaves with the app's dual-stack listening |
+| PowerShell compatibility of 4.11 | Open | Windows PowerShell 5.1 (.NET Framework) has no `ImportSubjectPublicKeyInfo`; importing an RSA public key requires `RSACryptoServiceProvider.FromXmlString`, so the public key may have to be passed in .NET XML format. Verify the script separately on Server 2016/2019/2022 |
+| Whether the core can write the clipboard | Done on macOS; open on Windows | **macOS**: a windowless command-line process can write `NSPasteboard` via cgo (verified in tests with a private named pasteboard); writes include `org.nspasteboard.ConcealedType`. Before clearing after 60 seconds, `changeCount` tells whether anyone else has written the clipboard, with no need to read the content back for comparison. **Windows**: whether `SetClipboardData` needs a message loop is still to be verified |
+| RSA padding in 4.11 | Open | Both ends must agree. PS 5.1's `RSACryptoServiceProvider.Encrypt($bytes, $true)` is **OAEP-SHA1**, while Go's `rsa.DecryptOAEP` is commonly used with SHA-256. Decide which to use, or switch to `RSACng` on the instance side to support SHA-256 |
+| Reading the output in 4.11 | Open | Confirm that `AWS-StartNonInteractiveCommand` with `separateOutputStream` reliably returns the base64 ciphertext, and what the timeout should be |
+| Whether `credential_process`-style corporate credential tools allow custom narrow roles | Open | If not, these accounts can only keep using the pre-provisioned Admin role, and the least-privilege policy can only be applied in Identity Center accounts (see Appendix 9.5) |
 | ~~Whether the server-side idle timeout cuts port forwarding sessions with "no client connections"~~ | **Tested: it does.** With no Session Manager preferences configured on the account (default 20 minutes), `startup_grace` and `idle_timeout` both set to 0, and no clients connected, the session was terminated by the server after 20 minutes 24 seconds. The plugin's own keepalives don't count as session activity, so what 4.7 says holds. `ssmt` correctly classified it as a server-side idle timeout (no retry, exit code 4) | Done |
-| Whether `StartSession` parameters go into CloudTrail | Later | This design already assumes they do, so the encrypted round trip is used regardless. But it's worth confirming by test so the documentation can give an accurate conclusion |
+| Whether `StartSession` parameters go into CloudTrail | Open | This design already assumes they do, so the encrypted round trip is used regardless. But it's worth confirming by test so the documentation can give an accurate conclusion |
 | ~~Whether Fleet Manager meets the Windows needs~~ | **Decided** | **Windows users need a local client**, so both the RDP tunnel and the credential provisioning in 4.11 will be built. Fleet Manager is kept as a reference path in 9.1.1 (passwordless, but browser-only, 60-minute limit, no multiple monitors or drive redirection, English input only) |
-| Whether the server really splits banners | 4.5 requires line-buffered scanning of plugin output. Construct a case where a banner is split across two writes by the pipe, and verify that line buffering really doesn't miss it | Phase 1 |
+| Whether the server really splits banners | Open | 4.5 requires line-buffered scanning of plugin output. Construct a case where a banner is split across two writes by the pipe, and verify that line buffering really doesn't miss it |
 | ~~The `Reason` field of `StartSession`~~ | **Tested**: `ssmt/<hostname>/<tunnel name>` is accepted, and `DescribeSessions` returns it verbatim | Done |
 | ~~`ssmt connect` end to end~~ | **Tested on macOS** (Ubuntu 24.04 instance): SSO sign-in, instance discovery, establishing tunnels, a key push on each connection, IPv4 and `::1`, two concurrent connections, SSH half-close (server writes back after a 2 MB upload), `HostKeyAlias` recording by instance ID, idle disconnect (exit code 4), graceful Ctrl-C disconnect (exit code 0), immediate `Connection refused` after disconnect, `TerminateSession` taking effect at the moment of disconnect, no leftover processes or process records | Done; RDP, Linux, Windows still to be tested |
 | ~~errno testing of dual-stack bind~~ | **Done on macOS** (`internal/tunnel/listen_test.go`): with IPv6 working, both stacks can be connected to; when `[::1]:port` is taken, `PortInUseError` is reported and IPv4 is rolled back, with `EADDRINUSE` preserved in the error chain; `127.0.0.1:port` being taken is reported the same way. "IPv6 disabled on the system" is hard to reproduce on real hardware, so it is covered by injecting `EAFNOSUPPORT` / `EADDRNOTAVAIL`; unknown errnos are treated as failure (fail closed). Side finding: when another process holds the **wildcard address** (`[::]`, `0.0.0.0`), on macOS our bind to the specific loopback address still succeeds, and all connections land on our side, so nothing is intercepted. **Not yet verified**: Linux (wildcard occupation is expected to report `EADDRINUSE` directly) and Windows (the error codes are Winsock's 10047/10048/10049, mapped separately; listeners set `SO_EXCLUSIVEADDRUSE` to stop processes of the same user from binding exactly the same address with `SO_REUSEADDR` to steal connections) | Phase 1 (Linux, Windows to be verified) |
-| Whether GUI tools follow `Include` | Phase 2 | Termius, Royal TSX, etc. claim to import hosts from `~/.ssh/config`; test whether they read snippets pulled in by `Include` (see 4.10, 9.4) |
-| Actual distribution of `HashKnownHosts` | Phase 1 | Confirm the defaults on common Linux distributions and macOS (macOS tested locally is `no`), and the wording of the message when the user already has hashed entries |
-| Compatible plugin version range | Phase 1 | The format of the 6 positional arguments is verified on 1.2.835.0. Confirm whether lower and higher versions match, and settle the minimum version for the self-check |
+| Whether GUI tools follow `Include` | Open | Termius, Royal TSX, etc. claim to import hosts from `~/.ssh/config`; test whether they read snippets pulled in by `Include` (see 4.10, 9.4) |
+| Actual distribution of `HashKnownHosts` | Open | Confirm the defaults on common Linux distributions and macOS (macOS tested locally is `no`), and the wording of the message when the user already has hashed entries |
+| Compatible plugin version range | Open | The format of the 6 positional arguments is verified on 1.2.835.0. Confirm whether lower and higher versions match, and settle the minimum version for the self-check |
 | ~~Redistributing the session-manager-plugin binary~~ | **Done** | The app bundles AWS's prebuilt plugin. Its LICENSE is Apache-2.0, and its NOTICE says the binary "constitutes AWS Content as defined in the AWS Customer Agreement" and is licensed under that agreement. Release builds bundle only the pinned copy whose hash and Amazon signature `tools/fetch-plugin.sh` verifies, with its LICENSE, NOTICE and THIRD-PARTY files. The CLI archives for Linux and Windows don't bundle it and use the one on `PATH`. Releases are built by `.github/workflows/release.yml` when a version tag is pushed |
-
-## 11. Rollout Order
-
-| Phase | Content | Outcome |
-|---|---|---|
-| 0. Preparation | ~~Look for existing similar tools~~ (done); get an initial architecture review from the security team | Both blockers cleared: **the least-privilege policy is sufficient in testing** (see Section 6), and **the scope is settled** (Windows needs a local client; the RDP tunnel and 4.11 are in scope). Both plugin-related verifications are also done, see 4.5 |
-| 1. Core + CLI | Implement all the logic of Section 4 in Go and get it working end to end on the command line with `ssmt`: sign-in, instance discovery, connecting tunnels, key push, idle disconnect, SSH config snippet generation. The core side of 4.11's RDP credential provisioning is also finished in this phase (`ssmt connect` prints the password directly to the terminal); the masked display and copy in the UI are done with each platform's UI. The JSON-RPC protocol of 5.4 is settled at the same time | Developers can start with the CLI plus Include. Distributed for trial via GitHub Releases |
-| 2. macOS UI | Implement the tray menu, scan confirmation window, and notifications in Swift | macOS users can use GUI tools like Termius, Royal TSX, and RDP |
-| 3. Windows UI | Implement the same features in C# / WPF | Usable by Windows users |
-| 4. As needed | Linux tray, CLI controlling a running core, the app acting as ssh-agent, native SSO sign-in, etc. (see Section 8) | — |
-
-Test environment: prepare a VPC with a private subnet in a test account (with SSM access, no inbound ports open), with one Ubuntu and one Windows instance, for end-to-end testing. The Windows instance is required for the one part of 4.11 that hasn't been verified yet.

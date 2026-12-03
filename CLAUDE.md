@@ -7,7 +7,7 @@ Guidance for AI coding agents working in this repository.
 - Go core `ssmt` (`cmd/ssmt`, `internal/`) plus a native Swift macOS tray app (`ui/macos`).
 - The UI spawns `ssmt serve --stdio` and talks JSON-RPC 2.0 (`docs/rpc-protocol.md`). The core is the only writer of the config file.
 - Design: `docs/ssm-tunnel-design.md`. Code comments cite its section numbers (e.g. "4.4"); keep numbering stable.
-- Module path is `ssm-tunnel` (do not change). The planned public repo has not been created yet.
+- Module path is `ssm-tunnel` (do not change).
 
 ## Git
 

@@ -2,20 +2,6 @@
 
 # SSM Tunnel 设计文档
 
-> 状态：草案 v6.7 · 日期：2026-12-02
-> v6.7 的变更：菜单栏图标下方的操作提示回应用户刚做的操作，用户刚发起的连接失败时用它代替系统通知；后台事件仍走系统通知，系统通知不可用时以操作提示兜底，所有平台一致（4.4）。
-> v6.6 的变更：实例已不存在的隧道可以显式移除，入口有菜单、扫描窗口和 `ssmt config prune`，并同时清理对应的 known_hosts 记录；扫描时保留 `pending` 和 `stopping` 的实例，避免误判为已不存在（4.3、4.4、4.6、5.5）。
-> v6.5 的变更："启动并连接"失败时使用单独的结束原因 `start_failed`，并按原因给出提示（容量不足、vCPU 配额、KMS 密钥），而不是"Agent 不在线"（4.5）；扫描时已停止的实例即使在 SSM 里没有记录也能添加；平台取自 EC2，登录用户按 AMI 名称推断（`ec2:DescribeImages`，可选）（4.3、第 6 节）。
-> v6.4 的变更：`ssmt up` 改名为 `ssmt connect`；新增 `ssmt start` / `ssmt stop` 和菜单项"停止实例…"，用来启动和停止隧道所在的实例，每次都要确认（`ec2:StopInstances`，可选）（4.4、4.5、5.5、第 6 节）。
-> v6.3 的变更：连接已停止的实例时提供"启动并连接"（`ec2:StartInstances`，每次都要确认），并等待其 SSM Agent 上线（4.4、4.5）；权限不足时给出各自的提示，而不是空列表或误导性的"无权连接"（4.3、4.5、第 6 节）；第 6 节列出每个功能需要的权限以及缺少时的表现。
-> v6.2 的变更：配置里没写 `regions` 时扫描账号里所有已启用的 region（需要 `ec2:DescribeRegions`），被 SCP 禁止的 region 静默跳过，写入时把有实例的 region 记进 `regions`，并提供"扫描全部 region"（4.3、第 6 节）；每个可用 profile 都能刷新实例列表，凭证无效时提示先登录（4.4）；凭证来源只用 `~/.aws/`（4.2）。
-> v6.1 的变更：实例发现按实例 ID 全局去重（4.3）；明确 `hostkey forget --stale` 的含义并新增 `--all`，不提供清掉所有 `i-*` 条目（4.6、5.5）；同一实例多条 SSH 隧道时不加实例 ID 别名（4.10.2）；双栈 bind 的 macOS 实测结论与 Windows 的 `SO_EXCLUSIVEADDRUSE`（4.5、第 10 节）。
-> v6 的变更：新增"core 生命周期跟随界面"原则，据此去掉独立守护进程和本地 socket 这两个子系统；重写 4.5 的会话管理（孤儿归属判据、session ID 会变、终止原因枚举、错误分类）；新增 4.12 睡眠唤醒与网络变化、4.13 探针分层；补上中继转发的半关闭语义、双栈 bind 的 errno 分类、空闲判定的原子性。
-> v5 的变更（一轮评审后）：`::1` 绑定失败按原因分类处理（`EADDRINUSE` 不得降级）；锁粒度拆成管理者锁 / 无全局锁 / 共享状态锁，修正了"单实例锁"和多条 `ssmt up` 的矛盾；写明 `idle_timeout: 0` 挡不住服务端空闲超时；复制的命令补 `HashKnownHosts=no`；转发失败要置为出错而非静默关连接；端口改为直接 bind 避免 TOCTOU；`ssmt key forget` 改名 `ssmt hostkey forget`；RDP 账号名截断加防碰撞哈希；取消定时的凭证过期提醒。
-> v4 的变更：第 10 节里 plugin 相关的待验证项已实测通过（见 4.5）；修正第 6 节的 IAM 策略（经 IAM 模拟器和 AWS 文档核实）；新增 CLI 命令集和 known_hosts 清理入口（使用默认的 `~/.ssh/known_hosts`）；监听地址同时覆盖 IPv4 和 IPv6；补上连接失败回滚、空闲计时竞态、实例发现的取名规则等细节。
-> v3 的变更：架构改为"统一的 core（Go，同时也是 CLI `ssmt`）+ 每个平台的原生界面"，界面和 core 通过管道通信；`session-manager-plugin` 随 app 打包；新增客户端工具支持（连接信息、SSH 配置片段）和推进顺序。
-> v2 的变更：新增用户操作流程、账号与凭证、实例发现、SSH 公钥推送和配置监听；隧道改为由 app 自己监听本地端口（中继）；技术选型改为 SDK + plugin。
-
 ## 1. 背景
 
 - 在 EC2 上创建或导入**静态 key pair** 会被安全检查标为高风险。原因有四点：静态私钥没有 MFA，私钥文件容易丢失或泄露，无法集中管理，也没有审计记录。
@@ -23,7 +9,7 @@
 - 团队习惯用传统的 SSH 工具（Royal TSX、Termius 等）和 Microsoft Remote Desktop 连接 EC2，这些工具都不原生支持 SSM。
 - 实例没有 key pair 后，SSH 登录要改用 **EC2 Instance Connect** 临时推送公钥（有效期 60 秒）。手动操作很繁琐。
 
-**目标**：做一个本地工具，把 SSM 端口转发映射到 `127.0.0.1` 的固定端口，并在需要时自动推送 SSH 公钥。这样，现有工具连固定地址就能用。交付形态是 CLI（`ssmt`，所有平台）加上 macOS 和 Windows 的托盘界面（见第 5 节和第 11 节）。
+**目标**：做一个本地工具，把 SSM 端口转发映射到 `127.0.0.1` 的固定端口，并在需要时自动推送 SSH 公钥。这样，现有工具连固定地址就能用。交付形态是 CLI（`ssmt`，所有平台）加上 macOS 和 Windows 的托盘界面（见第 5 节）。
 
 ## 2. 设计原则
 
@@ -664,7 +650,7 @@ func (t *Tunnel) connClosed() {
 
   **锁必须打在旁置的 sidecar 文件上**（`.../ssmt/state.lock`），**绝不能打在被保护的文件本身上**。因为 `flock` 绑的是 **inode 而不是路径**，而 `config.yaml`、`known_hosts`、密钥这三样恰恰都是我们自己规定要"写临时文件 + rename"原子替换的——一旦被替换，旧锁留在已 unlink 的 inode 上，第二个进程在新 inode 上照样拿到锁，**互斥静默失效**。这个失效是静默的——第二个进程不会报错，两边都认为自己持有锁。sidecar 锁和"被保护文件用 rename 替换"这两件事不冲突，反而互补。实现时要为"锁文件被替换或删除后互斥仍然成立"写一个专门的测试。
 - **`state.json` 不纳入这把锁**，按 **last-write-wins** 处理。`serve` 和多个 `ssmt connect` 都会写它（`pids/`、"只提示一次"标记、`AccessDenied` 记忆），并发写可能互相覆盖，但里面没有不可重建的信息——最坏结果就是某个提示多弹一次、顺序号从配置里重新推断（见 4.1）。每次写仍然走"临时文件 + rename"，保证文件本身不会被写坏。`pids/` 下每条隧道一个独立文件，天然不冲突。
-- **启动自检**：检查 `session-manager-plugin` 是否存在，版本是否满足最低要求。如果有 SSO profile，再检查 `aws` CLI v2 是否可用（MVP 只在 SSO 登录时用到它）。缺少时在菜单顶部显示安装指引。
+- **启动自检**：检查 `session-manager-plugin` 是否存在，版本是否满足最低要求。不需要 AWS CLI（SSO 登录是原生实现，见 4.2）；只有设置了 `SSMT_SSO_LOGIN=aws-cli` 时才检查 `aws` CLI v2。缺少时在菜单顶部显示安装指引。
 - **睡眠唤醒、网络切换**：唤醒后检查每条隧道的 plugin 进程。进程已经退出的，按"其他异常"重试；凭证已过期的，提示登录。
 - **开机自启（可选）**：macOS 用 `SMAppService` 或 LaunchAgent，Windows 用注册表的 Run 键，Linux 用 XDG autostart。
 - **每个外部调用都要有独立 deadline**，全部派生自一个根 ctx。没有 per-call deadline 时，一个挂住的调用（网络停滞、企业身份认证提示、VPN 暂停）会**永久阻塞发起它的 goroutine**，而那个 goroutine 可能正是凭证刷新、会话清理或启动流程所在——之后只能重启才能恢复。给可能交互的操作更长的预算（`aws sso login` 会等用户点浏览器，**没有超时就是永久挂死**），只读查询给短预算。
@@ -813,7 +799,7 @@ li.wei.devrole-admin   → ssmt-li.wei.dev-aea7    # 前 10 字符尾部不是 .
 - 剪贴板在 60 秒后由 core 清除，清除前要**先确认剪贴板里还是那串密码**，否则不动——免得把用户期间复制的其他内容清掉。
 - 隧道断开时，core 立即从内存里清除密码，菜单上的占位符也消失，不保留历史。
 - **core 必须用系统原生剪贴板 API**（macOS 的 `NSPasteboard`、Windows 的 `SetClipboardData`），不能调 `pbcopy` 这类外部命令，否则违反第 7 节第 8 条。
-- **Linux 的 CLI 阶段不用剪贴板**：`ssmt connect` 直接把密码打到终端。无 GUI 环境下取得剪贴板所有权需要连上 X11/Wayland 并跑事件循环，不值得为此引入依赖。
+- **Linux 上 CLI 不用剪贴板**：`ssmt connect` 直接把密码打到终端。无 GUI 环境下取得剪贴板所有权需要连上 X11/Wayland 并跑事件循环，不值得为此引入依赖。
 
 **RDP 用户名**不是秘密，照常经 RPC 传递并直接显示。
 
@@ -891,7 +877,7 @@ li.wei.devrole-admin   → ssmt-li.wei.dev-aea7    # 前 10 字符尾部不是 .
 | 方案 | 做法 | 结论 |
 |---|---|---|
 | ① CLI + plugin | 启动 `aws ssm start-session` 子进程 | 不采用。依赖两个外部程序，错误只能解析 stderr |
-| ② SDK + plugin + 中继 | SDK 负责控制面，直接启动 plugin，app 自己监听本地端口 | **MVP 采用**。协议兼容性由 AWS 负责，安全评审范围小，中继解决了空闲检测和推送公钥的时机问题 |
+| ② SDK + plugin + 中继 | SDK 负责控制面，直接启动 plugin，app 自己监听本地端口 | **采用**。协议兼容性由 AWS 负责，安全评审范围小，中继解决了空闲检测和推送公钥的时机问题 |
 | ③ SDK + 内嵌数据通道 | 把官方 plugin 的数据通道代码当作库编进来，或者自己实现协议 | 以后再考虑。好处是单个二进制、token 不出现在命令行；代价是要长期跟进没有公开文档的协议 |
 
 方案 ② 唯一无法消除的缺点是：**`StartSession` 返回的 token 会出现在 plugin 的命令行参数里**（见 7.1）。
@@ -931,7 +917,7 @@ li.wei.devrole-admin   → ssmt-li.wei.dev-aea7    # 前 10 字符尾部不是 .
 |---|---|---|
 | macOS | Swift，AppKit（`NSStatusItem` + `NSMenu`）+ SwiftUI 窗口 | 菜单支持彩色文字和 SF Symbols；`UNUserNotificationCenter` 支持带按钮的通知；`SMAppService` 开机自启；app 设为 `LSUIElement`，不在 Dock 里显示 |
 | Windows | C#，WPF + 托盘图标（`NotifyIcon` 或 H.NotifyIcon） | WinUI 3 本身没有托盘控件，所以用 WPF；Toast 通知支持按钮，但不以 MSIX 打包的 app 要先注册应用标识（AUMID）才能发送；发不了时以操作提示兜底（4.4）；开机自启用注册表 Run 键或 MSIX 启动任务 |
-| Linux | 第一阶段只提供 CLI `ssmt` | 以后有需求时，再用 Go 的 systray 或 GTK 做一个简单的托盘；通知走 `org.freedesktop.Notifications`，先检查通知服务是否支持 `actions`，不可用时以操作提示兜底（4.4） |
+| Linux | 目前只提供 CLI `ssmt` | 以后有需求时，再用 Go 的 systray 或 GTK 做一个简单的托盘；通知走 `org.freedesktop.Notifications`，先检查通知服务是否支持 `actions`，不可用时以操作提示兜底（4.4） |
 
 界面层只负责：显示菜单和窗口、把用户操作转成 RPC 调用、显示 core 推送的状态和通知。**界面不读写配置文件，不调用 AWS，不处理任何凭证或密钥**——连 RDP 密码也拿不到，复制密码是让 core 自己写剪贴板（见 4.11）。
 
@@ -995,7 +981,7 @@ li.wei.devrole-admin   → ssmt-li.wei.dev-aea7    # 前 10 字符尾部不是 .
 
 ### 5.5 CLI（`ssmt`）
 
-core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令就是第一阶段的交付界面。
+core 和 CLI 是同一个二进制。
 
 | 命令 | 作用 |
 |---|---|
@@ -1117,7 +1103,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 | `sts:GetCallerIdentity` | 不需要在策略里授权，任何主体都能调 |
 | `TerminateSession` 的 session-id 条件 | **对 assumed-role 成立**。注意会话 ID（形如 `<角色会话名>-<随机后缀>`）和 `${aws:userid}`（形如 `AROA…:<角色会话名>`）**字面完全不同但条件通过**，说明那个隐式标签的值就是 userid——所以不要写成 `session/${aws:userid}-*` 去猜前缀 |
 | 限制是否真的生效 | 未授权的文档、`osuser=root`、`ssm:DescribeSessions`、`ec2:StopInstances` 全部被 `AccessDenied` |
-| 未验证 | 4.11 用到的 `AWS-StartNonInteractiveCommand`——账号里没有 Windows 实例。另外实测用的实例限定是**显式 ARN**，不是下面的标签条件。`ec2:DescribeRegions` 是 v6.2 加的、`ec2:StartInstances` / `ec2:StopInstances` 是 v6.3 / v6.4 加的，都还没在只挂这份策略的角色上跑过（Admin 凭证下实测可用） |
+| 未验证 | 4.11 用到的 `AWS-StartNonInteractiveCommand`——账号里没有 Windows 实例。另外实测用的实例限定是**显式 ARN**，不是下面的标签条件。`ec2:DescribeRegions`、`ec2:DescribeImages`、`ec2:StartInstances` 和 `ec2:StopInstances` 是后来加的，都还没在只挂这份策略的角色上跑过（Admin 凭证下实测可用） |
 
 实测时顺带踩到一个坑，对实现有意义：**每个 SDK 调用都要显式带 region**，不能依赖 `AWS_DEFAULT_REGION` 或 profile 的默认 region——第一次测试就是因为这个，`DescribeInstances` 报 `InvalidInstanceID.NotFound`、`DescribeInstanceInformation` 返回空，和之前排查 `TargetNotConnected` 踩的是同一个坑。
 
@@ -1136,7 +1122,7 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 
 如果组织要求使用自定义的会话文档，以后可以在配置里为每个 profile 指定文档名。
 
-## 7. 安全基线（MVP 也必须遵守）
+## 7. 安全基线
 
 1. **只监听本机回环地址**：app 监听 `127.0.0.1` 和 `::1`，plugin 的随机端口也只在回环地址上。不监听任何外部地址。
 2. **不存储任何 AWS 凭证或密码**。配置和状态文件里只有 profile 名，不含 token；RDP 和 SSH 的登录凭据由用户自己的工具管理。app 自己管理的 SSH 密钥见下一条。
@@ -1168,9 +1154,9 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 | 主机密钥校验 | 隧道地址都是回环地址，必须用 `HostKeyAlias` 按实例 ID 记录到 `~/.ssh/known_hosts`，否则端口复用会导致误报（见 4.6）。首次连接仍是信任提示，和普通 SSH 一致。**GUI 工具和 RDP 客户端不支持这套机制**，它们按地址记住主机密钥或证书，只能在各自的工具里清理 |
 | SSH over SSM 不记录会话内容 | SSM 只看到加密后的 SSH 数据，CloudTrail 只记录会话的开始和结束。需要命令级审计时，应该用 SSM shell（`aws ssm start-session`），它可以把完整的会话内容记录到 S3 或 CloudWatch Logs |
 
-## 8. 讨论过、暂不实现的功能
+## 8. 考虑过的方案
 
-| 功能 | 不做的原因 / 以后做时要注意 |
+| 方案 | 决定与理由 |
 |---|---|
 | 按需建立会话（有连接进来才调用 `StartSession`） | 端口会一直监听，需要配套做进程识别和首次连接确认才安全。另外，每次建立会话要 1–2 秒，RDP 重连时体验差 |
 | 待命状态（空闲断开后保留本地监听，有连接进来时自动重建会话） | **决定不做**。会话结束就是结束，和 `aws ssm start-session`、`aws sso login` 的行为一致；端口只在用户主动连接期间监听。代替办法是调大 `idle_timeout`，或者设为 0 |
@@ -1193,7 +1179,6 @@ core 和 CLI 是同一个二进制。第一阶段只有 CLI，所以这套命令
 | 独立的后台守护进程 / 注册系统服务 | **决定不做**（见第 2 节）。顺带省掉：守护进程化（Go 没法干净 `fork`，只能 re-exec + `Setsid`，而且父进程要等子进程的就绪信号才能报告成功）、服务管理器的重启策略、以及**用退出码编码"是否是用户主动停止"**——在 launchd 的 `KeepAlive{SuccessfulExit: false}` 这类策略下，用户主动停止和系统发来的 SIGTERM 都是同一个信号，无法区分，必须额外靠一个"停止标记文件"，否则被系统杀掉后会**无声躺死、再也不被拉起** |
 | 跨平台 GUI 框架（Qt、wxWidgets、Tauri、`fyne.io/systray`、Avalonia 等） | **决定不用**，改为每个平台写原生界面（见 5.2）。Qt 是 LGPLv3，要动态链接、提供源代码，还和 macOS 签名的库验证有冲突；其他框架在彩色菜单、带按钮的通知、窗口能力上各有短板。界面层很薄，每个平台单独写的成本可以接受 |
 | 团队共享配置 | 如果做，共享文件里只能有数据，不能有命令，并且要防止被篡改 |
-| 启动已停止的实例 | 这是写操作，MVP 不做 |
 
 ## 9. 附录
 
@@ -1376,44 +1361,32 @@ net localgroup Administrators devadmin /add
 
 ## 10. 待验证和待决定的事项
 
-"何时需要"对应第 11 节的阶段。标**阻塞**的两项要在动手前有答案：一项决定最小权限够不够用，一项决定要不要做 RDP 隧道。
+还需要验证或决定的事项。已经解决的划掉，保留下来作为当时的结论。
 
-| 事项 | 何时需要 | 说明 |
+| 事项 | 状态 | 说明 |
 |---|---|---|
-| `SendSSHPublicKey` 的频率限制 | 阶段 1 | 确认限制的具体数值，再调整 45 秒复用窗口 |
-| 凭证过期时的错误识别 | 阶段 1 | 收集 SSO、`credential_process`（背后身份认证过期）、AssumeRole 三种情况下实际的错误类型和错误文本 |
-| `idle_session_window` 的默认值 | 阶段 1 | 暂定 60 秒，根据实际的服务端空闲超时行为调整 |
-| `PlatformName` 和默认登录用户名的对应关系 | 阶段 1 | 补全 RHEL、SUSE、Debian、Rocky 等发行版 |
-| 各平台界面的技术验证 | 阶段 0 | macOS：`NSMenu` 彩色文字和子菜单、带按钮的通知、`LSUIElement`；Windows：WPF 托盘图标和多级菜单、带按钮的 Toast 通知（非打包应用需要注册 AUMID）。各做一个最小原型 |
+| `SendSSHPublicKey` 的频率限制 | 待定 | 确认限制的具体数值，再调整 45 秒复用窗口 |
+| 凭证过期时的错误识别 | 待定 | 收集 SSO、`credential_process`（背后身份认证过期）、AssumeRole 三种情况下实际的错误类型和错误文本 |
+| `idle_session_window` 的默认值 | 待定 | 暂定 60 秒，根据实际的服务端空闲超时行为调整 |
+| `PlatformName` 和默认登录用户名的对应关系 | 待定 | 补全 RHEL、SUSE、Debian、Rocky 等发行版 |
+| 各平台界面的技术验证 | macOS 已完成，Windows 待定 | macOS：`NSMenu` 彩色文字和子菜单、带按钮的通知、`LSUIElement`；Windows：WPF 托盘图标和多级菜单、带按钮的 Toast 通知（非打包应用需要注册 AUMID）。各做一个最小原型 |
 | ~~JSON-RPC 协议的细节~~ | **已完成** | 见 `docs/rpc-protocol.zh-CN.md`（协议版本 1） |
-| 分发渠道 | 阶段 0 | CLI（Homebrew / GitHub Releases）和 app（组织的软件分发系统）的接入方式，以及对签名、公证、自动更新的要求 |
+| 分发渠道 | GitHub Releases 已完成 | `.github/workflows/release.yml` 在每个版本 tag 上发布 CLI 压缩包和 macOS app。仍待定：Homebrew、app 的 Developer ID 签名和公证、组织的软件分发系统、自动更新 |
 | ~~第 6 节策略的端到端实测~~ | **已完成** | 用只挂这份策略的临时角色实测通过，没有缺失的 action（见第 6 节「已实测确认」）。4.11 用到的 `AWS-StartNonInteractiveCommand` 还没验——账号里没有 Windows 实例 |
-| `::1` 监听的实际表现 | 阶段 1 | plugin 只监听 IPv4 已经实测确认（见 4.5）。还要确认各客户端（Termius、Windows App、WinSCP）在 app 双栈监听下的行为 |
-| 4.11 的 PowerShell 兼容性 | 阶段 1 | Windows PowerShell 5.1（.NET Framework）没有 `ImportSubjectPublicKeyInfo`，导入 RSA 公钥要用 `RSACryptoServiceProvider.FromXmlString`，所以公钥可能得以 .NET XML 格式传入。要在 Server 2016/2019/2022 上分别验证脚本 |
-| core 写剪贴板是否可行 | macOS 已实现，Windows 待阶段 3 | **macOS**：没有窗口的命令行进程能通过 cgo 写 `NSPasteboard`（测试用私有命名剪贴板验证）；写入时带 `org.nspasteboard.ConcealedType`。60 秒后清除前用 `changeCount` 判断剪贴板有没有被别人写过，不需要把内容读出来比对。**Windows**：`SetClipboardData` 是否需要消息循环仍待验证 |
-| 4.11 的 RSA 填充方式 | 阶段 1 | 两端必须对齐。PS 5.1 的 `RSACryptoServiceProvider.Encrypt($bytes, $true)` 是 **OAEP-SHA1**，而 Go 侧 `rsa.DecryptOAEP` 常用 SHA-256。确认用哪种，或者在实例侧改用 `RSACng` 以支持 SHA-256 |
-| 4.11 的输出读取 | 阶段 1 | 确认 `AWS-StartNonInteractiveCommand` 配合 `separateOutputStream` 能稳定取回 base64 密文，以及超时该设多少 |
-| `credential_process` 类企业凭证工具能否自定义窄角色 | 阶段 0 | 如果不行，这些账号只能继续用预置的 Admin 角色，最小权限策略只在 Identity Center 的账号里落得了地（见附录 9.5） |
+| `::1` 监听的实际表现 | 待定 | plugin 只监听 IPv4 已经实测确认（见 4.5）。还要确认各客户端（Termius、Windows App、WinSCP）在 app 双栈监听下的行为 |
+| 4.11 的 PowerShell 兼容性 | 待定 | Windows PowerShell 5.1（.NET Framework）没有 `ImportSubjectPublicKeyInfo`，导入 RSA 公钥要用 `RSACryptoServiceProvider.FromXmlString`，所以公钥可能得以 .NET XML 格式传入。要在 Server 2016/2019/2022 上分别验证脚本 |
+| core 写剪贴板是否可行 | macOS 已完成，Windows 待定 | **macOS**：没有窗口的命令行进程能通过 cgo 写 `NSPasteboard`（测试用私有命名剪贴板验证）；写入时带 `org.nspasteboard.ConcealedType`。60 秒后清除前用 `changeCount` 判断剪贴板有没有被别人写过，不需要把内容读出来比对。**Windows**：`SetClipboardData` 是否需要消息循环仍待验证 |
+| 4.11 的 RSA 填充方式 | 待定 | 两端必须对齐。PS 5.1 的 `RSACryptoServiceProvider.Encrypt($bytes, $true)` 是 **OAEP-SHA1**，而 Go 侧 `rsa.DecryptOAEP` 常用 SHA-256。确认用哪种，或者在实例侧改用 `RSACng` 以支持 SHA-256 |
+| 4.11 的输出读取 | 待定 | 确认 `AWS-StartNonInteractiveCommand` 配合 `separateOutputStream` 能稳定取回 base64 密文，以及超时该设多少 |
+| `credential_process` 类企业凭证工具能否自定义窄角色 | 待定 | 如果不行，这些账号只能继续用预置的 Admin 角色，最小权限策略只在 Identity Center 的账号里落得了地（见附录 9.5） |
 | ~~服务端空闲超时会不会掐掉"无客户端连接"的端口转发会话~~ | **已实测：会**。账号未配置 Session Manager 首选项（默认 20 分钟），`startup_grace` 和 `idle_timeout` 都设为 0、不连任何客户端，会话在 20 分 24 秒后被服务端终止。plugin 自己的保活不算会话活动，4.7 的写法成立。`ssmt` 正确判为服务端空闲超时（不重试，退出码 4） | 已完成 |
-| `StartSession` 的参数是否进 CloudTrail | 以后 | 本设计已假定会进，所以无论如何都走加密往返。但值得实测确认，以便在文档里给出准确结论 |
+| `StartSession` 的参数是否进 CloudTrail | 待定 | 本设计已假定会进，所以无论如何都走加密往返。但值得实测确认，以便在文档里给出准确结论 |
 | ~~Fleet Manager 能否满足 Windows 的需求~~ | **已决定** | **Windows 用户需要本地客户端**，所以 RDP 隧道和 4.11 的凭据下发都要做。Fleet Manager 保留为 9.1.1 里的参考路径（免密码，但只能在浏览器里用、60 分钟上限、不支持多显示器和磁盘重定向、只支持英文输入） |
-| 服务端是否真的会把 banner 切断 | 4.5 要求按行缓冲扫描 plugin 输出。要构造一次 banner 被管道切成两次写入的情形，验证行缓冲确实不漏抓 | 阶段 1 |
+| 服务端是否真的会把 banner 切断 | 待定 | 4.5 要求按行缓冲扫描 plugin 输出。要构造一次 banner 被管道切成两次写入的情形，验证行缓冲确实不漏抓 |
 | ~~`StartSession` 的 `Reason` 字段~~ | **已实测**：`ssmt/<主机名>/<隧道名>` 被接受，`DescribeSessions` 原样返回 | 已完成 |
 | ~~`ssmt connect` 端到端~~ | **macOS 上已实测**（Ubuntu 24.04 实例）：SSO 登录、实例发现、建隧道、每个连接推送公钥、IPv4 和 `::1`、两条并发连接、SSH 半关闭（2 MB 上传后服务端回写）、`HostKeyAlias` 按实例 ID 记录、空闲断开（退出码 4）、Ctrl-C 优雅断开（退出码 0）、断开后立即 `Connection refused`、`TerminateSession` 在断开那一刻生效、无残留进程和进程记录 | 已完成；RDP、Linux、Windows 待测 |
 | ~~双栈 bind 的 errno 实测~~ | **macOS 已完成**（`internal/tunnel/listen_test.go`）：IPv6 正常时双栈都能连上；`[::1]:port` 被占时报 `PortInUseError` 并回滚 IPv4，错误链保留 `EADDRINUSE`；`127.0.0.1:port` 被占同样报错。"系统禁用 IPv6"在真机上不好复现，用注入 `EAFNOSUPPORT` / `EADDRNOTAVAIL` 覆盖；未知 errno 按失败处理（fail closed）。附带发现：别的进程占着**通配地址**（`[::]`、`0.0.0.0`）时，macOS 上我们对具体回环地址的 bind 照样成功，而且连接全部落到我们这边，不会被截获。**还没验证**：Linux（预期通配占用会直接报 `EADDRINUSE`）和 Windows（错误码是 Winsock 的 10047/10048/10049，已单独映射；监听设了 `SO_EXCLUSIVEADDRUSE`，防止同一用户的进程用 `SO_REUSEADDR` 绑定完全相同的地址抢连接） | 阶段 1（Linux、Windows 待验证） |
-| GUI 工具能否跟随 `Include` | 阶段 2 | Termius、Royal TSX 等号称支持从 `~/.ssh/config` 导入主机，要实测它们会不会读 `Include` 引入的片段（见 4.10、9.4） |
-| `HashKnownHosts` 的实际分布 | 阶段 1 | 确认常见 Linux 发行版和 macOS 的默认值（本机实测 macOS 是 `no`），以及用户已有哈希条目时的提示文案 |
-| plugin 版本兼容范围 | 阶段 1 | 1.2.835.0 上已验证 6 个位置参数的格式。要确认更低和更高版本是否一致，并定下自检时的最低版本 |
+| GUI 工具能否跟随 `Include` | 待定 | Termius、Royal TSX 等号称支持从 `~/.ssh/config` 导入主机，要实测它们会不会读 `Include` 引入的片段（见 4.10、9.4） |
+| `HashKnownHosts` 的实际分布 | 待定 | 确认常见 Linux 发行版和 macOS 的默认值（本机实测 macOS 是 `no`），以及用户已有哈希条目时的提示文案 |
+| plugin 版本兼容范围 | 待定 | 1.2.835.0 上已验证 6 个位置参数的格式。要确认更低和更高版本是否一致，并定下自检时的最低版本 |
 | ~~再分发 session-manager-plugin 二进制~~ | **已完成** | app 随包附带 AWS 编译好的 plugin。它的 LICENSE 是 Apache-2.0，NOTICE 写明这个二进制"constitutes AWS Content as defined in the AWS Customer Agreement"，按该协议授权。正式构建只附带 `tools/fetch-plugin.sh` 校验过哈希和 Amazon 签名的固定版本，并附上它的 LICENSE、NOTICE 和 THIRD-PARTY 文件。Linux 和 Windows 的 CLI 压缩包不附带，使用 `PATH` 里的那一个。推送版本 tag 时由 `.github/workflows/release.yml` 构建发布 |
-
-## 11. 推进顺序
-
-| 阶段 | 内容 | 产出 |
-|---|---|---|
-| 0. 准备 | ~~查找是否已有同类工具~~（已完成）；找安全团队初步评审架构 | 两项阻塞已清除：**最小权限策略实测够用**（见第 6 节）、**范围已定**（Windows 需要本地客户端，RDP 隧道和 4.11 都在范围内）。plugin 相关的两项验证也已完成，见 4.5 |
-| 1. core + CLI | 在 Go 里实现第 4 节的全部逻辑，用 `ssmt` 在命令行里跑通：登录、发现实例、连接隧道、推送公钥、空闲断开、生成 SSH 配置片段。4.11 的 RDP 凭据下发也在这一阶段做完 core 侧（`ssmt connect` 直接把密码打到终端），界面上的遮蔽显示和复制随各平台界面一起做。同时定下 5.4 的 JSON-RPC 协议 | 开发者可以先用 CLI 加 Include。通过 GitHub Releases 分发试用 |
-| 2. macOS 界面 | Swift 实现托盘菜单、扫描确认窗口、通知 | macOS 用户可以用 Termius、Royal TSX 和 RDP 等 GUI 工具 |
-| 3. Windows 界面 | C# / WPF 实现同样的功能 | Windows 用户可用 |
-| 4. 按需 | Linux 托盘、CLI 控制正在运行的 core、app 充当 ssh-agent、SSO 登录原生实现等（见第 8 节） | — |
-
-测试环境：在测试账号里准备一个私有子网的 VPC（能访问 SSM，不开入站端口），放一台 Ubuntu 和一台 Windows 实例，做端到端测试。Windows 实例是 4.11 唯一还没验证过的那部分所必需的。

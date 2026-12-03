@@ -1,5 +1,5 @@
 // ssmt is the binary shared by the core and the CLI (design doc 5.2, 5.5).
-// Phase one ships only the CLI; `ssmt serve --stdio` is the JSON-RPC entry point for the platform UIs.
+// `ssmt serve --stdio` is the JSON-RPC entry point for the platform UIs.
 package main
 
 import (

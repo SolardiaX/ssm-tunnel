@@ -2,7 +2,11 @@ English | [简体中文](README.zh-CN.md)
 
 # tools
 
-Scripts used during the design phase. The test environment is passed in via environment variables:
+Scripts for development and verification against a real AWS account.
+
+Test environment: a VPC with a private subnet in a test account (with SSM access, no inbound ports open), with one
+Ubuntu and one Windows instance, for end-to-end testing. The Windows instance is needed for the one part of 4.11 that
+hasn't been verified yet. The environment is passed in via environment variables:
 
 | Variable | Description |
 |---|---|

@@ -151,7 +151,7 @@ func CheckIdentity(ctx context.Context, p Profile) (*Identity, error) {
 	return id, nil
 }
 
-// SSOLogin runs `aws sso login --profile <name>` to authorize in the browser (MVP, 4.2).
+// SSOLogin runs `aws sso login --profile <name>` to authorize in the browser (the SSMT_SSO_LOGIN=aws-cli fallback, 4.2).
 // Call it only when the user explicitly asks to sign in; never open a browser at startup or during a
 // silent refresh. Arguments are passed as an array, not through a shell.
 // out receives the aws CLI output: in serve mode stdout is the RPC channel, so pass stderr.

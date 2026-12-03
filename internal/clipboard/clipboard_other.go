@@ -2,7 +2,7 @@
 
 package clipboard
 
-// Windows SetClipboardData comes with the Windows UI (phase 3). The Linux CLI phase does not use the clipboard;
+// Windows SetClipboardData comes with the Windows UI. On Linux the CLI does not use the clipboard;
 // ssmt connect prints the password to the terminal (4.11).
 
 func writeConcealed(string, string) (int64, error) { return 0, ErrUnsupported }

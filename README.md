@@ -265,7 +265,7 @@ ssmt serve --stdio                            JSON-RPC service used by the app
 - Logs stay on your Mac and are redacted. **Copy Diagnostics** in About gives versions and paths without account or
   instance IDs.
 
-See [section 7 of the design document](docs/ssm-tunnel-design.md#7-security-baseline-mandatory-even-for-the-mvp).
+See [section 7 of the design document](docs/ssm-tunnel-design.md#7-security-baseline).
 
 ## Development
 
