@@ -15,13 +15,25 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: gofmt
-        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - name: gofmt (third_party is kept as upstream wrote it)
+        run: test -z "$(gofmt -l $(git ls-files '*.go' | grep -v '^third_party/'))" || (gofmt -l $(git ls-files '*.go' | grep -v '^third_party/') && exit 1)
       - name: go vet (three target OSes)
         run: |
           for os in linux darwin windows; do
             echo "== $os"; GOOS=$os go vet ./...
           done
+      # Re-derive go.sum with the checksum database on: every recorded hash must be the published one, and go.mod
+      # must already be tidy.
+      - name: go.mod tidy, go.sum verified against sum.golang.org
+        run: |
+          cp go.mod "$RUNNER_TEMP/go.mod"; cp go.sum "$RUNNER_TEMP/go.sum"
+          rm go.sum
+          GOFLAGS=-mod=mod go mod tidy
+          diff -u "$RUNNER_TEMP/go.mod" go.mod
+          diff -u "$RUNNER_TEMP/go.sum" go.sum
+      # The plugin source has no go.mod: its data-path dependencies are pinned by hand to what it vendors (5.1).
+      - name: plugin dependencies match the plugin's vendored copies
+        run: go run ./tools/plugindeps
 
   test:
     strategy:
@@ -49,7 +61,7 @@ jobs:
           go-version-file: go.mod
       - name: UI (Swift)
         run: cd ui/macos && swift build
-      # Full packaging run: download the pinned plugin and verify its hash and Amazon signature, assemble the app, ad-hoc sign and verify with --deep.
+      # Full packaging run: assemble the app, ad-hoc sign and verify with --deep.
       - name: Package SSM Tunnel.app
         env:
           DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer

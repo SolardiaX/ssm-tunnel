@@ -13,12 +13,15 @@ test:
 test-linux:
 	tools/test-linux.sh
 
+# third_party/ is kept exactly as upstream wrote it, so it is left out of formatting.
+GOFILES = $$(git ls-files '*.go' | grep -v '^third_party/')
+
 lint:
-	@test -z "$$(gofmt -l .)" || (gofmt -l . && exit 1)
+	@test -z "$$(gofmt -l $(GOFILES))" || (gofmt -l $(GOFILES) && exit 1)
 	go vet ./...
 
 fmt:
-	gofmt -w .
+	gofmt -w $(GOFILES)
 
 clean:
 	rm -rf build dist ui/macos/.build

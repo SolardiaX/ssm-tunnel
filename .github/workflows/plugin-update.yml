@@ -1,0 +1,76 @@
+name: plugin-update
+
+# Follows session-manager-plugin releases (design doc 5.1): when AWS tags a new release, pin go.mod to that tag's
+# commit, update plugin.SourceVersion, run the checks and open a pull request. Merging stays a human decision: the
+# plugin's packages are not a stable API, and a release may change its vendored dependencies (tools/plugindeps).
+# Needs "Allow GitHub Actions to create and approve pull requests" in the repository settings.
+on:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the update branch
+      pull-requests: write # open the pull request
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Latest plugin release
+        id: latest
+        run: |
+          set -euo pipefail
+          # Release tags look like 1.2.896.0 (not semver), so sort them as versions; the tag's commit is what go.mod pins.
+          tag=$(git ls-remote --tags --refs https://github.com/aws/session-manager-plugin | awk -F/ '{print $3}' \
+            | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          commit=$(git ls-remote https://github.com/aws/session-manager-plugin "refs/tags/$tag" | cut -f1)
+          current=$(sed -n 's/^const SourceVersion = "\(.*\)"/\1/p' internal/plugin/worker.go)
+          echo "latest $tag ($commit), current $current"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+      - name: Update
+        if: steps.latest.outputs.tag != steps.latest.outputs.current
+        id: update
+        env:
+          TAG: ${{ steps.latest.outputs.tag }}
+          COMMIT: ${{ steps.latest.outputs.commit }}
+        run: |
+          set -uo pipefail
+          go get "github.com/aws/session-manager-plugin@$COMMIT"
+          sed -i "s/^const SourceVersion = \".*\"/const SourceVersion = \"$TAG\"/" internal/plugin/worker.go
+          go mod tidy
+          {
+            echo "Pins the session-manager-plugin source to release $TAG (commit $COMMIT)."
+            echo
+            echo "Before merging: read the plugin's release notes, then connect one SSH and one RDP tunnel."
+            echo
+            echo '```'
+            go run ./tools/plugindeps 2>&1 || echo "The plugin's vendored dependencies changed: pin them in go.mod to the versions it vendors."
+            go build ./... 2>&1 && go test ./internal/plugin ./internal/tunnel 2>&1 || echo "Build or tests fail with this release."
+            echo '```'
+          } > "$RUNNER_TEMP/body.md"
+          cat "$RUNNER_TEMP/body.md"
+      - name: Open pull request
+        if: steps.latest.outputs.tag != steps.latest.outputs.current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.latest.outputs.tag }}
+        run: |
+          set -euo pipefail
+          branch="deps/session-manager-plugin-$TAG"
+          if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then echo "$branch exists already"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add -A
+          git commit -m "build(deps): update session-manager-plugin to $TAG"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" --title "build(deps): update session-manager-plugin to $TAG" --body-file "$RUNNER_TEMP/body.md"
