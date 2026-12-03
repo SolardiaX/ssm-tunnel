@@ -51,7 +51,7 @@ func Cleanup(ctx context.Context, stateDir, selfName string, terminate Terminate
 			res.Skipped++
 			continue
 		}
-		if proc.Is(rec.PID, plugin.Binary) {
+		if proc.Is(rec.PID, plugin.Binary) || orphanWorker(rec.PID, selfName) {
 			proc.Terminate(rec.PID, plugin.StopGrace)
 			res.KilledPlugins = append(res.KilledPlugins, rec.PID)
 		}
@@ -85,4 +85,16 @@ func alreadyGone(err error) bool {
 		}
 	}
 	return false
+}
+
+// orphanWorker reports whether pid is a leftover `ssmt session-worker` (5.1): the same executable as us, and orphaned
+// (its parent is gone, so it was re-parented to pid 1). A worker normally exits on its own when its owner's pipe
+// closes; this covers one that did not. A live ssmt that merely reused the pid has a living parent and is left
+// alone. Where the parent can't be read (Windows), workers end with their owner's Job Object instead.
+func orphanWorker(pid int, selfName string) bool {
+	if !proc.Is(pid, selfName) {
+		return false
+	}
+	ppid, err := proc.Parent(pid)
+	return err == nil && ppid == 1
 }

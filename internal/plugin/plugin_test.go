@@ -33,6 +33,22 @@ func TestMain(m *testing.M) {
 }
 
 func fakePlugin(mode string) {
+	switch mode {
+	case "owner":
+		fakeOwner()
+		return
+	case "worker":
+		fakeWorker()
+		return
+	case "worker-once":
+		// A non-interactive session (RDP provisioning, 4.11): output, then the session ends and so does the worker.
+		if _, _, err := readWorkerInput(os.Stdin); err != nil || len(os.Args) != 2 {
+			fmt.Println("bad worker input", err)
+			os.Exit(4)
+		}
+		fmt.Println("hello from instance")
+		return
+	}
 	if len(os.Args) != 7 || os.Args[3] != "StartSession" {
 		fmt.Println("bad argv", len(os.Args))
 		os.Exit(3)
@@ -80,11 +96,58 @@ func fakePlugin(mode string) {
 	time.Sleep(60 * time.Second)
 }
 
+// fakeWorker stands in for `ssmt session-worker`: the same input handling and lifeline as RunWorker, then the plugin's
+// output, with the token checked to be on stdin and never in argv.
+func fakeWorker() {
+	if len(os.Args) != 2 || os.Args[1] != WorkerCommand {
+		fmt.Println("bad worker argv", os.Args)
+		os.Exit(3)
+	}
+	in, rest, err := readWorkerInput(os.Stdin)
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(4)
+	}
+	if !strings.Contains(string(in.Response), `"TokenValue":"secret"`) || in.Region != "ap-northeast-1" || in.Profile != "global" {
+		fmt.Println("worker input incomplete")
+		os.Exit(5)
+	}
+	l, _ := net.Listen("tcp4", "127.0.0.1:0")
+	fmt.Printf("\nStarting session with SessionId: alice-0aaa\nPort %d opened for sessionId alice-0aaa.\n", l.Addr().(*net.TCPAddr).Port)
+	lifeline(rest)
+	os.Exit(0)
+}
+
+// fakeOwner starts a worker, prints its pid and dies without stopping it, the way a crashed or SIGKILLed ssmt would.
+func fakeOwner() {
+	os.Unsetenv(EnvPlugin)
+	os.Setenv("FAKE_PLUGIN", "worker")
+	p, err := Start(workerSpec())
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(6)
+	}
+	if _, err := p.WaitReady(context.Background(), 5*time.Second); err != nil {
+		fmt.Println(err)
+		os.Exit(7)
+	}
+	fmt.Println("worker", p.PID())
+	os.Exit(0)
+}
+
+func workerSpec() Spec {
+	return Spec{Path: os.Args[0], Response: []byte(`{"SessionId":"alice-0aaa","TokenValue":"secret","StreamUrl":"wss://x"}`),
+		Region: "ap-northeast-1", Profile: "global",
+		Request:  []byte(`{"Target":"i-0a1b2c3d4e5f67890","DocumentName":"AWS-StartPortForwardingSession","Parameters":{"portNumber":["22"],"localPortNumber":["0"]}}`),
+		Endpoint: "https://ssm.ap-northeast-1.amazonaws.com"}
+}
+
 func start(t *testing.T, mode string) *Process {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("fake plugin relies on Unix signals")
 	}
+	t.Setenv(EnvPlugin, "external") // these tests cover the external plugin's 6 positional arguments
 	t.Setenv("FAKE_PLUGIN", mode)
 	p, err := Start(Spec{Path: os.Args[0], Response: []byte(`{"SessionId":"alice-0aaa","TokenValue":"secret","StreamUrl":"wss://x"}`),
 		Region: "ap-northeast-1", Profile: "global",
@@ -221,6 +284,7 @@ func TestOutputScannerSplitWrites(t *testing.T) {
 }
 
 func TestRunOnce(t *testing.T) {
+	t.Setenv(EnvPlugin, "external")
 	spec := Spec{Path: os.Args[0], Response: []byte("{}"), Region: "r", Profile: "p", Request: []byte("{}"), Endpoint: "e"}
 	t.Setenv("FAKE_PLUGIN", "once")
 	out, err := RunOnce(context.Background(), spec)
@@ -236,5 +300,73 @@ func TestRunOnce(t *testing.T) {
 	defer cancel()
 	if _, err := RunOnce(ctx, spec); err == nil {
 		t.Fatal("timeout should return an error")
+	}
+}
+
+// The default runner is ssmt itself: `ssmt session-worker`, with the StartSession response on stdin.
+func TestWorkerGetsItsInputOnStdin(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake plugin relies on Unix signals")
+	}
+	t.Setenv("FAKE_PLUGIN", "worker")
+	spec := workerSpec()
+	if !BuiltIn(spec.Path) {
+		t.Fatal("the running binary must count as the built-in runner")
+	}
+	p, err := Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Stop)
+	port, err := p.WaitReady(context.Background(), 5*time.Second)
+	if err != nil || port == 0 || p.SessionID() != "alice-0aaa" {
+		t.Fatalf("port=%d sid=%q err=%v", port, p.SessionID(), err)
+	}
+	if strings.Contains(strings.Join(p.cmd.Args, " "), "secret") {
+		t.Fatalf("the token must not be on the command line: %v", p.cmd.Args)
+	}
+}
+
+// A worker whose owner dies without stopping it (crash, SIGKILL) exits on its own: its stdin lifeline closes.
+func TestWorkerExitsWithItsOwner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake plugin relies on Unix signals")
+	}
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), "FAKE_PLUGIN=owner")
+	out, err := cmd.Output()
+	var pid int
+	if _, perr := fmt.Sscanf(strings.TrimSpace(string(out)), "worker %d", &pid); perr != nil || err != nil {
+		t.Fatalf("owner: %q %v", out, err)
+	}
+	for i := 0; i < 50; i++ {
+		if !proc.Alive(pid) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	syscall.Kill(pid, syscall.SIGKILL)
+	t.Fatal("the worker should exit once its owner is gone")
+}
+
+func TestVersions(t *testing.T) {
+	self, _ := os.Executable()
+	if v, err := Version(context.Background(), self); err != nil || v != SourceVersion || VerifiedVersion(self) != SourceVersion {
+		t.Fatalf("built in: %q %v", v, err)
+	}
+	t.Setenv(EnvPlugin, "external")
+	if BuiltIn(self) || VerifiedVersion(self) != TestedVersion {
+		t.Fatal("SSMT_PLUGIN=external must select the external plugin")
+	}
+}
+
+func TestRunOnceWorker(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake plugin relies on Unix signals")
+	}
+	t.Setenv("FAKE_PLUGIN", "worker-once")
+	out, err := RunOnce(context.Background(), workerSpec())
+	if err != nil || !strings.Contains(out, "hello from instance") {
+		t.Fatalf("%q %v", out, err)
 	}
 }

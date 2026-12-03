@@ -66,7 +66,7 @@ through EC2 Instance Connect on each connection, and closes idle tunnels by itse
  │ ssmt (core, Go)      │◀───────────────────────▶│ SSM Tunnel.app (Swift)│
  │ listener · relay     │                         │ menu bar UI           │
  └──────────┬───────────┘                         └───────────────────────┘
-            │ session-manager-plugin
+            │ ssmt session-worker (session-manager-plugin source, built in)
             ▼
    AWS Systems Manager ──▶ EC2 instance (SSM Agent)
 ```
@@ -82,7 +82,8 @@ the core as a child process and talks to it over a pipe; it opens no sockets and
   SSH tunnels also need `ec2-instance-connect` on the instance (preinstalled on Amazon Linux and Ubuntu AMIs).
 - IAM permissions for Session Manager, discovery and the SSH key push; see [Permissions](#permissions).
 
-`session-manager-plugin` is bundled with the app; the CLI uses the one on your `PATH`.
+Nothing else to install: the session-manager-plugin source is compiled into `ssmt`, and each session runs in its
+own `ssmt session-worker` process (`SSMT_PLUGIN=external` switches back to an installed plugin for one release).
 
 ## Permissions
 
@@ -175,13 +176,11 @@ the design document.
 
 Download the latest build from [Releases](../../releases):
 
-- **macOS app**: `SSM-Tunnel-<version>-macos.zip` (macOS 13 or later, Apple silicon and Intel; session-manager-plugin
-  is bundled). Unzip it and move `SSM Tunnel.app` to Applications. The app is not notarized yet, so macOS blocks the
+- **macOS app**: `SSM-Tunnel-<version>-macos.zip` (macOS 13 or later, Apple silicon and Intel). Unzip it and move `SSM Tunnel.app` to Applications. The app is not notarized yet, so macOS blocks the
   first launch: open System Settings › Privacy & Security and click Open Anyway, or run
   `xattr -dr com.apple.quarantine "/Applications/SSM Tunnel.app"`.
-- **CLI**: `ssmt_<version>_<os>_<arch>` for macOS (universal), Linux and Windows. On Linux and Windows, install
-  [session-manager-plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)
-  as well.
+- **CLI**: `ssmt_<version>_<os>_<arch>` for macOS (universal), Linux and Windows: a single file, nothing else to
+  install.
 - `SHA256SUMS` lists the checksums of all files.
 
 Or build from source (needs Go and Xcode):
@@ -290,6 +289,6 @@ real Windows instance. Open items are tracked in [section 10 of the design docum
 
 [Apache License 2.0](LICENSE). See [NOTICE](NOTICE).
 
-All Go dependencies use permissive licenses (Apache-2.0, BSD-3-Clause, MIT); none is copyleft. The app bundles
-`session-manager-plugin` from AWS as a separate program, under its own terms (its LICENSE and NOTICE). All license
-texts ship inside the app (About ▸ Third-Party Licenses); `tools/gennotices` generates the list for the Go modules.
+All Go dependencies use permissive licenses (Apache-2.0, BSD-2/3-Clause, MIT); none is copyleft. That includes the
+session-manager-plugin source from AWS (Apache-2.0), compiled into `ssmt`. All license texts and NOTICE files ship
+with every binary (in the app: About ▸ Third-Party Licenses); `tools/gennotices` generates them.

@@ -2,18 +2,21 @@ package plugin
 
 import (
 	"os"
-	"strings"
+	"regexp"
 	"testing"
 )
 
-// The plugin version bundled with the app must be the one whose direct-launch argument format was
-// verified (4.5). When upgrading the plugin, change both places together and re-verify the format.
-func TestPinnedVersionMatchesTested(t *testing.T) {
-	data, err := os.ReadFile("../../third_party/session-manager-plugin/VERSION")
+// go.mod pins the plugin source to the commit of a release tag, and SourceVersion names that release (5.1). The
+// plugin-update workflow changes both together; this catches a hand edit that changes only one shape.
+func TestSourcePin(t *testing.T) {
+	data, err := os.ReadFile("../../go.mod")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.TrimSpace(string(data)); got != TestedVersion {
-		t.Fatalf("third_party pins %s, but the code was verified against %s", got, TestedVersion)
+	if !regexp.MustCompile(`(?m)^\s+github\.com/aws/session-manager-plugin v0\.0\.0-\d{14}-[0-9a-f]{12}$`).Match(data) {
+		t.Fatal("go.mod must pin github.com/aws/session-manager-plugin to a release commit (a pseudo-version)")
+	}
+	if !regexp.MustCompile(`^\d+\.\d+\.\d+\.\d+$`).MatchString(SourceVersion) {
+		t.Fatalf("SourceVersion %q is not a plugin release number like 1.2.896.0", SourceVersion)
 	}
 }

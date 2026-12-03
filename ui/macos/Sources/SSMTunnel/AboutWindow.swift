@@ -24,8 +24,10 @@ struct AboutInfo {
                          repoURL: URL(string: s("SSMTRepoURL")).flatMap { $0.scheme == "https" ? $0 : nil })
     }
 
-    /// Whether the plugin is the bundled one or a locally installed one.
-    var pluginBundled: Bool { !pluginPath.isEmpty && pluginPath.hasPrefix(Bundle.main.bundleURL.path + "/") }
+    /// Whether the plugin is the source compiled into the core (its path is ssmt itself), bundled with the app, or a
+    /// locally installed one (SSMT_PLUGIN=external, 5.1).
+    var pluginBuiltIn: Bool { (pluginPath as NSString).lastPathComponent == "ssmt" }
+    var pluginBundled: Bool { pluginBuiltIn || (!pluginPath.isEmpty && pluginPath.hasPrefix(Bundle.main.bundleURL.path + "/")) }
     var pluginVerified: Bool { pluginVersion != nil && pluginVersion == testedVersion }
     /// The core ships inside the app, so versions should always match; they differ only when a core is swapped during development.
     var coreMatches: Bool { fullVersion.isEmpty || coreVersion.isEmpty || coreVersion == fullVersion }
@@ -45,12 +47,13 @@ struct AboutInfo {
     }
 
     var pluginSource: String {
-        pluginPath.isEmpty ? L("about.plugin.missing") : pluginBundled ? L("about.plugin.bundled") : L("about.plugin.local", ["path": Self.tilde(pluginPath)])
+        pluginPath.isEmpty ? L("about.plugin.missing") : pluginBuiltIn ? L("about.plugin.builtin")
+            : pluginBundled ? L("about.plugin.bundled") : L("about.plugin.local", ["path": Self.tilde(pluginPath)])
     }
 
     /// Diagnostics for an issue report. Always English, whatever the UI language, so maintainers can read them.
     func diagnostics(configPath: String) -> String {
-        let source = pluginPath.isEmpty ? "not found" : pluginBundled ? "bundled" : "local: \(Self.tilde(pluginPath))"
+        let source = pluginPath.isEmpty ? "not found" : pluginBuiltIn ? "built in" : pluginBundled ? "bundled" : "local: \(Self.tilde(pluginPath))"
         var lines = [
             "SSM Tunnel \(appVersion) (\(commit))",
             "core: \(coreVersion.isEmpty ? "unknown" : coreVersion)\(coreMatches ? "" : " (app is \(fullVersion))")",
@@ -163,6 +166,6 @@ final class AboutWindowController: NSWindowController {
 
     /// Third-Party Licenses: the in-app viewer (our license, session-manager-plugin, the Go modules in the core).
     static func showLicenses() {
-        LicensesWindowController.show(select: "session-manager-plugin")
+        LicensesWindowController.show(select: "github.com/aws/session-manager-plugin")
     }
 }

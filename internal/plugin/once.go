@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -28,14 +28,29 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 // waits for it to finish, and returns stdout. When ctx ends, the whole process group is ended. The
 // output may be sensitive (callers must keep it out of logs).
 func RunOnce(ctx context.Context, spec Spec) (string, error) {
-	cmd := exec.Command(spec.Path, spec.args()...)
+	cmd, input, err := spec.command()
+	if err != nil {
+		return "", err
+	}
 	cmd.Env = os.Environ()
-	cmd.Stdin = nil
+	var stdin io.WriteCloser
+	if input != nil {
+		if stdin, err = cmd.StdinPipe(); err != nil {
+			return "", err
+		}
+	}
 	var stdout, stderr limitedBuffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	configureCmd(cmd)
 	if err := cmd.Start(); err != nil {
 		return "", fmt.Errorf("start %s: %w", Binary, err)
+	}
+	if stdin != nil {
+		if err := feed(stdin, input); err != nil {
+			cmd.Process.Kill()
+			cmd.Wait()
+			return "", err
+		}
 	}
 	group, err := newProcessGroup(cmd)
 	if err != nil {

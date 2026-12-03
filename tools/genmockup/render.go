@@ -576,7 +576,7 @@ func (p *page) aboutView() string {
 	grid := g("core", esc(p.L("about.core.matches"))) +
 		g("session-manager-plugin", `<span class="mono">`+pluginVersion+`</span> <span class="k-green">`+
 			sf("checkmark.seal.fill", "green", "sf")+` `+esc(p.L("about.verified"))+`</span>`) +
-		g("", `<span class="cap s">`+esc(p.L("about.plugin.bundled"))+`</span>`) +
+		g("", `<span class="cap s">`+esc(p.L("about.plugin.builtin"))+`</span>`) +
 		g("macOS", esc(macOS))
 	body := `<div class="about"><div class="appicon">` + sf("tray.connected", "white", "sf") + `</div>` +
 		`<div class="an">SSM Tunnel</div><div class="k-sec">` + esc(p.L("about.version", "version", appVersion, "commit", appCommit)) + `</div>` +

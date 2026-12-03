@@ -8,7 +8,7 @@ const (
 	keyFP         = "SHA256:Zm9vYmFyYmF6cXV4ZXhhbXBsZWtleQ"
 	appVersion    = "0.3.0"
 	appCommit     = "abc1234"
-	pluginVersion = "1.2.835.0"
+	pluginVersion = "1.2.896.0" // the session-manager-plugin source release compiled into ssmt
 	macOS         = "26.1.0 · arm64"
 )
 

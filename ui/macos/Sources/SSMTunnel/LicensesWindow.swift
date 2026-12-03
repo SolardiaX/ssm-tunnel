@@ -11,9 +11,9 @@ struct LicenseComponent: Decodable, Identifiable, Hashable {
     var id: String { name }
 }
 
-/// The licenses shipped in the app: our own (Resources/Licenses/LICENSE, NOTICE), session-manager-plugin's
-/// (Resources/session-manager-plugin), and the Go modules linked into the core (Resources/Licenses/components.json,
-/// written by tools/gen-notices.py at build time). License texts are legal documents and are never translated.
+/// The licenses shipped in the app: our own (Resources/Licenses/LICENSE, NOTICE) and the Go modules linked into the
+/// core, session-manager-plugin's source included (Resources/Licenses/components.json, written by tools/gennotices
+/// at build time). License texts are legal documents and are never translated.
 enum Licenses {
     static let ourName = "SSM Tunnel"
 
@@ -36,11 +36,6 @@ enum Licenses {
         var out: [LicenseComponent] = []
         if let lic = read("Licenses/LICENSE") {
             out.append(LicenseComponent(name: ourName, license: "Apache-2.0", text: lic, notice: read("Licenses/NOTICE")))
-        }
-        if let lic = read("session-manager-plugin/LICENSE") {
-            let notice = [read("session-manager-plugin/NOTICE"), read("session-manager-plugin/THIRD-PARTY")]
-                .compactMap { $0 }.joined(separator: "\n\n")
-            out.append(LicenseComponent(name: "session-manager-plugin", license: "Apache-2.0", text: lic, notice: notice))
         }
         if let data = read("Licenses/components.json")?.data(using: .utf8),
            let go = try? JSONDecoder().decode([LicenseComponent].self, from: data) {

@@ -106,7 +106,7 @@ func linkedModules(target string) ([]module, error) {
 
 func build(mods []module) (string, []Component, error) {
 	out := []string{"Third-party software in ssmt (the SSM Tunnel core)", strings.Repeat("=", 51), "",
-		"session-manager-plugin, bundled separately, ships its own LICENSE, NOTICE and THIRD-PARTY files.", ""}
+		"The session-manager-plugin source is compiled into ssmt; its license and NOTICE are below.", ""}
 	seen := map[[32]byte]string{}
 	byName := map[string]*Component{}
 	for _, m := range mods {

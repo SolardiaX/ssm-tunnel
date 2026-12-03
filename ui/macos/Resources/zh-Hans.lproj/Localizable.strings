@@ -245,6 +245,7 @@
 "about.unverified.tip" = "验证过的版本是 {version}";
 "about.plugin.missing" = "找不到";
 "about.plugin.bundled" = "随 app 打包";
+"about.plugin.builtin" = "内置于 core";
 "about.plugin.local" = "本机安装：{path}";
 "about.copy_diagnostics" = "复制诊断信息";
 "about.copy_diagnostics.tip" = "版本、系统、plugin 来源、配置和日志的位置、自检警告。不含账号 ID、实例 ID 或任何凭证";

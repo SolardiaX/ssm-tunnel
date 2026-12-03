@@ -22,7 +22,7 @@ The app does one thing: **a local SSM tunnel**, plus the minimum of supporting f
 - **The core's lifetime follows the UI**: when the UI quits, crashes, or is force-killed, the core exits with it and closes all tunnels. **No standalone background daemon, no system service registration, no local socket listener.** To keep tunnels running in the background long-term, run `ssmt connect` in a terminal. This principle removes four whole subsystems: daemonization; service registration and exit-code semantics; local socket permissions and stale-socket cleanup; and "duplicating core decision logic in the client when the CLI is unavailable".
 - So that CLIs and IDEs can use tunnels directly, the app generates an SSH config snippet that **contains only data, no executable directives**, and the user decides whether to `Include` it (see 4.10).
 - When a session ends, it ends: after an idle disconnect or a server-side disconnect, the app **does not re-establish the session automatically**; clients fail to connect immediately, and the user reconnects from the menu. This matches the behavior of `aws ssm start-session` and `aws sso login`.
-- **The only external process the core starts** is `session-manager-plugin` (plus `aws sso login` only when the fallback `SSMT_SSO_LOGIN=aws-cli` is set, and the browser opener `open` / `xdg-open` for `ssmt login`); the only child process the UI starts is the core itself. Processes are always started with an argument array, **never through a shell**.
+- **The only external process the core starts** is itself, as `ssmt session-worker` for each session (5.1; `session-manager-plugin` only with the fallback `SSMT_PLUGIN=external`; plus `aws sso login` only when the fallback `SSMT_SSO_LOGIN=aws-cli` is set, and the browser opener `open` / `xdg-open` for `ssmt login`); the only child process the UI starts is the core itself. Processes are always started with an argument array, **never through a shell**.
 - **The app does not touch existing identities on the instance**: it does not join a domain, and does not modify `Administrator`, any domain account, or any pre-existing account. The only exception is Windows RDP credential provisioning, which the user enables explicitly, tunnel by tunnel, in the config; it only manages one local account dedicated to the app (see 4.11).
 - The app **stores no credentials**. For SSH, the app only generates and manages its own dedicated key and **never reads the user's other private keys**; once generated, it never reads that private key again either — pushes use only the public key.
 
@@ -30,7 +30,7 @@ The app does one thing: **a local SSM tunnel**, plus the minimum of supporting f
 
 | Step | User action | App behavior | Section |
 |---|---|---|---|
-| 1 | Run the app | Self-check that `session-manager-plugin` exists and its version is recent enough; load the config; acquire the single-instance lock. If automatic sign-in was chosen last time, check whether the credentials are valid | 4.9 |
+| 1 | Run the app | Self-check the built-in session-manager-plugin version (or, with `SSMT_PLUGIN=external`, that the plugin exists and is a verified version); load the config; acquire the single-instance lock. If automatic sign-in was chosen last time, check whether the credentials are valid | 4.9 |
 | 2 | Choose a profile in the menu and sign in | List the allowed profiles in `~/.aws/config` (SSO, `credential_process`, AssumeRole); start sign-in according to type; remember the choice | 4.2 |
 | 3 | First sign-in (or click "Refresh Instances") | Scan the profile's instances (every enabled region in the account when the config has no `regions`), assign local ports starting at `port_base` (default 23000), and write them to the config after the user confirms | 4.3 |
 | 4 | Click an instance to connect or disconnect | Start an SSM session and listen on `127.0.0.1:port`. Push the public key automatically when an SSH client connects; for a Windows tunnel with credential provisioning enabled, generate and show the RDP password at this point | 4.5, 4.6, 4.11 |
@@ -346,12 +346,12 @@ Why the core listens itself:
    - If `ec2:StartInstances` is denied, say so with its own message ("Not authorized to start the instance"), **not** "No access": that state is about `StartSession`, which may well be allowed. Without `ec2:DescribeInstances` the stopped check is skipped and the flow continues as before.
 3. **Try to bind the listeners on both stacks directly** (see listen addresses below); don't check for a free port and then bind — there is a race in between. If bind fails, handle it by the rules above.
 4. Call `ssm:StartSession` via the SDK with the document `AWS-StartPortForwardingSession` and parameters `portNumber=<remote_port>`, `localPortNumber=0`, letting the plugin pick a random local port. The default of `localPortNumber` is already `0`; the documentation says "An open port is chosen at run-time if not provided", so it can also be omitted.
-5. Start `session-manager-plugin` directly and pass it the `StartSession` response, **without going through the `aws` CLI** (argument format below). Read the port it actually listens on from the plugin's stdout; the output format is `Port 62195 opened for sessionId <id>.`.
+5. Start a session worker, `ssmt session-worker`, and pass it the `StartSession` response **on stdin**, without going through the `aws` CLI (5.1; input format below). The worker runs the plugin's own code, compiled into `ssmt`, so it prints what the plugin prints: read the port it actually listens on from its stdout, `Port 62195 opened for sessionId <id>.`.
 6. If this tunnel has `rdp.provision_account` enabled, provision RDP credentials (see 4.11). Failure only degrades to a notice and doesn't affect tunnel usability.
    - If the instance's agent is below 3.0.222, **notify once on the first connection**: "This instance's SSM Agent is old and supports only one connection at a time; opening more terminals or reconnecting RDP may fail." Once shown, record it in the state file and don't repeat it. Don't block the connection — the single-connection case works fine.
 7. For each accepted client connection, forward to the plugin's port.
 
-**Argument format for starting the plugin directly** (captured from the `aws` CLI's invocation with a PATH shim and reproduced in testing, plugin version 1.2.835.0):
+**What the worker receives**: one JSON object on stdin with the values below; the worker hands them to the plugin's entry point as an in-memory argument list, so **the token never appears on a command line** (7.1). They are the plugin's own positional arguments, captured from the `aws` CLI's invocation with a PATH shim; with the fallback `SSMT_PLUGIN=external` they are passed to an installed `session-manager-plugin` as command-line arguments, in this order (verified on 1.2.835.0):
 
 | Position | Content |
 |---|---|
@@ -362,7 +362,9 @@ Why the core listens itself:
 | argv[5] | The original request parameters JSON: `{"Target":"i-...","DocumentName":"AWS-StartPortForwardingSession","Parameters":{"portNumber":["22"],"localPortNumber":["0"]}}`. Note that every value in `Parameters` is an **array** |
 | argv[6] | endpoint URL, e.g. `https://ssm.ap-northeast-1.amazonaws.com` |
 
-Confirmed in testing: calling `StartSession` via the SDK ourselves and handing the response to a separately started plugin establishes the session normally — the token is not single-use within its validity period. The supported plugin version range must be pinned, and the version checked during the startup self-check.
+Confirmed in testing: calling `StartSession` via the SDK ourselves and handing the response to a separately started process establishes the session normally — the token is not single-use within its validity period.
+
+**The worker's lifeline**: the core keeps the worker's stdin open for as long as the session runs. When the core exits or is killed, the pipe closes and the worker exits at once, so no orphan keeps a session alive; the next start still terminates the session on the AWS side from the pid record (below). Startup cleanup also ends a leftover worker, recognized by being the same executable and orphaned (its parent is gone), so a live `ssmt` that reused the pid is never touched.
 
 **Rollback on failure**: if step 4 or 5 fails, close any listeners already opened, end any plugin already started, call `TerminateSession`, and then set the state to "error". **Never leave a port that listens but cannot forward**, otherwise clients will connect and then hang.
 
@@ -650,12 +652,12 @@ func (t *Tunnel) connClosed() {
 
   **The lock must be taken on a separate sidecar file** (`.../ssmt/state.lock`), **never on the protected file itself**. Because `flock` binds to **the inode, not the path**, and `config.yaml`, `known_hosts`, and the key are exactly the files we ourselves require to be replaced atomically via "write temporary file + rename" — once one is replaced, the old lock stays on the unlinked inode, and a second process gets the lock on the new inode anyway, so **mutual exclusion silently stops working**. The failure is silent — the second process reports no error, and both sides believe they hold the lock. A sidecar lock and "replace protected files by rename" don't conflict; they complement each other. The implementation needs a dedicated test that mutual exclusion still holds after the lock file is replaced or deleted.
 - **`state.json` is not covered by this lock**; it uses **last-write-wins**. `serve` and multiple `ssmt connect` processes all write it (`pids/`, "show only once" flags, `AccessDenied` memory), and concurrent writes may overwrite each other, but it contains nothing that can't be rebuilt — the worst case is a notice shown once more or sequence numbers re-inferred from the config (see 4.1). Every write still goes through "temporary file + rename", so the file itself is never corrupted. Under `pids/` each tunnel has its own file, so there are no conflicts by construction.
-- **Startup self-check**: check that `session-manager-plugin` exists and its version meets the minimum. The AWS CLI is not needed (SSO sign-in is native, 4.2); only with `SSMT_SSO_LOGIN=aws-cli` is `aws` CLI v2 checked. If anything is missing, show installation guidance at the top of the menu.
+- **Startup self-check**: report the session-manager-plugin version compiled into `ssmt` (with `SSMT_PLUGIN=external`: check that the plugin exists and is the verified version). The AWS CLI is not needed (SSO sign-in is native, 4.2); only with `SSMT_SSO_LOGIN=aws-cli` is `aws` CLI v2 checked. If anything is missing, show installation guidance at the top of the menu.
 - **Sleep/wake and network changes**: after waking, check each tunnel's plugin process. Processes that have exited are retried as "other abnormal"; for expired credentials, prompt to sign in.
 - **Launch at login (optional)**: `SMAppService` or a LaunchAgent on macOS, the registry Run key on Windows, XDG autostart on Linux.
 - **Every external call needs its own deadline**, all derived from one root ctx. Without per-call deadlines, one hung call (stalled network, corporate identity prompt, paused VPN) **blocks the goroutine that issued it forever**, and that goroutine may be the one running credential refresh, session cleanup, or startup — after which only a restart recovers. Give operations that may be interactive a longer budget (`aws sso login` waits for the user to click in the browser; **without a timeout it hangs forever**), and read-only queries a short one.
   - Also **tighten the AWS SDK's built-in retryer**: by default it retries for a long time, and multiplied with our own retries it amplifies throttling.
-- **About**: a small separate window. It shows the version (the tag when built on a tag, the commit for development builds; `CFBundleVersion` uses the commit count), whether the core is the same version as the app, whether the plugin version is verified and whether it is bundled with the app or installed locally, and the macOS version and architecture; "Copy Diagnostics" is for issues, with the user directory in paths replaced by `~` and no account IDs, instance IDs, or credentials; "Third-Party Licenses" selects the plugin's NOTICE and LICENSE in Finder (Apache-2.0 requires including them when distributing); the project homepage link is determined by `REPO_URL` at packaging time and hidden when empty. The copyright reads "© ssm-tunnel contributors", with no personal names.
+- **About**: a small separate window. It shows the version (the tag when built on a tag, the commit for development builds; `CFBundleVersion` uses the commit count), whether the core is the same version as the app, whether the plugin version is verified and whether it is built into the core or installed locally (`SSMT_PLUGIN=external`), and the macOS version and architecture; "Copy Diagnostics" is for issues, with the user directory in paths replaced by `~` and no account IDs, instance IDs, or credentials; "Third-Party Licenses" opens the in-app license viewer at the plugin's LICENSE and NOTICE (Apache-2.0 requires including them when distributing); the project homepage link is determined by `REPO_URL` at packaging time and hidden when empty. The copyright reads "© ssm-tunnel contributors", with no personal names.
 
 ### 4.10 Client Tool Support
 
@@ -877,10 +879,11 @@ An SSM tunnel has two layers:
 | Option | Approach | Conclusion |
 |---|---|---|
 | ① CLI + plugin | Start an `aws ssm start-session` child process | Not adopted. Depends on two external programs, and errors can only be parsed from stderr |
-| ② SDK + plugin + relay | The SDK handles the control plane, the plugin is started directly, and the app listens on the local port itself | **Adopted.** AWS is responsible for protocol compatibility, the security review scope is small, and the relay solves idle detection and the timing of public key pushes |
-| ③ SDK + embedded data channel | Compile the official plugin's data channel code in as a library, or implement the protocol ourselves | Consider later. Benefits: a single binary and no token on the command line; cost: tracking an undocumented protocol long-term |
+| ② SDK + plugin + relay | The SDK handles the control plane, AWS's prebuilt plugin is started directly, and the app listens on the local port itself | Used until v0.5; kept as the fallback `SSMT_PLUGIN=external` for one release. Its drawbacks: the token on the plugin's command line (7.1), and a separate binary to ship and verify on every platform |
+| ③ SDK + embedded data channel, in-process | Compile the official plugin's data channel code in as a library, or implement the protocol ourselves | Not adopted. A panic in one of the plugin's goroutines can't be recovered from outside and would end the whole core, with every tunnel |
+| ④ SDK + plugin source + session worker + relay | ③'s source, but every session runs in a separate process: the core starts itself as `ssmt session-worker` | **Adopted.** One binary on every platform with nothing else to install or verify; the token goes through a pipe, never a command line; a crash still ends only one session; the relay and the process handling of ② stay as they are |
 
-The one drawback of option ② that can't be eliminated: **the token returned by `StartSession` appears in the plugin's command-line arguments** (see 7.1).
+**How the plugin source is used**: go.mod pins `github.com/aws/session-manager-plugin` to the commit of a release tag (`plugin.SourceVersion` names the release), so builds are reproducible and `go.sum` guards the supply chain. The worker calls the plugin's own entry point with an in-memory argument list, so its behavior, StreamUrl validation included, is the release's. The repository has no go.mod — AWS builds it GOPATH-style from `vendor/` — so Go can't see which versions of its dependencies it was tested with: the data-path ones (`xtaci/smux`, `gorilla/websocket`) are pinned by hand to the vendored copies and checked by `tools/plugindeps` in CI; `github.com/twinj/uuid`, whose repository no longer exists, is a copy of the vendored one under `third_party/` with a `replace`. Releases are followed on purpose rather than built against "latest": `.github/workflows/plugin-update.yml` opens a pull request when AWS tags a new release, and it is merged after the checks and a test tunnel, because the plugin's packages are not a stable API.
 
 ### 5.2 Overall Architecture: Core + Native UIs
 
@@ -898,7 +901,7 @@ The one drawback of option ② that can't be eliminated: **the token returned by
      │ SSH config snippet generation · logging                                    │
      └──────────────────────────────────┬────────────────────────────────────────┘
                                         ▼
-                          session-manager-plugin (bundled with the app)
+                          ssmt session-worker (one per session, plugin source compiled in)
 ```
 
 **Why split it this way**: this app's UI is small (a menu, one or two dialogs, notifications), and the logic is all underneath. Splitting it means:
@@ -923,11 +926,10 @@ The one drawback of option ② that can't be eliminated: **the token returned by
 The UI layer is only responsible for: showing menus and windows, turning user actions into RPC calls, and showing the state and notifications the core pushes. **The UI does not read or write config files, does not call AWS, and does not handle any credentials or keys** — it can't even get the RDP password; copying the password is done by having the core write the clipboard itself (see 4.11).
 
 **Packaging**
-- macOS: the UI program goes under `SSM Tunnel.app/Contents/MacOS/`, `ssmt` and `session-manager-plugin` under `Contents/Helpers/` (executable code only; plain files there would break the signature's sealing), and the plugin's NOTICE, LICENSE, THIRD-PARTY under `Contents/Resources/session-manager-plugin/`. Every binary must be signed and the whole app notarized.
-- **Pinned plugin version**: `third_party/session-manager-plugin/VERSION` (currently 1.2.835.0, the version whose argument format was tested in 4.5). `tools/fetch-plugin.sh` downloads the arm64 and x86_64 packages from AWS by version number and verifies three things — the downloaded packages' SHA-256 matches the committed `SHA256SUMS`, the binaries are signed with Amazon's Developer ID (Team ID `94KV3E626L`) and pass strict `codesign` verification, and the version number in the package matches — then merges them into a universal binary with `lipo` (each architecture keeps its own original signature; no re-signing). When upgrading, change `VERSION` and `plugin.TestedVersion` in the code together (a test checks this), and re-verify the argument format.
-- Windows: MSIX or MSI installer, with all three programs Authenticode-signed.
-- When the CLI is distributed on its own (e.g. via Homebrew or an organization's internal software distribution channel), `ssmt` and `session-manager-plugin` are distributed together.
-- `session-manager-plugin` is under the Apache 2.0 license; keep the NOTICE file. The bundled pinned version is used by default; the config can switch to the version installed on the system.
+- macOS: the UI program goes under `SSM Tunnel.app/Contents/MacOS/` and `ssmt` under `Contents/Helpers/` (executable code only; plain files there would break the signature's sealing). There is no separate plugin binary: the session workers are `ssmt` itself. Every binary must be signed and the whole app notarized.
+- Windows: MSIX or MSI installer, with both programs Authenticode-signed.
+- The CLI is a single file on every platform (`ssmt`); it needs nothing else installed.
+- The session-manager-plugin source is Apache-2.0: its LICENSE and NOTICE ship with every binary through `tools/gennotices`, together with those of every other Go module linked in (in the app: About ▸ Third-Party Licenses).
 
 ### 5.3 Naming
 
@@ -997,7 +999,7 @@ The core and the CLI are the same binary.
 | `ssmt rdp forget <name>` | Delete the `ssmt-*` accounts the app created on this instance (see 4.11) |
 | `ssmt config path` / `reload` / `check` | Config file path, reload, validate only without running |
 | `ssmt config prune [--yes]` | Remove the tunnels whose instance no longer exists, with their known_hosts entries (4.3). Checks every profile that has tunnels, lists what will be removed and asks; profiles that can't be checked are named and left alone |
-| `ssmt doctor` | Startup self-check (see 4.9): plugin version, `aws` CLI availability, config validity, port usage, and known `AccessDenied` results (e.g. the account isn't authorized for RDP credential provisioning, see Section 6) |
+| `ssmt doctor` | Startup self-check (see 4.9): the built-in plugin version (or the external one with `SSMT_PLUGIN=external`), `aws` CLI availability with `SSMT_SSO_LOGIN=aws-cli`, config validity, port usage, and known `AccessDenied` results (e.g. the account isn't authorized for RDP credential provisioning, see Section 6) |
 | `ssmt version` | Version (the git tag it was built from), commit, UI ↔ core protocol version, Go version and platform; `--json` for scripts; `ssmt --version` is the same |
 | `ssmt serve --stdio` | JSON-RPC service for the UI (see 5.4), not for users |
 
@@ -1021,7 +1023,7 @@ The core and the CLI are the same binary.
   - If the instance is neither domain-joined nor has a local account you know, you can enable **RDP credential provisioning** (see 4.11), in which the app manages a dedicated local account. It is off by default, must be enabled explicitly per tunnel, and **should not be used on domain-joined instances**.
 
 **Local**
-- `session-manager-plugin`: bundled with the app; users don't need to install it separately (see 5.2).
+- Nothing else to install: the session-manager-plugin source is compiled into `ssmt` (see 5.1, 5.2).
 - Usable profiles in `~/.aws/config`, of the types in 4.2.
 
 **Which actions the app needs**
@@ -1132,7 +1134,7 @@ If the organization requires custom session documents, a document name per profi
 5. **Strictly limit scope when modifying files shared with the user**: only entries in `~/.ssh/known_hosts` that are shaped like instance IDs and are in the app's own config are ever removed, with a backup first and an atomic write (see 4.6); `~/.ssh/config` is **never modified** — the app only provides the `Include` line for the user to add (see 4.10.2).
 6. **Static-key profiles are not offered**; only SSO, `credential_process`, and AssumeRole with those as the source are allowed.
 7. **The config identifies instances only by instance ID.** Tags are for display only and must be character-filtered; tags never take part in building commands or in matching instances.
-8. **Never run arbitrary commands.** The only external processes are `session-manager-plugin` and, for `ssmt login`, the browser opener (plus `aws sso login` with the fallback `SSMT_SSO_LOGIN=aws-cli`), started with argument arrays, never through a shell; all arguments are validated by the rules in 4.1. The generated SSH config snippet contains only data, with no `ProxyCommand`, `LocalCommand`, `Match exec`, or any other directive that would be executed (see 4.10.2).
+8. **Never run arbitrary commands.** The only external processes are `ssmt` itself as a session worker (an installed `session-manager-plugin` with the fallback `SSMT_PLUGIN=external`) and, for `ssmt login`, the browser opener (plus `aws sso login` with the fallback `SSMT_SSO_LOGIN=aws-cli`), started with argument arrays, never through a shell; all arguments are validated by the rules in 4.1. The generated SSH config snippet contains only data, with no `ProxyCommand`, `LocalCommand`, `Match exec`, or any other directive that would be executed (see 4.10.2).
 9. **Never map local port 3389** (see 7.1).
 10. **Never log tokens or the `StartSession` response**; logs must be rotated.
 11. **Automatic idle disconnect**, to shorten the window during which tunnels are exposed.
@@ -1149,7 +1151,7 @@ If the organization requires custom session documents, a document name per profi
 | Old Agents don't support multiplexing | One session can carry only one TCP connection |
 | Limited bandwidth | Transferring large files over SSM is slow |
 | `TargetNotConnected` is ambiguous | A wrong region, an instance not registered with SSM, and an offline instance all produce this error. So check `PingStatus` before connecting (see 4.5) |
-| Session token appears in command-line arguments | The plugin's launch arguments include the `StartSession` response, visible to other users on the same machine via `ps`. The token is short-lived, which is acceptable on a single-user machine; option ③ would eliminate this |
+| ~~Session token appears in command-line arguments~~ | **Fixed by the session worker (5.1)**: the `StartSession` response goes to the worker on stdin, never on a command line, so `ps` shows only `ssmt session-worker`. Only the fallback `SSMT_PLUGIN=external` still passes it as an argument, as the AWS CLI does |
 | Loopback ports have no authentication | While a tunnel is open, any process on the machine can connect to the app's port and the plugin's random port, but still has to pass the remote host's SSH or RDP authentication. Idle disconnect shortens the exposure |
 | Public key valid for only 60 seconds | Hence pushed as each connection comes in, not when the tunnel is established (see 4.6) |
 | Host key verification | Tunnel addresses are all loopback, so `HostKeyAlias` must be used to record by instance ID in `~/.ssh/known_hosts`, otherwise port reuse causes false alarms (see 4.6). The first connection is still a trust prompt, same as ordinary SSH. **GUI tools and RDP clients don't support this mechanism**; they remember host keys or certificates by address, and can only be cleaned up in each tool itself |
@@ -1284,7 +1286,7 @@ Before using any third-party tool within an organization, make sure it complies 
 ### 9.3 Checklist Before Rollout
 
 - Name an owner for the tool and complete a security review (the tool handles credentials, opens local listening ports, and pushes SSH public keys).
-- `session-manager-plugin` is bundled with the app: comply with the Apache 2.0 license and keep the NOTICE file; on macOS the embedded binary must also be signed and notarized.
+- The session-manager-plugin source is compiled into `ssmt`: comply with its Apache 2.0 license and keep its NOTICE (`tools/gennotices` collects both); review its updates like any dependency (5.1).
 - Decide on distribution channels: the CLI can be distributed via Homebrew or GitHub Releases; the macOS and Windows apps can go through the organization's software distribution system (MDM, etc.).
 - First make sure there isn't an existing tool that can be used or extended directly. For Windows instances, also evaluate whether Fleet Manager's browser RDP meets the need.
 - No telemetry is collected by default.
@@ -1389,5 +1391,5 @@ Things still to verify or decide. Settled items are struck through and kept for 
 | ~~errno testing of dual-stack bind~~ | **Done on macOS** (`internal/tunnel/listen_test.go`): with IPv6 working, both stacks can be connected to; when `[::1]:port` is taken, `PortInUseError` is reported and IPv4 is rolled back, with `EADDRINUSE` preserved in the error chain; `127.0.0.1:port` being taken is reported the same way. "IPv6 disabled on the system" is hard to reproduce on real hardware, so it is covered by injecting `EAFNOSUPPORT` / `EADDRNOTAVAIL`; unknown errnos are treated as failure (fail closed). Side finding: when another process holds the **wildcard address** (`[::]`, `0.0.0.0`), on macOS our bind to the specific loopback address still succeeds, and all connections land on our side, so nothing is intercepted. **Not yet verified**: Linux (wildcard occupation is expected to report `EADDRINUSE` directly) and Windows (the error codes are Winsock's 10047/10048/10049, mapped separately; listeners set `SO_EXCLUSIVEADDRUSE` to stop processes of the same user from binding exactly the same address with `SO_REUSEADDR` to steal connections) | Phase 1 (Linux, Windows to be verified) |
 | Whether GUI tools follow `Include` | Open | Termius, Royal TSX, etc. claim to import hosts from `~/.ssh/config`; test whether they read snippets pulled in by `Include` (see 4.10, 9.4) |
 | Actual distribution of `HashKnownHosts` | Open | Confirm the defaults on common Linux distributions and macOS (macOS tested locally is `no`), and the wording of the message when the user already has hashed entries |
-| Compatible plugin version range | Open | The format of the 6 positional arguments is verified on 1.2.835.0. Confirm whether lower and higher versions match, and settle the minimum version for the self-check |
-| ~~Redistributing the session-manager-plugin binary~~ | **Done** | The app bundles AWS's prebuilt plugin. Its LICENSE is Apache-2.0, and its NOTICE says the binary "constitutes AWS Content as defined in the AWS Customer Agreement" and is licensed under that agreement. Release builds bundle only the pinned copy whose hash and Amazon signature `tools/fetch-plugin.sh` verifies, with its LICENSE, NOTICE and THIRD-PARTY files. The CLI archives for Linux and Windows don't bundle it and use the one on `PATH`. Releases are built by `.github/workflows/release.yml` when a version tag is pushed |
+| ~~Compatible plugin version range~~ | **Done** | With the source compiled in, the version is whatever go.mod pins (5.1). Only the fallback `SSMT_PLUGIN=external` still depends on the 6 positional arguments, verified on 1.2.835.0 |
+| ~~Redistributing the session-manager-plugin binary~~ | **Done** | No binary is redistributed any more: the plugin's Apache-2.0 source is compiled into `ssmt` (5.1), and its LICENSE and NOTICE ship with it. Releases are built by `.github/workflows/release.yml` when a version tag is pushed |

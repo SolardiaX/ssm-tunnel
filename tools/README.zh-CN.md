@@ -14,11 +14,10 @@ Windows 实例是 4.11 唯一还没验证过的那部分所必需的。环境通
 | `SSMT_TEST_INSTANCE` | 测试实例 ID（Linux，装有 `ec2-instance-connect`） |
 | `SSMT_TEST_ACCOUNT` | 账号 ID，仅 `verify-iam-policy.sh` 需要 |
 
-`session-manager-plugin` 的路径仍写死为 `/usr/local/bin/session-manager-plugin`。
+`session-manager-plugin` 的路径仍写死为 `/usr/local/bin/session-manager-plugin`；`verify-plugin.sh` 验证的是 `SSMT_PLUGIN=external` 时使用的外部 plugin。
 
 | 文件 | 用途 |
 |---|---|
-| `fetch-plugin.sh` | 下载并校验随 app 打包的 session-manager-plugin（锁定版本、哈希、Amazon 签名），见 `third_party/session-manager-plugin/README.zh-CN.md` |
 | `test-linux.sh` | 在 Linux 容器里跑测试（`make test-linux`）：本机交叉编译测试二进制，容器里不需要 Go；用普通用户跑、仓库只读挂载 |
 | `gen-icon.swift` | 生成 macOS app 图标 `ui/macos/Resources/AppIcon.icns`（CoreGraphics 自己画，不用 SF Symbols）：`swift tools/gen-icon.swift ui/macos/Resources/AppIcon.icns` |
 | `genmockup/` | 生成界面示意稿 `docs/ssm-tunnel-mockup.html`（英文）和 `docs/ssm-tunnel-mockup.zh-CN.html`（中文）。文字取自 app 的字符串表（`ui/macos/Resources/*.lproj/Localizable.strings`），菜单由移植自 Swift 代码的逻辑生成，所以界面改动后同步修改它，然后运行：`go run ./tools/genmockup`（可选参数：输出目录，默认 `docs/`）。缺字符串 key 时直接报错 |

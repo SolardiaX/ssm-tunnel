@@ -860,20 +860,22 @@ func (m *Manager) Shutdown() { m.DisconnectAll() }
 type SelfCheck struct {
 	Plugin        string `json:"plugin"`
 	PluginVersion string `json:"pluginVersion,omitempty"`
-	// TestedVersion is the verified plugin version (the one bundled with the app); the UI's About marks it "Verified" based on this.
+	// TestedVersion is the verified plugin version (the compiled-in release, or for SSMT_PLUGIN=external the version
+	// whose direct-launch format was verified); the UI's About marks it "Verified" based on this.
 	TestedVersion string  `json:"testedVersion"`
 	Warnings      []msg.M `json:"warnings,omitempty"`
 }
 
 // Check runs the startup self-check.
 func (m *Manager) Check(ctx context.Context) SelfCheck {
-	sc := SelfCheck{Plugin: m.env.PluginPath, TestedVersion: plugin.TestedVersion}
+	want := plugin.VerifiedVersion(m.env.PluginPath)
+	sc := SelfCheck{Plugin: m.env.PluginPath, TestedVersion: want}
 	if v, err := plugin.Version(ctx, m.env.PluginPath); err != nil {
 		sc.Warnings = append(sc.Warnings, msg.From(err))
 	} else {
 		sc.PluginVersion = v
-		if v != plugin.TestedVersion {
-			sc.Warnings = append(sc.Warnings, msg.New("check.plugin_unverified", "version", v, "tested", plugin.TestedVersion))
+		if v != want {
+			sc.Warnings = append(sc.Warnings, msg.New("check.plugin_unverified", "version", v, "tested", want))
 		}
 	}
 	if w := awsFilesMismatch(m.env.StateDir); !w.IsZero() {

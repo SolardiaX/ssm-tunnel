@@ -15,11 +15,10 @@ hasn't been verified yet. The environment is passed in via environment variables
 | `SSMT_TEST_INSTANCE` | Test instance ID (Linux, with `ec2-instance-connect` installed) |
 | `SSMT_TEST_ACCOUNT` | Account ID, needed only by `verify-iam-policy.sh` |
 
-The path of `session-manager-plugin` is still hard-coded as `/usr/local/bin/session-manager-plugin`.
+The path of `session-manager-plugin` is still hard-coded as `/usr/local/bin/session-manager-plugin`; `verify-plugin.sh` checks the external plugin used with `SSMT_PLUGIN=external`.
 
 | File | Purpose |
 |---|---|
-| `fetch-plugin.sh` | Downloads and verifies the session-manager-plugin bundled with the app (pinned version, hashes, Amazon signature); see `third_party/session-manager-plugin/README.md` |
 | `test-linux.sh` | Runs the tests in a Linux container (`make test-linux`): the test binaries are cross-compiled on the host, so the container doesn't need Go; runs as a regular user with the repository mounted read-only |
 | `gen-icon.swift` | Generates the macOS app icon `ui/macos/Resources/AppIcon.icns` (drawn with CoreGraphics, no SF Symbols): `swift tools/gen-icon.swift ui/macos/Resources/AppIcon.icns` |
 | `genmockup/` | Generates the UI mockup `docs/ssm-tunnel-mockup.html` (English) and `docs/ssm-tunnel-mockup.zh-CN.html` (Chinese). Labels come from the app's string tables (`ui/macos/Resources/*.lproj/Localizable.strings`) and the menu is built by a port of the Swift code, so update it when the UI changes, then run: `go run ./tools/genmockup` (optional argument: output directory, default `docs/`). It fails on a missing string key |

@@ -245,6 +245,7 @@
 "about.unverified.tip" = "The verified version is {version}";
 "about.plugin.missing" = "Not found";
 "about.plugin.bundled" = "Bundled with the app";
+"about.plugin.builtin" = "Built into the core";
 "about.plugin.local" = "Installed locally: {path}";
 "about.copy_diagnostics" = "Copy Diagnostics";
 "about.copy_diagnostics.tip" = "Versions, system, plugin source, config and log locations, self-check warnings. No account IDs, instance IDs or credentials.";

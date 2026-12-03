@@ -37,9 +37,9 @@ When adding text: add the key to both `Localizable.strings` files. For a new cor
 
 ## Packaging
 
-`Contents/MacOS/SSMTunnel` (UI), `Contents/Helpers/ssmt` (core), `Contents/Helpers/session-manager-plugin`.
-The plugin is the version pinned in `third_party/session-manager-plugin/` (when missing, `tools/fetch-plugin.sh` is called automatically to download and verify it; see the README there), keeping AWS's own signature; the license files go in `Contents/Resources/session-manager-plugin/`.
-Only if the download fails does it fall back to copying the locally installed one (with a warning); `FETCH_PLUGIN=0` skips the download.
+`Contents/MacOS/SSMTunnel` (UI) and `Contents/Helpers/ssmt` (core). There is no separate plugin binary: the
+session-manager-plugin source is compiled into `ssmt`, which runs each session as `ssmt session-worker` (design doc 5.1).
+The licenses and NOTICE files of everything linked into the core go in `Contents/Resources/Licenses/`.
 Official distribution requires switching to Developer ID signing and notarization.
 
 ## GUI Tests

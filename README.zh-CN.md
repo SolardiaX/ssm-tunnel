@@ -59,7 +59,7 @@ SSM Session Manager 不用向网络开放实例就能转发端口，但原生用
  │ ssmt（core，Go）      │◀───────────────────────▶│ SSM Tunnel.app（Swift）│
  │ 监听 · 转发           │                         │ 菜单栏界面             │
  └──────────┬───────────┘                         └───────────────────────┘
-            │ session-manager-plugin
+            │ ssmt session-worker（内置 session-manager-plugin 源码）
             ▼
    AWS Systems Manager ──▶ EC2 实例（SSM Agent）
 ```
@@ -75,7 +75,8 @@ SSM Session Manager 不用向网络开放实例就能转发端口，但原生用
   SSH 隧道还需要实例上有 `ec2-instance-connect`（Amazon Linux 和 Ubuntu 的官方 AMI 已预装）。
 - Session Manager、实例发现和 SSH 公钥推送所需的 IAM 权限，见[权限](#权限)。
 
-`session-manager-plugin` 随 app 打包；CLI 使用 `PATH` 里的那一个。
+不需要另外安装任何东西：session-manager-plugin 的源码已编进 `ssmt`，每个会话在单独的 `ssmt session-worker` 进程里运行
+（`SSMT_PLUGIN=external` 可以切回本机安装的 plugin，保留一个版本）。
 
 ## 权限
 
@@ -166,12 +167,10 @@ app 仅有的 EC2 写操作，每次都会先确认。EBS 卷用客户托管 KMS
 
 从 [Releases](../../releases) 下载最新版本：
 
-- **macOS app**：`SSM-Tunnel-<版本>-macos.zip`（macOS 13 或更高版本，支持 Apple 芯片和 Intel；已附带
-  session-manager-plugin）。解压后把 `SSM Tunnel.app` 移到"应用程序"。app 还没有经过公证，首次启动会被 macOS
-  拦下：打开"系统设置 ›  隐私与安全性"，点"仍要打开"；或者运行
+- **macOS app**：`SSM-Tunnel-<版本>-macos.zip`（macOS 13 或更高版本，支持 Apple 芯片和 Intel）。解压后把 `SSM Tunnel.app` 移到"应用程序"。app 还没有经过公证，首次启动会被 macOS
+  拦下：打开"系统设置 › 隐私与安全性"，点"仍要打开"；或者运行
   `xattr -dr com.apple.quarantine "/Applications/SSM Tunnel.app"`。
-- **CLI**：`ssmt_<版本>_<系统>_<架构>`，提供 macOS（通用二进制）、Linux 和 Windows 版本。Linux 和 Windows 上还需要安装
-  [session-manager-plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html)。
+- **CLI**：`ssmt_<版本>_<系统>_<架构>`，提供 macOS（通用二进制）、Linux 和 Windows 版本：单个文件，不需要另外安装任何东西。
 - `SHA256SUMS` 是所有文件的校验和。
 
 也可以从源码构建（需要 Go 和 Xcode）：
@@ -278,6 +277,6 @@ macOS 和 CLI 已经对真实 AWS 账号做过 SSH 端到端测试。Linux 跑�
 
 [Apache License 2.0](LICENSE)，另见 [NOTICE](NOTICE)。
 
-所有 Go 依赖都是宽松许可证（Apache-2.0、BSD-3-Clause、MIT），没有 copyleft 许可证。随 app 打包的 AWS
-`session-manager-plugin` 是独立程序，适用它自己的条款（见它的 LICENSE 和 NOTICE）。它们的许可文本都随 app 附带（关于 ▸ 第三方许可）；Go 模块的清单由
+所有 Go 依赖都是宽松许可证（Apache-2.0、BSD-2/3-Clause、MIT），没有 copyleft 许可证，其中包括编进 `ssmt` 的 AWS
+session-manager-plugin 源码（Apache-2.0）。所有许可文本和 NOTICE 都随每个二进制附带（app 里在 关于 ▸ 第三方许可），由
 `tools/gennotices` 生成。

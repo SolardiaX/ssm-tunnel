@@ -11,6 +11,7 @@ import (
 
 	"ssm-tunnel/internal/auth"
 	"ssm-tunnel/internal/paths"
+	"ssm-tunnel/internal/plugin"
 	"ssm-tunnel/internal/state"
 )
 
@@ -40,6 +41,8 @@ var commands = map[string]func(args []string) (int, error){
 	"doctor":  cmdDoctor,  // 4.9 startup self-check
 	"serve":   cmdServe,   // 5.4, --stdio, for the UI, not meant for users
 	"version": cmdVersion, // 5.5, also --version
+	// One SSM session with the built-in plugin code, started only by ssmt itself (5.1); not in the usage text.
+	plugin.WorkerCommand: cmdSessionWorker,
 }
 
 // Run parses the arguments, dispatches to the matching command and returns the process exit code.
@@ -56,7 +59,7 @@ func Run(args []string) (int, error) {
 		usage()
 		return ExitUsage, fmt.Errorf("unknown command %q", args[0])
 	}
-	if args[0] != "serve" && args[0] != "version" {
+	if args[0] != "serve" && args[0] != "version" && args[0] != plugin.WorkerCommand {
 		noteAWSFiles()
 	}
 	return cmd(args[1:])
