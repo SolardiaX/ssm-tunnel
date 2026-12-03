@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ssooidc/types"
 
 	"ssm-tunnel/internal/msg"
+
+	"ssm-tunnel/internal/testenv"
 )
 
 type fakeOIDC struct {
@@ -47,7 +50,7 @@ func init() { defaultPoll = time.Millisecond }
 
 func TestDeviceLogin(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testenv.Home(t, home)
 	s := ssoSettings{startURL: "https://example.awsapps.com/start", region: "us-east-1", cacheKey: "my-sso",
 		scopes: []string{"sso:account:access"}}
 	f := &fakeOIDC{page: "https://device.sso.us-east-1.amazonaws.com/?user_code=ABCD-EFGH",
@@ -63,7 +66,8 @@ func TestDeviceLogin(t *testing.T) {
 	sum := sha1.Sum([]byte("my-sso"))
 	path := filepath.Join(home, ".aws", "sso", "cache", hex.EncodeToString(sum[:])+".json")
 	fi, err := os.Stat(path)
-	if err != nil || fi.Mode().Perm() != 0o600 {
+	// Windows has no Unix permission bits: Go reports 0666 for any writable file.
+	if err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("token file: %v %v", fi, err)
 	}
 	var tok map[string]string
@@ -84,7 +88,7 @@ func TestDeviceLogin(t *testing.T) {
 }
 
 func TestDeviceLoginFailures(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.Home(t, t.TempDir())
 	s := ssoSettings{startURL: "https://example.awsapps.com/start", region: "us-east-1", cacheKey: "k"}
 	denied := &fakeOIDC{page: "https://device.sso.us-east-1.amazonaws.com/", tokens: []error{&types.AccessDeniedException{}}}
 	if err := deviceLogin(context.Background(), denied, s, nil, time.Now); msg.From(err).Key != "auth.sso_denied" {

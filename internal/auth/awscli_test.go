@@ -3,29 +3,39 @@ package auth
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+
+	"ssm-tunnel/internal/testenv"
 )
 
 // An app started from Finder has a PATH without the AWS CLI; the standard install locations are tried after PATH.
 func TestFindAWSCLIOutsidePATH(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testenv.Home(t, home)
 	t.Setenv("PATH", t.TempDir()) // an empty directory: nothing on PATH
 	saved := awsCLICandidates
 	defer func() { awsCLICandidates = saved }()
-	awsCLICandidates = []string{"/nonexistent/aws", "~/.local/bin/aws"}
+	name := "aws"
+	if runtime.GOOS == "windows" {
+		name = "aws.exe" // no execute bits on Windows: the extension makes it runnable
+	}
+	awsCLICandidates = []string{"/nonexistent/aws", "~/.local/bin/" + name}
 
 	if _, err := FindAWSCLI(); err == nil {
 		t.Fatal("no aws anywhere must be an error")
 	}
 	bin := filepath.Join(home, ".local", "bin")
 	os.MkdirAll(bin, 0o755)
-	os.WriteFile(filepath.Join(bin, "aws"), []byte("#!/bin/sh\n"), 0o644)
-	if _, err := FindAWSCLI(); err == nil {
-		t.Fatal("a non-executable file must not count")
+	if runtime.GOOS != "windows" {
+		os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o644)
+		if _, err := FindAWSCLI(); err == nil {
+			t.Fatal("a non-executable file must not count")
+		}
 	}
-	os.Chmod(filepath.Join(bin, "aws"), 0o755)
-	if p, err := FindAWSCLI(); err != nil || p != filepath.Join(bin, "aws") {
+	os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o755)
+	os.Chmod(filepath.Join(bin, name), 0o755)
+	if p, err := FindAWSCLI(); err != nil || p != filepath.Join(bin, name) {
 		t.Fatalf("FindAWSCLI() = %q, %v", p, err)
 	}
 }

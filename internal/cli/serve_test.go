@@ -15,6 +15,8 @@ import (
 	"ssm-tunnel/internal/auth"
 	"ssm-tunnel/internal/core"
 	"ssm-tunnel/internal/rpc"
+
+	"ssm-tunnel/internal/testenv"
 )
 
 type rpcClient struct {
@@ -43,7 +45,7 @@ func (c *rpcClient) call(id int, method string, params any) map[string]any {
 // With no tunnels in the config, the lists in the snapshot must be [] rather than null (the UI decodes them as arrays; a null would make the whole snapshot fail to decode).
 func TestSnapshotEmptyListsAreArrays(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testenv.Home(t, home)
 	env := &core.Env{StateDir: filepath.Join(home, "state"), PluginPath: "/nonexistent", Secrets: &core.Secrets{}}
 	m := core.NewManager(env, filepath.Join(home, "missing.yaml"), core.Hooks{})
 	raw, _ := json.Marshal(m.Snapshot())
@@ -60,7 +62,7 @@ func TestSnapshotEmptyListsAreArrays(t *testing.T) {
 // The accounts section only shows profiles used in config.yaml: the snapshot must mark inConfig.
 func TestSnapshotMarksProfilesInConfig(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testenv.Home(t, home)
 	cfgPath := filepath.Join(home, "config.yaml")
 	os.WriteFile(cfgPath, []byte("profiles:\n  - profile: global\n    tunnels: []\n"), 0o600)
 	env := &core.Env{StateDir: filepath.Join(home, "state"), PluginPath: "/nonexistent", Secrets: &core.Secrets{},
@@ -78,7 +80,7 @@ func TestSnapshotMarksProfilesInConfig(t *testing.T) {
 // When the command line points AWS_CONFIG_FILE at another file, the UI's self-check (which reads the default path) must warn.
 func TestSelfCheckWarnsOnAWSFilesMismatch(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testenv.Home(t, home)
 	t.Setenv("AWS_CONFIG_FILE", "")
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", "")
 	stateDir := filepath.Join(home, "Library", "Application Support", "ssm-tunnel")
@@ -114,7 +116,7 @@ func TestSelfCheckWarnsOnAWSFilesMismatch(t *testing.T) {
 
 func TestServeMethods(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("HOME", home)
+	testenv.Home(t, home)
 	cfgPath := filepath.Join(home, "config.yaml")
 	data, _ := os.ReadFile("../config/testdata/design-4.1.yaml")
 	os.WriteFile(cfgPath, data, 0o600)

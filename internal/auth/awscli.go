@@ -4,6 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 
 	"ssm-tunnel/internal/msg"
 )
@@ -34,9 +36,21 @@ func FindAWSCLI() (string, error) {
 			}
 			c = filepath.Join(home, c[2:])
 		}
-		if fi, err := os.Stat(c); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+		if fi, err := os.Stat(c); err == nil && executable(c, fi) {
 			return c, nil
 		}
 	}
 	return "", msg.Errorf("auth.aws_cli_missing")
+}
+
+// executable reports whether a regular file can be run. Windows has no execute bits (Go reports none), so there
+// the extension decides, as it does for exec.LookPath.
+func executable(path string, fi os.FileInfo) bool {
+	if !fi.Mode().IsRegular() {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(filepath.Ext(path), ".exe")
+	}
+	return fi.Mode().Perm()&0o111 != 0
 }

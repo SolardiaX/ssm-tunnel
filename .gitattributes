@@ -1,0 +1,3 @@
+# Keep LF everywhere, also in Windows checkouts: tests compare files byte for byte, and AppendTunnels keeps
+# the line endings it finds, so a CRLF checkout of testdata changes what it writes.
+* text=auto eol=lf
