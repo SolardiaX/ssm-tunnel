@@ -233,6 +233,23 @@
 "button.save" = "保存";
 "button.revert" = "还原";
 "button.undo" = "撤销";
+"tunnel.edit" = "编辑…";
+"tunnel.add_mapping" = "添加端口映射…";
+"tunnel.add_mapping.tip" = "为这台实例的其他端口（如 8080、5432）再建一条隧道";
+"edit.title" = "编辑 {name}";
+"edit.gone" = "这条隧道已不在 config.yaml 里。";
+"edit.section.target" = "目标";
+"edit.section.tunnel" = "隧道";
+"edit.identity_note" = "profile、region、实例和远端端口是隧道的身份，不能在这里修改；需要时请添加端口映射或重新扫描。";
+"mapping.title" = "添加端口映射 · {name}";
+"mapping.help" = "为 {instance} 所在的实例的另一个端口新建一条隧道，使用相同的 Session Manager 权限。";
+"mapping.remote.help" = "实例上的端口，例如 80、8080 或 5432";
+"mapping.auto" = "自动";
+"mapping.auto.help" = "留空则使用下一个空闲端口";
+"mapping.push.help" = "只适用于这个端口上的 SSH 服务";
+"mapping.add" = "添加";
+"mapping.added" = "已添加 {name}";
+"mapping.added.body" = "连接 127.0.0.1:{port}。它和其他隧道一起显示在菜单里。";
 "settings.field.port_base" = "起始本地端口";
 "settings.field.port_base.help" = "新隧道从这里开始分配空闲端口";
 "settings.field.idle_timeout" = "空闲断开";
@@ -463,6 +480,10 @@
 "msg.tunnel.not_found" = "配置里没有标识为 {id} 的隧道";
 "msg.tunnel.old_agent" = "这台实例的 SSM Agent 版本较旧，同时只支持一条连接；开多个终端或 RDP 重连可能失败";
 "msg.tunnel.renamed" = "{old} 改名为 {new}：SSH 别名会跟着变，VS Code、脚本或工具里保存的目标会失效";
+"msg.tunnel.bad_remote_port" = "远端端口必须在 1 到 65535 之间";
+"msg.tunnel.mapping_exists" = "{name} 已经在转发这台实例的 {port} 端口";
+"msg.tunnel.port_taken" = "本地端口 {port} 已被其他程序占用";
+"msg.tunnel.no_free_port" = "从 {base} 起已没有空闲的本地端口，请在设置里修改起始本地端口";
 
 /* Regions */
 "region.us-east-1" = "弗吉尼亚北部";

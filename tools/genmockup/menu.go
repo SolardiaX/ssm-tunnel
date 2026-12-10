@@ -485,7 +485,12 @@ func (p *page) tunnelMenu(t *tunnel, hlInfo bool) []item {
 	}
 	info := mi(p.L("tunnel.connection_info"))
 	info.submenu, info.hl, info.sid = true, hlInfo, "info"
-	out = append(out, info, mi(p.L("tunnel.details")))
+	out = append(out, info, mi(p.L("tunnel.details")), mi(p.L("tunnel.edit")))
+	if !t.gone() {
+		add := mi(p.L("tunnel.add_mapping"))
+		add.tip = p.L("tunnel.add_mapping.tip")
+		out = append(out, add)
+	}
 	if t.kind == "rdp" && (t.rdpReady || !t.noProvision) {
 		out = append(out, sep)
 		if t.rdpReady {
@@ -561,11 +566,13 @@ func (p *page) settingsMenu(hlLang bool) []item {
 	auto.state = "on"
 	lang := mi(p.L("settings.language"))
 	lang.submenu, lang.hl, lang.sid = true, hlLang, "lang"
+	open := mi(p.L("settings.open"))
+	open.key = "⌘,"
 	edit := mi(p.L("settings.edit_config"))
 	edit.key = "⌘E"
 	reload := mi(p.L("settings.reload_config"))
 	reload.key = "⌘R"
-	return []item{auto, mi(p.L("settings.launch_at_login")), lang, sep, edit, reload}
+	return []item{auto, mi(p.L("settings.launch_at_login")), lang, sep, open, edit, reload}
 }
 
 func (p *page) languageMenu() []item {

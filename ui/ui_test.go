@@ -384,3 +384,67 @@ func TestSettingsPage(t *testing.T) {
 		t.Fatal("Use Default did not mark the setting")
 	}
 }
+
+func TestTunnelEditorPage(t *testing.T) {
+	c := testController()
+	set := func(v any) SettingValue { return SettingValue{Value: v, Set: true} }
+	ts := TunnelSettings{ID: "dev/us-east-1/i-0123456789abcdef0:22", Region: "us-east-1", Target: "i-0123456789abcdef0",
+		RemotePort: 22, Values: map[string]SettingValue{"name": set("web-1"), "local_port": set(23001.0),
+			"idle_timeout": set("10m"), "ssh": set(true), "ssh.os_user": set("ec2-user")}}
+	e := &tunnelEditor{id: ts.ID, profile: "dev", tunnel: &ts,
+		view: &ConfigView{Revision: "r", Profiles: []ProfileSettings{{Profile: "dev", Tunnels: []TunnelSettings{ts}}}}}
+	e.form = newSettingsForm("tunnel", ts.ID, ts.Values)
+	d := driver(t, func(cx ui.C) { c.tunnelEditorPage(cx, e) })
+	d.Paint()
+	// name and local_port are required: no Use Default for them, only for idle_timeout, ssh and ssh.os_user.
+	if n := countLabel(d, L("settings.use_default")); n != 3 {
+		t.Errorf("%d Use Default buttons, want 3", n)
+	}
+	e.tunnel.RemotePort = 3389 // an RDP tunnel without ssh set: no SSH section, so its Use Default buttons go
+	delete(e.form.orig, "ssh")
+	delete(e.form.orig, "ssh.os_user")
+	d.Paint()
+	if n := countLabel(d, L("settings.use_default")); n != 1 {
+		t.Errorf("RDP tunnel: %d Use Default buttons, want 1", n)
+	}
+	*e.form.text["name"] = "web-2"
+	ch, err := e.form.changes()
+	if err != nil || len(ch) == 0 || ch[0]["key"] != "name" || ch[0]["scope"] != "tunnel" || ch[0]["id"] != ts.ID || ch[0]["value"] != "web-2" {
+		t.Fatalf("changes %v %v", ch, err)
+	}
+}
+
+func TestMappingParams(t *testing.T) {
+	m := &mappingWindow{from: TunnelStatus{ID: "dev/us-east-1/i-0123456789abcdef0:22", Name: "web-1"}}
+	for _, bad := range []string{"", "x", "0", "70000"} {
+		m.remote = bad
+		if _, problem := m.mappingParams(); problem == "" {
+			t.Errorf("remote port %q accepted", bad)
+		}
+	}
+	m.remote, m.local = " 8080 ", "abc"
+	if _, problem := m.mappingParams(); problem == "" {
+		t.Error("a bad local port accepted")
+	}
+	m.local, m.name, m.pushKey, m.osUser = "", " web ", true, "ubuntu"
+	p, problem := m.mappingParams()
+	if problem != "" {
+		t.Fatal(problem)
+	}
+	if p["remotePort"] != 8080 || p["name"] != "web" || p["pushKey"] != true || p["osUser"] != "ubuntu" || p["from"] != m.from.ID {
+		t.Errorf("params %v", p)
+	}
+	if _, ok := p["localPort"]; ok {
+		t.Error("an empty local port must be left to the core")
+	}
+}
+
+func countLabel(d *app.Driver, label string) int {
+	n := 0
+	for _, h := range d.Snapshot().Hits {
+		if h.Label == label {
+			n++
+		}
+	}
+	return n
+}

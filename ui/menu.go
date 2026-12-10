@@ -458,6 +458,10 @@ func (c *controller) tunnelSub(t TunnelStatus) []menuItem {
 		out = append(out, submenu(L("tunnel.connection_info"), []menuItem{note(L("menu.loading"), "")}))
 	}
 	out = append(out, item(L("tunnel.details"), func() { c.details(t) }))
+	out = append(out, item(L("tunnel.edit"), func() { c.editTunnel(t) }))
+	if t.Instance == nil || !t.Instance.Gone {
+		out = append(out, item(L("tunnel.add_mapping"), func() { c.addPortMapping(t) }).tip(L("tunnel.add_mapping.tip")))
+	}
 	if info.Kind == "rdp" && (t.RDPReady || info.RDPProvision) {
 		out = append(out, sep())
 		if t.RDPReady {

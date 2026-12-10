@@ -196,6 +196,9 @@ func (c *controller) detailsPage(cx ui.C, d *detailsWindow) {
 					}
 				})
 			}
+			if button(cx, L("tunnel.edit")).Secondary().Clicked() {
+				c.later(func() { c.editTunnel(t) })
+			}
 			if v.Kind == "ssh" && button(cx, L("details.forget_host_key")).Secondary().Clicked() {
 				c.later(func() { c.forgetHostKey(t) })
 			}

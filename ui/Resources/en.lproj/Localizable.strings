@@ -233,6 +233,23 @@
 "button.save" = "Save";
 "button.revert" = "Revert";
 "button.undo" = "Undo";
+"tunnel.edit" = "Edit…";
+"tunnel.add_mapping" = "Add Port Mapping…";
+"tunnel.add_mapping.tip" = "Another tunnel to this instance, for a port such as 8080 or 5432";
+"edit.title" = "Edit {name}";
+"edit.gone" = "This tunnel is no longer in config.yaml.";
+"edit.section.target" = "Target";
+"edit.section.tunnel" = "Tunnel";
+"edit.identity_note" = "The profile, region, instance and remote port identify the tunnel and can't be changed here; add a port mapping or scan again instead.";
+"mapping.title" = "Add Port Mapping · {name}";
+"mapping.help" = "A new tunnel to the same instance as {instance}, for another port. It uses the same Session Manager permissions.";
+"mapping.remote.help" = "The port on the instance, e.g. 80, 8080 or 5432";
+"mapping.auto" = "automatic";
+"mapping.auto.help" = "Leave empty for the next free port";
+"mapping.push.help" = "Only for an SSH server on that port";
+"mapping.add" = "Add";
+"mapping.added" = "Added {name}";
+"mapping.added.body" = "Connect to 127.0.0.1:{port}. It is in the menu with the other tunnels.";
 "settings.field.port_base" = "First local port";
 "settings.field.port_base.help" = "New tunnels get the next free port from here";
 "settings.field.idle_timeout" = "Disconnect when idle";
@@ -463,6 +480,10 @@
 "msg.tunnel.not_found" = "No tunnel with ID {id} in the config";
 "msg.tunnel.old_agent" = "This instance runs an old SSM Agent that supports only one connection at a time; multiple terminals or RDP reconnects may fail";
 "msg.tunnel.renamed" = "{old} was renamed to {new}: its SSH alias changes too, so targets saved in VS Code, scripts or tools stop working";
+"msg.tunnel.bad_remote_port" = "The remote port must be between 1 and 65535";
+"msg.tunnel.mapping_exists" = "{name} already forwards port {port} of this instance";
+"msg.tunnel.port_taken" = "Local port {port} is in use by another program";
+"msg.tunnel.no_free_port" = "No free local port left from {base}; change the first local port in Settings";
 
 /* Regions */
 "region.us-east-1" = "N. Virginia";

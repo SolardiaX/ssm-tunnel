@@ -267,6 +267,21 @@ func registerMethods(conn *rpc.Conn, m *core.Manager) {
 		m.Disconnect("", in.ID)
 		return none{}, nil
 	})
+	handle("tunnel.add", func(_ context.Context, p json.RawMessage) (any, error) {
+		var in struct {
+			From       string `json:"from"`
+			RemotePort int    `json:"remotePort"`
+			LocalPort  int    `json:"localPort"`
+			Name       string `json:"name"`
+			PushKey    bool   `json:"pushKey"`
+			OSUser     string `json:"osUser"`
+		}
+		if err := rpc.Decode(p, &in); err != nil {
+			return nil, err
+		}
+		return m.AddPortMapping(core.PortMapping{From: in.From, RemotePort: in.RemotePort, LocalPort: in.LocalPort,
+			Name: in.Name, PushKey: in.PushKey, OSUser: in.OSUser})
+	})
 	handle("tunnel.remove", func(_ context.Context, p json.RawMessage) (any, error) {
 		var in struct {
 			IDs []string `json:"ids"`

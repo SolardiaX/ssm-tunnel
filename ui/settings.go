@@ -90,6 +90,11 @@ var settingKinds = map[string]map[string]string{
 	},
 }
 
+// requiredSetting is a key every tunnel must set (4.1): it has no default to go back to.
+func requiredSetting(scope, key string) bool {
+	return scope == "tunnel" && (key == "name" || key == "local_port")
+}
+
 // settingsForm holds the drafts of one scope's settings. Text fields and switches write through the pointers.
 type settingsForm struct {
 	scope, id string
@@ -236,14 +241,21 @@ const (
 	tabAdvanced settingsTab = "advanced"
 )
 
-type settingsWindow struct {
-	w       *app.Window
-	tab     settingsTab
-	view    *ConfigView
-	form    *settingsForm
+// formState is the status line and progress of a window that saves a settingsForm.
+type formState struct {
 	status  string
 	failed  bool
 	working bool
+}
+
+func (st *formState) fail(text string) { st.status, st.failed, st.working = text, true, false }
+
+type settingsWindow struct {
+	w    *app.Window
+	tab  settingsTab
+	view *ConfigView
+	form *settingsForm
+	formState
 }
 
 // openSettings opens the Settings window, or brings it forward.
@@ -266,7 +278,7 @@ func (c *controller) openSettings() {
 func (c *controller) loadSettings(s *settingsWindow, status string) {
 	callThen(c, "config.get", nil, func(v ConfigView, err error) {
 		if err != nil {
-			s.status, s.failed = err.Error(), true
+			s.fail(err.Error())
 			return
 		}
 		s.view = &v
@@ -275,30 +287,30 @@ func (c *controller) loadSettings(s *settingsWindow, status string) {
 	})
 }
 
-// saveSettings validates the changes with a dry run, asks when saving disconnects or renames tunnels, then saves.
-func (c *controller) saveSettings(s *settingsWindow, f *settingsForm, done func()) {
+// saveForm validates a form's changes with a dry run, asks when saving disconnects or renames tunnels, then saves.
+// reload reads the settings again (with a status line to show); it also runs when the file changed elsewhere.
+func (c *controller) saveForm(st *formState, revision string, f *settingsForm, reload func(status string)) {
 	changes, err := f.changes()
 	if err != nil {
 		var bn errBadNumber
 		if errors.As(err, &bn) {
-			s.status, s.failed = L("settings.bad_number", "field", L("settings.field."+bn.key)), true
+			st.fail(L("settings.bad_number", "field", L("settings.field."+bn.key)))
 		}
 		return
 	}
-	if len(changes) == 0 || s.view == nil {
+	if len(changes) == 0 {
 		return
 	}
-	params := map[string]any{"revision": s.view.Revision, "changes": changes, "dryRun": true}
-	s.working = true
+	params := map[string]any{"revision": revision, "changes": changes, "dryRun": true}
+	st.working = true
 	fail := func(err error) {
-		s.working = false
 		var re *rpcError
-		switch {
-		case errors.As(err, &re) && re.Code == errConflict:
-			c.loadSettings(s, L("msg.config.changed_outside"))
-		default:
-			s.status, s.failed = err.Error(), true
+		if errors.As(err, &re) && re.Code == errConflict {
+			st.working = false
+			reload(L("msg.config.changed_outside"))
+			return
 		}
+		st.fail(err.Error())
 	}
 	callThen(c, "config.update", params, func(eff UpdateEffects, err error) {
 		if err != nil {
@@ -312,16 +324,13 @@ func (c *controller) saveSettings(s *settingsWindow, f *settingsForm, done func(
 					fail(err)
 					return
 				}
-				s.working = false
-				if done != nil {
-					done()
-				}
-				c.loadSettings(s, L("settings.saved"))
+				st.working = false
+				reload(L("settings.saved"))
 			})
 		}
 		if body := effectsText(eff); body != "" {
 			c.openDialog(dialog{title: L("settings.confirm_save"), body: body, ok: L("button.save"),
-				onOK: save, onCancel: func() { s.working = false }})
+				onOK: save, onCancel: func() { st.working = false }})
 			return
 		}
 		save()
@@ -340,8 +349,30 @@ func effectsText(eff UpdateEffects) string {
 	return strings.Join(parts, "\n\n")
 }
 
-func (c *controller) settingsPage(cx ui.C, s *settingsWindow) {
+// formFooter is the status line with Revert and Save.
+func (c *controller) formFooter(cx ui.C, st *formState, f *settingsForm, revert, save func()) {
 	th := cx.Theme()
+	ui.Row(cx).FillWidth().Gap(8).Items(ui.Center).Children(func() {
+		if st.working {
+			ui.Spinner(cx).Size(14, 14)
+		}
+		line := ui.Wrap(cx, st.status).FontSize(11).Grow(1).MaxLines(3)
+		if st.failed {
+			line.Color(th.WarningColor())
+		} else {
+			line.Muted()
+		}
+		canSave := f != nil && !st.working && f.dirty()
+		if button(cx, L("button.revert")).Secondary().Disabled(!canSave).Clicked() {
+			c.later(revert)
+		}
+		if button(cx, L("button.save")).Disabled(!canSave).Clicked() {
+			c.later(save)
+		}
+	})
+}
+
+func (c *controller) settingsPage(cx ui.C, s *settingsWindow) {
 	ui.Column(cx).Fill().Pad(20).Gap(14).Children(func() {
 		tabs := []settingsTab{tabGeneral, tabTunnels, tabAdvanced}
 		ui.Tabs(cx, &s.tab, tabs, func(t settingsTab) string { return L("settings.tab." + string(t)) })
@@ -358,23 +389,10 @@ func (c *controller) settingsPage(cx ui.C, s *settingsWindow) {
 		if s.tab == tabGeneral {
 			return // the app's preferences apply at once
 		}
-		ui.Row(cx).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-			if s.working {
-				ui.Spinner(cx).Size(14, 14)
-			}
-			st := ui.Wrap(cx, s.status).FontSize(11).Grow(1).MaxLines(3)
-			if s.failed {
-				st.Color(th.WarningColor())
-			} else {
-				st.Muted()
-			}
-			f := s.form
-			canSave := f != nil && !s.working && f.dirty()
-			if button(cx, L("button.revert")).Secondary().Disabled(!canSave).Clicked() {
-				c.later(func() { c.loadSettings(s, "") })
-			}
-			if button(cx, L("button.save")).Disabled(!canSave).Clicked() {
-				c.later(func() { c.saveSettings(s, f, nil) })
+		reload := func(status string) { c.loadSettings(s, status) }
+		c.formFooter(cx, &s.formState, s.form, func() { reload("") }, func() {
+			if s.view != nil {
+				c.saveForm(&s.formState, s.view.Revision, s.form, reload)
 			}
 		})
 	})
@@ -512,7 +530,7 @@ func (c *controller) fieldRow(cx ui.C, f *settingsForm, key string, control func
 		}
 		ui.Row(cx).Gap(8).Items(ui.Center).Children(func() {
 			control()
-			if f.orig[key].Set && ui.Button(cx.Part("reset"), L("settings.use_default")).Ghost().Small().Color(cx.Theme().Primary).
+			if f.orig[key].Set && !requiredSetting(f.scope, key) && ui.Button(cx.Part("reset"), L("settings.use_default")).Ghost().Small().Color(cx.Theme().Primary).
 				FontSize(11).Tooltip(L("settings.use_default.tip")).Clicked() {
 				f.reset[key] = true
 			}

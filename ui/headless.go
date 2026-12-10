@@ -10,6 +10,7 @@ package main
 //   - SSMT_UI_OPEN=menu opens the tray menu shortly after launch, so a real menu's look can be checked without
 //     clicking the tray; SSMT_UI_OPEN=dialog opens a sample confirmation, hints shows every kind of hint.
 //   - SSMT_UI_OPEN=settings, settings-tunnels and settings-advanced open the Settings window on a made-up config.
+//     edit-tunnel opens the first tunnel's editor the same way, add-mapping the Add Port Mapping window.
 //   - SSMT_UI_HINT_AT_MAIN=1 (any build) shows hints at the top right of the primary screen instead of under the
 //     tray icon, which may be on a screen that screenshots can't capture.
 import (
@@ -92,6 +93,10 @@ func init() {
 					c.demoSettings(tabTunnels)
 				case "settings-advanced":
 					c.demoSettings(tabAdvanced)
+				case "edit-tunnel":
+					c.demoEditTunnel()
+				case "add-mapping":
+					c.addPortMapping(c.snap.Tunnels[0])
 				case "about":
 					c.about()
 				case "licenses":
@@ -157,5 +162,27 @@ func (c *controller) demoSettings(tab settingsTab) {
 	}}
 	s.form = newSettingsForm("defaults", "", s.view.Defaults)
 	s.tab = tab
+	c.changed()
+}
+
+// demoEditTunnel opens the editor of the demo state's first tunnel on a made-up config.
+func (c *controller) demoEditTunnel() {
+	t := c.snap.Tunnels[0]
+	c.editTunnel(t)
+	e := c.editWins[t.ID]
+	if e == nil {
+		return
+	}
+	info := c.infos[t.ID]
+	set := func(v any) SettingValue { return SettingValue{Value: v, Set: true} }
+	def := func(v any) SettingValue { return SettingValue{Value: v} }
+	ts := TunnelSettings{ID: t.ID, Region: info.Region, Target: info.Target, RemotePort: 22, Values: map[string]SettingValue{
+		"name": set(t.Name), "local_port": set(float64(t.LocalPort)), "idle_timeout": def("30m"), "ssh": set(true),
+		"ssh.os_user": set("ec2-user"), "ssh.public_key": def(""), "rdp.provision_account": def(false),
+		"rdp.os_user": def(""), "rdp.group": def([]any{"Remote Desktop Users"}), "rdp.scramble_on_disconnect": def(true),
+	}}
+	e.view = &ConfigView{Revision: "demo", Profiles: []ProfileSettings{{Profile: info.Profile, Tunnels: []TunnelSettings{ts}}}}
+	e.profile, e.tunnel = info.Profile, &e.view.Profiles[0].Tunnels[0]
+	e.form = newSettingsForm("tunnel", t.ID, ts.Values)
 	c.changed()
 }

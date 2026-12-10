@@ -108,3 +108,49 @@ func TestConfigViewWithErrors(t *testing.T) {
 		t.Fatalf("%+v", v)
 	}
 }
+
+func TestAddPortMapping(t *testing.T) {
+	m, cfgPath := settingsManager(t)
+	from := m.Snapshot().Tunnels[0].ID
+	got, err := m.AddPortMapping(PortMapping{From: from, RemotePort: 8080})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "web-1-8080" || got.LocalPort == 0 || got.LocalPort == 23001 {
+		t.Fatalf("%+v", got)
+	}
+	data, _ := os.ReadFile(cfgPath)
+	if !strings.HasPrefix(string(data), settingsCfg) || !strings.Contains(string(data), "remote_port: 8080") ||
+		strings.Count(string(data), "ssh:") != 1 {
+		t.Fatalf("file:\n%s", data)
+	}
+	if n := len(m.Snapshot().Tunnels); n != 2 {
+		t.Fatalf("%d tunnels after adding", n)
+	}
+	// SSH on another port, with the key push and the user of the tunnel it came from.
+	if _, err := m.AddPortMapping(PortMapping{From: from, RemotePort: 2222, Name: "web-ssh2", PushKey: true}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := config.Load(cfgPath, config.Options{})
+	if tn, ok := cfg.TunnelByName("web-ssh2"); !ok || tn.SSH == nil || tn.SSH.OSUser != "ec2-user" {
+		t.Fatalf("%+v", tn)
+	}
+	// The same port twice is refused.
+	if _, err := m.AddPortMapping(PortMapping{From: from, RemotePort: 8080}); err == nil || !strings.Contains(err.Error(), "web-1-8080") {
+		t.Fatalf("want a duplicate error, got %v", err)
+	}
+	if _, err := m.AddPortMapping(PortMapping{From: from, RemotePort: 0}); err == nil {
+		t.Fatal("port 0 must be refused")
+	}
+}
+
+func TestMappingName(t *testing.T) {
+	taken := map[string]bool{"web-1-8080": true}
+	if got := mappingName("web-1", 8080, taken); got != "web-1-8080-2" {
+		t.Fatal(got)
+	}
+	long := strings.Repeat("a", 32)
+	if got := mappingName(long, 5432, nil); len(got) > 32 || !strings.HasSuffix(got, "-5432") {
+		t.Fatal(got)
+	}
+}
