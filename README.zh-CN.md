@@ -56,7 +56,7 @@ SSM Session Manager 不用向网络开放实例就能转发端口，但原生用
           │  127.0.0.1:23001
           ▼
  ┌──────────────────────┐   stdio 上的 JSON-RPC   ┌───────────────────────┐
- │ ssmt（core，Go）      │◀───────────────────────▶│ SSM Tunnel.app（Swift）│
+ │ ssmt（core，Go）      │◀───────────────────────▶│ SSM Tunnel.app（Go）   │
  │ 监听 · 转发           │                         │ 菜单栏界面             │
  └──────────┬───────────┘                         └───────────────────────┘
             │ ssmt session-worker（内置 session-manager-plugin 源码）
@@ -172,7 +172,7 @@ app 仅有的 EC2 写操作，每次都会先确认。EBS 卷用客户托管 KMS
 - **CLI**：`ssmt_<版本>_<系统>_<架构>`，提供 macOS（通用二进制）、Linux 和 Windows 版本：单个文件，不需要另外安装任何东西。
 - `SHA256SUMS` 是所有文件的校验和。
 
-也可以从源码构建（需要 Go 和 Xcode）：
+也可以从源码构建（需要 Go 和 Xcode 命令行工具）：
 
 ```sh
 git clone <仓库地址> ssm-tunnel && cd ssm-tunnel
@@ -257,19 +257,21 @@ CLI 的输出始终是英文。
 ## 开发
 
 ```sh
-make build lint test     # gofmt + go vet，go test -race ./...
+make build lint test     # gofmt + go vet，go test -race ./...（core 和托盘 app）
 make test-linux          # 在 Linux 容器里跑测试（需要 Docker）
 make macos-app           # 打包 app
+make ui-demo             # 用虚构的演示数据运行托盘 app，不启动 core，也不连 AWS
 ```
 
-目录：`cmd/ssmt` 和 `internal/`（core 与 CLI）、`ui/macos`（Swift app）、`ui/windows`（计划中）、
+目录：`cmd/ssmt` 和 `internal/`（core 与 CLI）、`ui`（托盘 app：原生菜单，Viva 窗口）、
 `docs`（设计、协议、[界面示意稿](docs/ssm-tunnel-mockup.zh-CN.html)）、`tools`（验证脚本）。
-贡献约定（包括如何新增界面文字）见 [CLAUDE.md](CLAUDE.md) 和 [ui/macos/README.zh-CN.md](ui/macos/README.zh-CN.md)。
+贡献约定（包括如何新增界面文字）见 [CLAUDE.md](CLAUDE.md) 和 [ui/README.zh-CN.md](ui/README.zh-CN.md)。
 
 ## 状态
 
-macOS 和 CLI 已经对真实 AWS 账号做过 SSH 端到端测试。Linux 跑通了全部单元测试；Windows 做了交叉编译和 vet，
-原生界面在计划中。RDP 凭据下发还需要在真实的 Windows 实例上测试。待定事项见
+core 和 CLI 已经对真实 AWS 账号做过 SSH 端到端测试。托盘 app 已用 Go 重写（原生菜单、Viva 窗口，设计文档 5.2），
+还没有对真实账号做端到端测试。Linux 跑通了全部单元测试；Windows 做了交叉编译和 vet，原生托盘菜单在计划中。
+RDP 凭据下发还需要在真实的 Windows 实例上测试。待定事项见
 [设计文档第 10 节](docs/ssm-tunnel-design.zh-CN.md#10-待验证和待决定的事项)。
 
 ## 许可证

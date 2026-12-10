@@ -63,7 +63,7 @@ through EC2 Instance Connect on each connection, and closes idle tunnels by itse
           │  127.0.0.1:23001
           ▼
  ┌──────────────────────┐   JSON-RPC over stdio   ┌───────────────────────┐
- │ ssmt (core, Go)      │◀───────────────────────▶│ SSM Tunnel.app (Swift)│
+ │ ssmt (core, Go)      │◀───────────────────────▶│ SSM Tunnel.app (Go)   │
  │ listener · relay     │                         │ menu bar UI           │
  └──────────┬───────────┘                         └───────────────────────┘
             │ ssmt session-worker (session-manager-plugin source, built in)
@@ -183,7 +183,7 @@ Download the latest build from [Releases](../../releases):
   install.
 - `SHA256SUMS` lists the checksums of all files.
 
-Or build from source (needs Go and Xcode):
+Or build from source (needs Go and the Xcode command line tools):
 
 ```sh
 git clone <repository URL> ssm-tunnel && cd ssm-tunnel
@@ -269,21 +269,23 @@ See [section 7 of the design document](docs/ssm-tunnel-design.md#7-security-base
 ## Development
 
 ```sh
-make build lint test     # gofmt + go vet, go test -race ./...
+make build lint test     # gofmt + go vet, go test -race ./... (core and tray app)
 make test-linux          # tests in a Linux container (needs Docker)
 make macos-app           # the app bundle
+make ui-demo             # the tray app with made-up demo data, no core or AWS
 ```
 
-Repository layout: `cmd/ssmt` and `internal/` (core and CLI), `ui/macos` (Swift app), `ui/windows` (planned),
+Repository layout: `cmd/ssmt` and `internal/` (core and CLI), `ui` (tray app: native menu, Viva windows),
 `docs` (design, protocol, [UI mockup](docs/ssm-tunnel-mockup.html)), `tools` (verification scripts).
 Contributor conventions, including how to add UI strings, are in [CLAUDE.md](CLAUDE.md) and
-[ui/macos/README.md](ui/macos/README.md).
+[ui/README.md](ui/README.md).
 
 ## Status
 
-macOS and the CLI are tested end to end against real AWS accounts over SSH. Linux runs the full unit test suite;
-Windows is cross-compiled and vetted, with a native UI planned. RDP credential provisioning still needs testing on a
-real Windows instance. Open items are tracked in [section 10 of the design document](docs/ssm-tunnel-design.md#10-open-questions-and-pending-decisions).
+The core and the CLI are tested end to end against real AWS accounts over SSH. The tray app was rewritten in Go
+(native menu, Viva windows, design doc 5.2); its end-to-end test against real accounts is still to do. Linux runs the
+full unit test suite; Windows is cross-compiled and vetted, with a native tray menu planned. RDP credential
+provisioning still needs testing on a real Windows instance. Open items are tracked in [section 10 of the design document](docs/ssm-tunnel-design.md#10-open-questions-and-pending-decisions).
 
 ## License
 

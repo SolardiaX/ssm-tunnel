@@ -20,11 +20,11 @@ The path of `session-manager-plugin` is still hard-coded as `/usr/local/bin/sess
 | File | Purpose |
 |---|---|
 | `test-linux.sh` | Runs the tests in a Linux container (`make test-linux`): the test binaries are cross-compiled on the host, so the container doesn't need Go; runs as a regular user with the repository mounted read-only |
-| `gen-icon.swift` | Generates the macOS app icon `ui/macos/Resources/AppIcon.icns` (drawn with CoreGraphics, no SF Symbols): `swift tools/gen-icon.swift ui/macos/Resources/AppIcon.icns` |
-| `genmockup/` | Generates the UI mockup `docs/ssm-tunnel-mockup.html` (English) and `docs/ssm-tunnel-mockup.zh-CN.html` (Chinese). Labels come from the app's string tables (`ui/macos/Resources/*.lproj/Localizable.strings`) and the menu is built by a port of the Swift code, so update it when the UI changes, then run: `go run ./tools/genmockup` (optional argument: output directory, default `docs/`). It fails on a missing string key |
-| `gennotices/` | `go run ./tools/gennotices [--json]` prints the licenses and NOTICE files of every Go module linked into `ssmt`, for binary distributions; `ui/macos/build-app.sh` writes its output to `Contents/Resources/Licenses/THIRD-PARTY-NOTICES.txt`. `--json` gives the components for the app's license viewer. Fails if a module has no license file or an unrecognized license |
-| `demostate/` | Writes the made-up state used by `readme-shots.sh` |
-| `readme-shots.sh` | Takes the README screenshots of the menu with made-up demo data (Debug build; captures only the menu window) |
+| `gen-icon.swift` | Generates the macOS app icon `ui/Resources/AppIcon.icns` (drawn with CoreGraphics, no SF Symbols): `swift tools/gen-icon.swift ui/Resources/AppIcon.icns` |
+| `genmockup/` | Generates the UI mockup `docs/ssm-tunnel-mockup.html` (English) and `docs/ssm-tunnel-mockup.zh-CN.html` (Chinese). Labels come from the app's string tables (`ui/Resources/*.lproj/Localizable.strings`) and the menu is built by a port of the tray app's code (`ui`), so update it when the UI changes, then run: `go run ./tools/genmockup` (optional argument: output directory, default `docs/`). It fails on a missing string key |
+| `gennotices/` | `go run ./tools/gennotices [--json]` prints the licenses and NOTICE files of every Go module linked into `ssmt`, for binary distributions; `ui/packaging/macos/build-app.sh` writes its output to `Contents/Resources/Licenses/THIRD-PARTY-NOTICES.txt`. `--json` gives the components for the app's license viewer. Fails if a module has no license file or an unrecognized license |
+| `demostate/` | Writes the made-up state used by `readme-shots.sh` and `make ui-demo` |
+| `readme-shots.sh` | Takes the README screenshots of the menu with made-up demo data (builds a test build of the tray app itself; captures only the menu window) |
 | `verify-plugin.sh` | Verifies `session-manager-plugin`'s direct-launch arguments, `localPortNumber=0`, and `HostKeyAlias` behavior. The conclusions are in 4.5 / 4.6 of the design document |
 | `verify-iam-policy.sh` | Creates a temporary IAM role with only the least-privilege policy attached, runs the full flow to check whether the policy is sufficient, and deletes the role automatically afterwards. The conclusions are in Section 6 of the design document |
 

@@ -888,26 +888,28 @@ An SSM tunnel has two layers:
 ### 5.2 Overall Architecture: Core + Native UIs
 
 ```
-┌──────── macOS ────────┐  ┌─────── Windows ───────┐  ┌──── Linux ────┐
-│ Swift                 │  │ C#                    │  │ CLI only, for │
-│ AppKit / SwiftUI      │  │ WPF                   │  │ now           │
-│ menu, windows, notif. │  │ tray, windows, Toasts │  │               │
-└───────────┬───────────┘  └───────────┬───────────┘  └───────┬───────┘
-            │ stdin/stdout pipe (JSON-RPC, see 5.4) │          │
-            ▼                          ▼                      ▼
-     ┌──────────────── core (Go) · the same binary is also the CLI `ssmt` ───────┐
+┌─────────────────── tray app (Go, ui) · the same code on every platform ────────────────────┐
+│ menu model, state, hints, RPC client · windows drawn with Viva (Details, discovery, About) │
+├─────────── macOS ───────────┬────────── Windows ───────────┬──────────── Linux ────────────┤
+│ NSStatusItem + NSMenu, hint │ tray icon, Viva's plain menu │ StatusNotifierItem + DBusMenu │
+│ panel, notifications (cgo)  │ for now (Win32 menu planned) │ (through Viva)                │
+└──────────────┬──────────────┴──────────────┬───────────────┴───────────────┬───────────────┘
+               │ stdin/stdout pipe (JSON-RPC, see 5.4)                       │
+               ▼                                                             ▼
+     ┌──────────────── core (Go) · the same binary is also the CLI `ssmt` ────────┐
      │ credentials & sign-in · instance discovery · tunnels & relay · key push    │
      │ idle disconnect · config read/write & watch · SSH key management           │
      │ SSH config snippet generation · logging                                    │
-     └──────────────────────────────────┬────────────────────────────────────────┘
+     └──────────────────────────────────┬─────────────────────────────────────────┘
                                         ▼
                           ssmt session-worker (one per session, plugin source compiled in)
 ```
 
-**Why split it this way**: this app's UI is small (a menu, one or two dialogs, notifications), and the logic is all underneath. Splitting it means:
-- Every platform gets the most native experience: colored menu text and SF Symbols icons, notifications with buttons, native windows, launch at login, Keychain. Cross-platform tray libraries (`fyne.io/systray`, Tauri, etc.) all fall short in these areas.
+**Why split it this way**: this app's UI is small (a menu, a few windows, notifications), and the logic is all underneath. Splitting it means:
 - The logic is written once, and behavior is consistent across platforms. The core is also the CLI and can be tested on its own.
-- No need for Qt (heavy LGPL compliance burden, and conflicts with macOS signing's library validation) or any other cross-platform GUI framework.
+- The tray menu is the part used most, so it is each platform's own menu: on macOS an `NSMenu` built through cgo from a platform-neutral model (`ui/menu.go`), with colored text, aligned columns, SF Symbols and ⌥ alternates. A menu drawn by a GUI toolkit was tried and fell short: no keyboard navigation, no press-drag-release, no safe path into submenus, estimated widths.
+- The windows (Details, discovery, About, licenses, later the settings) are drawn with Viva (`github.com/vivaui/viva`, Apache-2.0), a Go UI toolkit with native window backends, so they are written once for every platform. On macOS they take the system colors and window material and use `NSAlert` and SF Symbols, through small cgo helpers.
+- No Qt (heavy LGPL compliance burden, and conflicts with macOS signing's library validation), no web view.
 
 **Core: Go**
 - AWS SDK for Go v2 is mature, with native support for SSO, `credential_process`, and AssumeRole.
@@ -919,9 +921,9 @@ An SSM tunnel has two layers:
 
 | Platform | Technology | Notes |
 |---|---|---|
-| macOS | Swift, AppKit (`NSStatusItem` + `NSMenu`) + SwiftUI windows | Menus support colored text and SF Symbols; `UNUserNotificationCenter` supports notifications with buttons; `SMAppService` for launch at login; the app is `LSUIElement`, not shown in the Dock |
-| Windows | C#, WPF + tray icon (`NotifyIcon` or H.NotifyIcon) | WinUI 3 has no tray control of its own, hence WPF; Toast notifications support buttons, but an app not packaged as MSIX must register an app identity (AUMID) to post them; without them, hints are the fallback (4.4); launch at login via the registry Run key or an MSIX startup task |
-| Linux | Only the `ssmt` CLI for now | Later, if needed, a simple tray with Go's systray or GTK; notifications through `org.freedesktop.Notifications`, checking the server's `actions` capability, with hints as the fallback (4.4) |
+| macOS | Go; `NSStatusItem` + `NSMenu`, the hint panel and notifications through cgo; Viva windows | Menus support colored text and SF Symbols; `UNUserNotificationCenter` supports notifications with buttons; `SMAppService` for launch at login; the app is `LSUIElement`, not shown in the Dock |
+| Windows | Go; Viva's tray icon and plain menu for now, a Win32 menu (owner-drawn for colors and columns, through `golang.org/x/sys/windows`) planned; Viva windows and hints | Toast notifications support buttons, but an app not packaged as MSIX must register an app identity (AUMID) to post them; without them, hints are the fallback (4.4); launch at login via the registry Run key or an MSIX startup task |
+| Linux | Go; Viva's tray (StatusNotifierItem + DBusMenu, drawn by the desktop) and windows | The tray protocol has no colors or columns, so a native backend would add nothing; notifications through `org.freedesktop.Notifications`, checking the server's `actions` capability, with hints as the fallback (4.4) |
 
 The UI layer is only responsible for: showing menus and windows, turning user actions into RPC calls, and showing the state and notifications the core pushes. **The UI does not read or write config files, does not call AWS, and does not handle any credentials or keys** — it can't even get the RDP password; copying the password is done by having the core write the clipboard itself (see 4.11).
 
@@ -929,7 +931,7 @@ The UI layer is only responsible for: showing menus and windows, turning user ac
 - macOS: the UI program goes under `SSM Tunnel.app/Contents/MacOS/` and `ssmt` under `Contents/Helpers/` (executable code only; plain files there would break the signature's sealing). There is no separate plugin binary: the session workers are `ssmt` itself. Every binary must be signed and the whole app notarized.
 - Windows: MSIX or MSI installer, with both programs Authenticode-signed.
 - The CLI is a single file on every platform (`ssmt`); it needs nothing else installed.
-- The session-manager-plugin source is Apache-2.0: its LICENSE and NOTICE ship with every binary through `tools/gennotices`, together with those of every other Go module linked in (in the app: About ▸ Third-Party Licenses).
+- The session-manager-plugin source is Apache-2.0: its LICENSE and NOTICE ship with every binary through `tools/gennotices`, together with those of every other Go module linked in; the app also ships Viva's license and notices (in the app: About ▸ Third-Party Licenses).
 
 ### 5.3 Naming
 
@@ -1372,7 +1374,7 @@ Things still to verify or decide. Settled items are struck through and kept for 
 | Recognizing errors from expired credentials | Open | Collect the actual error types and messages for SSO, `credential_process` (with the identity behind it expired), and AssumeRole |
 | Default of `idle_session_window` | Open | Tentatively 60 seconds; adjust based on actual server-side idle timeout behavior |
 | Mapping from `PlatformName` to default login user | Open | Fill in RHEL, SUSE, Debian, Rocky, and other distributions |
-| Technical validation of each platform's UI | Done on macOS; open on Windows | macOS: `NSMenu` colored text and submenus, notifications with buttons, `LSUIElement`; Windows: WPF tray icon and multi-level menus, Toast notifications with buttons (unpackaged apps must register an AUMID). Build a minimal prototype for each |
+| Technical validation of each platform's UI | Done on macOS; open on Windows | macOS: `NSMenu` colored text and submenus, notifications with buttons, `LSUIElement`; Windows: a Win32 tray menu drawn for colors and columns, Toast notifications with buttons (unpackaged apps must register an AUMID). Build a minimal prototype for each |
 | ~~Details of the JSON-RPC protocol~~ | **Done** | See `docs/rpc-protocol.md` (protocol version 1) |
 | Distribution channels | GitHub Releases done | `.github/workflows/release.yml` publishes the CLI archives and the macOS app on every version tag. Still open: Homebrew, Developer ID signing and notarization of the app, the organization's software distribution system, and auto-update |
 | ~~End-to-end test of the Section 6 policy~~ | **Done** | Passed with a temporary role that had only this policy, no missing actions (see "Confirmed by testing" in Section 6). `AWS-StartNonInteractiveCommand`, used by 4.11, is not yet verified — the account had no Windows instance |

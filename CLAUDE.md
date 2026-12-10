@@ -4,7 +4,8 @@ Guidance for AI coding agents working in this repository.
 
 ## Project
 
-- Go core `ssmt` (`cmd/ssmt`, `internal/`) plus a native Swift macOS tray app (`ui/macos`).
+- Go core `ssmt` (`cmd/ssmt`, `internal/`) plus the tray app (`ui`, a Go module of its own): the tray menu is
+  native (NSMenu through cgo on macOS), the windows are drawn with Viva (`github.com/vivaui/viva`). Design doc 5.2.
 - The UI spawns `ssmt serve --stdio` and talks JSON-RPC 2.0 (`docs/rpc-protocol.md`). The core is the only writer of the config file.
 - Design: `docs/ssm-tunnel-design.md`. Code comments cite its section numbers (e.g. "4.4"); keep numbering stable.
 - Module path is `ssm-tunnel` (do not change).
@@ -27,7 +28,7 @@ Guidance for AI coding agents working in this repository.
 ## Versioning and releases
 
 - Semantic Versioning, `0.x` until 1.0 (breaking changes bump the minor version). The version exists only as an
-  annotated git tag `vX.Y.Z`; `make build` and `build-app.sh` derive everything from `git describe`.
+  annotated git tag `vX.Y.Z`; `make build` and `make macos-app` derive everything from `git describe`.
 - `make bump` runs `cz bump`: it computes the next version from the commits, updates `CHANGELOG.md` (English only,
   generated) and creates the release commit and tag. Ask before bumping, and never push tags without being asked.
 - Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`. It first runs the whole CI (`ci.yml`, called as a
@@ -45,8 +46,8 @@ Guidance for AI coding agents working in this repository.
     is the list of keys; the format is documented in `docs/rpc-protocol.md` ("Messages").
   - `go test ./internal/msg` checks the UI catalogs against the core, and that Go sources contain no CJK text.
   - Free-form detail (AWS SDK errors etc.) goes into an arg such as `error` and is shown untranslated.
-- The macOS UI ships English (development language, fallback) and Simplified Chinese
-  (`ui/macos/Resources/{en,zh-Hans}.lproj`). Language defaults to the system and can be overridden in Settings.
+- The tray app ships English (development language, fallback) and Simplified Chinese
+  (`ui/Resources/{en,zh-Hans}.lproj`). Language defaults to the system and can be overridden in Settings.
   Every user-visible string goes through `L()`; never hard-code UI text.
 - Docs are bilingual: `name.md` (English, primary) and `name.zh-CN.md` (Simplified Chinese) with a language switch
   line at the top. Change both in the same commit; keep headings and section numbers 1:1.
@@ -64,7 +65,7 @@ Guidance for AI coding agents working in this repository.
   (design doc 5.1). go.mod pins it to a release tag's commit and `plugin.SourceVersion` names that release; update
   both together (the plugin-update workflow does). Its data-path dependencies (smux, gorilla/websocket) are pinned to
   the copies it vendors: keep `go run ./tools/plugindeps` passing. `third_party/twinj-uuid` replaces a deleted repo.
-- Binary distributions ship the licenses of everything linked in: `tools/gennotices` (run by `build-app.sh`)
+- Binary distributions ship the licenses of everything linked in: `tools/gennotices` (run by `make macos-app`)
   collects them for the Go modules, the plugin source included.
 
 ## Tools
@@ -81,13 +82,14 @@ Guidance for AI coding agents working in this repository.
 ## Build and test
 
 ```sh
-make build lint test        # gofmt + go vet, go test -race ./...
-make macos-app              # build/SSM Tunnel.app (needs Xcode)
+make build lint test        # gofmt + go vet, go test -race ./... (and the same for ui)
+make macos-app              # build/SSM Tunnel.app (needs the Xcode command line tools)
+make ui-demo                # the tray app with made-up demo data, no core or AWS
 ```
 
 - Smoke tests of `ssmt` subcommands run with a temporary `HOME` so they never touch the real `~/.ssh` or config.
-- GUI self-tests (`SSMT_UI_SELFTEST`, DEBUG builds) must not trigger interactive sign-in (no browser SSO) and
-  screenshots capture only the app's own windows, never the full screen.
+- UI self-tests (`ui/ui_test.go`; test builds with `-tags vivahead` and `SSMT_UI_OPEN`) must not trigger
+  interactive sign-in (no browser SSO), and screenshots capture only the app's own windows, never the full screen.
 - Never print secrets (plugin `TokenValue`, RDP passwords); use `pgrep -l`, not `pgrep -fl`.
 
 ## AWS safety
