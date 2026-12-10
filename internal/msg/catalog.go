@@ -1,7 +1,7 @@
 package msg
 
 // English holds the English template of every key the core sends. The UI catalogs
-// (ui/macos/Resources/*.lproj/Localizable.strings, as "msg.<key>") must contain the same keys with the
+// (ui/Resources/*.lproj/Localizable.strings, as "msg.<key>") must contain the same keys with the
 // same placeholders; TestUICatalogs checks this.
 //
 // Confirmation messages (sent with confirm.request) have three entries: the key itself is the title,

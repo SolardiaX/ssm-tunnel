@@ -1,0 +1,135 @@
+//go:build vivahead
+
+package main
+
+// Test builds (-tags vivahead), never release builds:
+//   - VIVA_HEADLESS=1 serves Viva's headless line protocol on stdin/stdout instead of opening windows, for
+//     self-tests and screenshots (the tray is then Viva's status item).
+//   - SSMT_UI_OPEN=shot captures the menu (or the submenu SSMT_UI_SHOT_SUB) to SSMT_UI_SHOT and exits, for the
+//     README screenshots (tools/readme-shots.sh); SSMT_UI_APPEARANCE=light|dark picks the appearance.
+//   - SSMT_UI_OPEN=menu opens the tray menu shortly after launch, so a real menu's look can be checked without
+//     clicking the tray; SSMT_UI_OPEN=dialog opens a sample confirmation, hints shows every kind of hint.
+//   - SSMT_UI_HINT_AT_MAIN=1 (any build) shows hints at the top right of the primary screen instead of under the
+//     tray icon, which may be on a screen that screenshots can't capture.
+import (
+	"os"
+	"time"
+
+	"github.com/vivaui/viva/app"
+
+	_ "github.com/vivaui/viva/headless/auto"
+)
+
+func init() {
+	what := os.Getenv("SSMT_UI_OPEN")
+	if what == "" {
+		return
+	}
+	afterStart = func(c *controller) {
+		time.AfterFunc(800*time.Millisecond, func() {
+			c.a.Post(func() {
+				switch what {
+				case "shot":
+					// README screenshots (tools/readme-shots.sh): the menu, or the submenu SSMT_UI_SHOT_SUB, to SSMT_UI_SHOT.
+					switch os.Getenv("SSMT_UI_APPEARANCE") {
+					case "light":
+						app.SetNativeAppearance(app.AppearanceLight)
+					case "dark":
+						app.SetNativeAppearance(app.AppearanceDark)
+					}
+					c.updateMenu()
+					trayShot(os.Getenv("SSMT_UI_SHOT"), os.Getenv("SSMT_UI_SHOT_SUB"))
+				case "menu":
+					c.tray.open()
+				case "menu-live":
+					// While the menu is open the first tunnel's connection count goes up every second: the open
+					// menu must follow in place.
+					tick := time.NewTicker(time.Second)
+					go func() {
+						for range tick.C {
+							c.post(func() {
+								if c.snap != nil && len(c.snap.Tunnels) > 0 {
+									c.snap.Tunnels[0].Active++
+								}
+							})
+						}
+					}()
+					c.tray.open()
+				case "hints":
+					// Every kind of hint in turn, the ones without buttons included.
+					steps := []hint{
+						{key: "t", style: hintInfo, title: L("hint.starting", "name", "web-1"), detail: L("hint.starting.detail"), inProgress: true},
+						{key: "t", style: hintSuccess, title: L("hint.connected", "name", "web-1"), detail: "127.0.0.1:23001"},
+						{key: "t", style: hintFailure, title: L("hint.connect_failed", "name", "db-1"), detail: "TargetNotConnected"},
+						{key: "x", style: hintSuccess, title: L("hint.signed_in", "profile", "dev")},
+					}
+					for i, h := range steps {
+						h := h
+						time.AfterFunc(time.Duration(i)*1500*time.Millisecond, func() { c.a.Post(func() { c.hc.show(h) }) })
+					}
+				case "dialog-close":
+					// A dialog closed by its window's close button, then one answered with OK.
+					c.openDialog(dialog{title: "Close me", body: "closed by the window", ok: "OK"})
+					time.AfterFunc(time.Second, func() { c.a.Post(func() { c.lastDialog.Close() }) })
+				case "details":
+					c.openDetails(demoDetails(c))
+				case "scan":
+					c.demoScan()
+				case "scan-late":
+					// The results arrive a second after the window opened: it must repaint by itself.
+					c.demoScan()
+					r := c.scanWin.result
+					c.scanWin.result = nil
+					c.a.PostAfter(time.Second, func() { c.scanWin.result = r; c.changed() })
+				case "scan-progress":
+					c.demoScan()
+					c.scanWin.result = nil
+					c.scanWin.progress(scanProgress{Stage: "scan", Done: 1, Total: 3, Region: "eu-west-1"})
+				case "about":
+					c.about()
+				case "licenses":
+					c.licenses("github.com/aws/session-manager-plugin")
+				case "dialog":
+					c.openDialog(dialog{title: L("stop.confirm", "name", "web-1"),
+						body: L("stop.confirm.body", "instance", "i-0123456789abcdef0", "profile", "dev", "region", "us-east-1"),
+						ok:   L("button.stop_instance"), destructive: true})
+				}
+			})
+		})
+	}
+}
+
+// demoDetails is the Details of the demo state's first tunnel, made up like the rest of it.
+func demoDetails(c *controller) DetailsView {
+	t := c.snap.Tunnels[0]
+	info := c.infos[t.ID]
+	yes := true
+	return DetailsView{Tunnel: t, Kind: "ssh", Profile: info.Profile, Region: info.Region, AccountID: "123456789012", Target: info.Target,
+		RemotePort: 22, OSUser: "ec2-user", IdleTimeoutSeconds: 5400,
+		Instance: &InstanceInfo{State: "running", Registered: &yes, PingStatus: "Online", AgentVersion: "3.3.1142.0", Platform: "Linux"},
+		Detail: &InstanceDetail{Name: "web-server", InstanceType: "t3.micro", Architecture: "x86_64", PrivateIP: "10.0.1.23",
+			AvailabilityZone: info.Region + "a", LaunchTime: "2026-11-02T08:15:00Z", IAMInstanceProfile: "ssm-managed",
+			LastPing: time.Now().Add(-90 * time.Second).Format(time.RFC3339)},
+		CheckedAt: time.Now().Add(-3 * time.Minute).Format(time.RFC3339)}
+}
+
+// demoScan opens the discovery window with made-up results.
+func (c *controller) demoScan() {
+	c.scan("dev", false) // without a core the call never answers: fill the result in
+	s := c.scanWin
+	v := ScanView{ScanID: "demo", Profile: "dev", Regions: []string{"eu-west-1", "us-east-1"},
+		Candidates: []Candidate{
+			{InstanceID: "i-0123456789abcdef0", Region: "eu-west-1", Name: "api-1", Platform: "Linux", PingStatus: "Online", RemotePort: 22, OSUser: "ec2-user", LocalPort: 23010, Writable: true},
+			{InstanceID: "i-0123456789abcdef1", Region: "us-east-1", Name: "win-build", Platform: "Windows", PingStatus: "Online", RemotePort: 3389, LocalPort: 23011, Writable: true},
+			{InstanceID: "i-0123456789abcdef2", Region: "us-east-1", Label: "i-0123456789abcdef2", Platform: "Linux", Writable: false,
+				Notes: []Msg{{Key: "instance.not_registered"}}},
+			{InstanceID: "i-0a1b2c3d4e5f60718", Region: "eu-west-1", Name: "win-jump", Platform: "Windows", PingStatus: "Online", Existing: "win-jump"},
+		},
+		GoneTunnels: []GoneTunnel{{ID: "dev/eu-west-1/i-0fedcba9876543210:22", Name: "old-box", Target: "i-0fedcba9876543210", Region: "eu-west-1", LocalPort: 23020}},
+	}
+	s.result = &v
+	s.selected = map[string]bool{"i-0123456789abcdef0": true, "i-0123456789abcdef1": true}
+	s.remove = map[string]bool{}
+	delete(c.busy, "dev")
+	c.changed()
+}

@@ -1,5 +1,5 @@
 # Commitizen (https://commitizen-tools.github.io/commitizen/): Conventional Commits, version bumps and the changelog.
-# The version lives in git tags only (vX.Y.Z); build-app.sh and `make build` read it with git describe.
+# The version lives in git tags only (vX.Y.Z); `make build` and `make macos-app` read it with git describe.
 [tool.commitizen]
 name = "cz_conventional_commits"
 version_provider = "scm"

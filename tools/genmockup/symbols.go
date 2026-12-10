@@ -6,7 +6,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------- SF Symbols
-// Inline SVG stand-ins for the SF Symbols the app uses (names as in the Swift code).
+// Inline SVG stand-ins for the SF Symbols the app uses (names as in ui).
 // 16x16 viewBox, drawn in currentColor; ".circle.fill" symbols get a white glyph (palette colors in UI.symbol).
 
 func ring(r, w, extra string) string {
@@ -15,14 +15,14 @@ func ring(r, w, extra string) string {
 
 var plainRing = ring("6.2", "1.3", "")
 
-// trayBase is TrayIcon.swift's drawing (a 22x16 template, y flipped for SVG), scaled into the 16x16 box.
+// trayBase is the tray icon drawing (ui/icons.go) (a 22x16 template, y flipped for SVG), scaled into the 16x16 box.
 const trayBase = `<g transform="translate(0 2.18) scale(0.727)" fill="none" stroke="currentColor" stroke-linecap="round">` +
 	`<path d="M1.6 13.4V10A4.4 4.4 0 0 1 10.4 10V13.4" stroke-width="1.6" stroke-linecap="butt" stroke-linejoin="round"/>` +
 	`<path d="M0.6 13.4H11.4" stroke-width="1.2"/><path d="M4.4 10.4H11" stroke-width="1.5"/>` +
 	`<circle cx="12" cy="10.4" r="0.8" fill="currentColor" stroke="none"/><circle cx="14.2" cy="10.4" r="0.8" fill="currentColor" stroke="none"/>`
 
 var symbols = map[string]string{
-	// The menu bar icon (TrayIcon.swift): hollow port when idle, filled when a tunnel is connected.
+	// The menu bar icon (ui/icons.go): hollow port when idle, filled when a tunnel is connected.
 	"tray.idle":      trayBase + `<circle cx="19.2" cy="10.4" r="1.9" stroke-width="1.4"/></g>`,
 	"tray.connected": trayBase + `<circle cx="19.2" cy="10.4" r="2.6" fill="currentColor" stroke="none"/></g>`,
 	"circle.fill":    `<circle cx="8" cy="8" r="6.6" fill="currentColor"/>`,

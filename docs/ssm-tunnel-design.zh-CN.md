@@ -888,13 +888,14 @@ li.wei.devrole-admin   → ssmt-li.wei.dev-aea7    # 前 10 字符尾部不是 .
 ### 5.2 整体架构：core + 原生界面
 
 ```
-┌──────── macOS ────────┐  ┌─────── Windows ───────┐  ┌──── Linux ────┐
-│ Swift                 │  │ C#                    │  │ 先只提供 CLI   │
-│ AppKit / SwiftUI      │  │ WPF                   │  │               │
-│ 菜单、窗口、通知       │  │ 托盘、窗口、Toast 通知  │  │               │
-└───────────┬───────────┘  └───────────┬───────────┘  └───────┬───────┘
-            │ stdin/stdout 管道（JSON-RPC，见 5.4）│              │
-            ▼                          ▼                      ▼
+┌────────────────── 托盘 app（Go，ui）· 各平台同一份代码 ─────────────────────┐
+│ 菜单模型、状态、操作提示、RPC 客户端 · 窗口用 Viva 绘制（详情、实例发现、关于）  │
+├────────── macOS ──────────┬───────── Windows ─────────┬─────── Linux ───────┤
+│ NSStatusItem + NSMenu、   │ 托盘图标，暂用 Viva 的普通 │ StatusNotifierItem  │
+│ 提示面板、通知（cgo）      │ 菜单（计划改为 Win32 菜单）│ + DBusMenu（经 Viva）│
+└─────────────┬─────────────┴─────────────┬─────────────┴──────────┬──────────┘
+              │ stdin/stdout 管道（JSON-RPC，见 5.4）               │
+              ▼                                                    ▼
      ┌──────────────── core（Go）· 同一个二进制也就是 CLI `ssmt` ────────────────┐
      │ 凭证与登录 · 实例发现 · 隧道与中继 · 公钥推送 · 空闲断开 · 配置读写和监听      │
      │ SSH 密钥管理 · 生成 SSH 配置片段 · 日志                                     │
@@ -903,10 +904,11 @@ li.wei.devrole-admin   → ssmt-li.wei.dev-aea7    # 前 10 字符尾部不是 .
                           ssmt session-worker（每个会话一个，内置 plugin 源码）
 ```
 
-**为什么这样分**：这个 app 的界面很小（菜单、一两个对话框、通知），逻辑都在底层。分开之后：
-- 每个平台都能用最原生的体验：彩色菜单文字和 SF Symbols 图标、带按钮的通知、原生窗口、开机自启、钥匙串。跨平台托盘库（`fyne.io/systray`、Tauri 等）在这些方面都有短板。
+**为什么这样分**：这个 app 的界面很小（菜单、几个窗口、通知），逻辑都在底层。分开之后：
 - 逻辑只写一份，各平台行为一致。core 同时也是 CLI，可以单独测试。
-- 不需要使用 Qt（LGPL 合规负担重，和 macOS 签名的库验证有冲突）或其他跨平台 GUI 框架。
+- 托盘菜单用得最多，所以用各平台自己的菜单：macOS 上是通过 cgo、按平台无关的模型（`ui/menu.go`）构建的 `NSMenu`，支持彩色文字、列对齐、SF Symbols 和 ⌥ 替换项。试过由 GUI 工具包自绘菜单，效果不够：没有键盘导航，不能按住拖动选择，移向子菜单没有安全路径，宽度只能估算。
+- 窗口（详情、实例发现、关于、许可证，以后的设置）用 Viva（`github.com/vivaui/viva`，Apache-2.0）绘制：一个带原生窗口后端的 Go 界面库，各平台只写一份。macOS 上通过少量 cgo 辅助代码使用系统颜色和窗口材质，并用 `NSAlert` 和 SF Symbols。
+- 不使用 Qt（LGPL 合规负担重，和 macOS 签名的库验证有冲突），也不用 web view。
 
 **core：Go**
 - AWS SDK for Go v2 成熟，原生支持 SSO、`credential_process`、AssumeRole。
@@ -918,9 +920,9 @@ li.wei.devrole-admin   → ssmt-li.wei.dev-aea7    # 前 10 字符尾部不是 .
 
 | 平台 | 技术 | 要点 |
 |---|---|---|
-| macOS | Swift，AppKit（`NSStatusItem` + `NSMenu`）+ SwiftUI 窗口 | 菜单支持彩色文字和 SF Symbols；`UNUserNotificationCenter` 支持带按钮的通知；`SMAppService` 开机自启；app 设为 `LSUIElement`，不在 Dock 里显示 |
-| Windows | C#，WPF + 托盘图标（`NotifyIcon` 或 H.NotifyIcon） | WinUI 3 本身没有托盘控件，所以用 WPF；Toast 通知支持按钮，但不以 MSIX 打包的 app 要先注册应用标识（AUMID）才能发送；发不了时以操作提示兜底（4.4）；开机自启用注册表 Run 键或 MSIX 启动任务 |
-| Linux | 目前只提供 CLI `ssmt` | 以后有需求时，再用 Go 的 systray 或 GTK 做一个简单的托盘；通知走 `org.freedesktop.Notifications`，先检查通知服务是否支持 `actions`，不可用时以操作提示兜底（4.4） |
+| macOS | Go；`NSStatusItem` + `NSMenu`、提示面板和通知通过 cgo；Viva 窗口 | 菜单支持彩色文字和 SF Symbols；`UNUserNotificationCenter` 支持带按钮的通知；`SMAppService` 开机自启；app 设为 `LSUIElement`，不在 Dock 里显示 |
+| Windows | Go；暂用 Viva 的托盘图标和普通菜单，计划改为 Win32 菜单（自绘以支持颜色和列，通过 `golang.org/x/sys/windows`）；Viva 窗口和操作提示 | Toast 通知支持按钮，但不以 MSIX 打包的 app 要先注册应用标识（AUMID）才能发送；发不了时以操作提示兜底（4.4）；开机自启用注册表 Run 键或 MSIX 启动任务 |
+| Linux | Go；Viva 的托盘（StatusNotifierItem + DBusMenu，由桌面绘制）和窗口 | 托盘协议没有颜色和列，原生后端不会多出什么；通知走 `org.freedesktop.Notifications`，先检查通知服务是否支持 `actions`，不可用时以操作提示兜底（4.4） |
 
 界面层只负责：显示菜单和窗口、把用户操作转成 RPC 调用、显示 core 推送的状态和通知。**界面不读写配置文件，不调用 AWS，不处理任何凭证或密钥**——连 RDP 密码也拿不到，复制密码是让 core 自己写剪贴板（见 4.11）。
 
@@ -928,7 +930,7 @@ li.wei.devrole-admin   → ssmt-li.wei.dev-aea7    # 前 10 字符尾部不是 .
 - macOS：`SSM Tunnel.app/Contents/MacOS/` 下放界面程序，`Contents/Helpers/` 下放 `ssmt`（只放可执行代码，放了普通文件会破坏签名的封装）。没有单独的 plugin 二进制：会话 worker 就是 `ssmt` 自己。所有二进制都要签名，整个 app 要公证。
 - Windows：MSIX 或 MSI 安装包，两个程序都做 Authenticode 签名。
 - CLI 在所有平台上都是单个文件（`ssmt`），不需要另外安装任何东西。
-- session-manager-plugin 的源码是 Apache-2.0：它的 LICENSE 和 NOTICE 通过 `tools/gennotices` 随每个二进制附带，和其他所有链接进来的 Go 模块一样（app 里在 关于 ▸ 第三方许可）。
+- session-manager-plugin 的源码是 Apache-2.0：它的 LICENSE 和 NOTICE 通过 `tools/gennotices` 随每个二进制附带，和其他所有链接进来的 Go 模块一样；app 还附带 Viva 的许可证和声明（app 里在 关于 ▸ 第三方许可）。
 
 ### 5.3 命名
 
@@ -1371,7 +1373,7 @@ net localgroup Administrators devadmin /add
 | 凭证过期时的错误识别 | 待定 | 收集 SSO、`credential_process`（背后身份认证过期）、AssumeRole 三种情况下实际的错误类型和错误文本 |
 | `idle_session_window` 的默认值 | 待定 | 暂定 60 秒，根据实际的服务端空闲超时行为调整 |
 | `PlatformName` 和默认登录用户名的对应关系 | 待定 | 补全 RHEL、SUSE、Debian、Rocky 等发行版 |
-| 各平台界面的技术验证 | macOS 已完成，Windows 待定 | macOS：`NSMenu` 彩色文字和子菜单、带按钮的通知、`LSUIElement`；Windows：WPF 托盘图标和多级菜单、带按钮的 Toast 通知（非打包应用需要注册 AUMID）。各做一个最小原型 |
+| 各平台界面的技术验证 | macOS 已完成，Windows 待定 | macOS：`NSMenu` 彩色文字和子菜单、带按钮的通知、`LSUIElement`；Windows：自绘颜色和列的 Win32 托盘菜单、带按钮的 Toast 通知（非打包应用需要注册 AUMID）。各做一个最小原型 |
 | ~~JSON-RPC 协议的细节~~ | **已完成** | 见 `docs/rpc-protocol.zh-CN.md`（协议版本 1） |
 | 分发渠道 | GitHub Releases 已完成 | `.github/workflows/release.yml` 在每个版本 tag 上发布 CLI 压缩包和 macOS app。仍待定：Homebrew、app 的 Developer ID 签名和公证、组织的软件分发系统、自动更新 |
 | ~~第 6 节策略的端到端实测~~ | **已完成** | 用只挂这份策略的临时角色实测通过，没有缺失的 action（见第 6 节「已实测确认」）。4.11 用到的 `AWS-StartNonInteractiveCommand` 还没验——账号里没有 Windows 实例 |

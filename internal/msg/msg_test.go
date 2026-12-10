@@ -124,7 +124,7 @@ func loadStrings(t *testing.T, path string) map[string]string {
 // "msg.<key>", the English UI text equals the core's template (it is the UI's fallback), and both languages have
 // the same keys and placeholders.
 func TestUICatalogs(t *testing.T) {
-	res := filepath.Join(repoRoot(t), "ui", "macos", "Resources")
+	res := filepath.Join(repoRoot(t), "ui", "Resources")
 	en := loadStrings(t, filepath.Join(res, "en.lproj", "Localizable.strings"))
 	zh := loadStrings(t, filepath.Join(res, "zh-Hans.lproj", "Localizable.strings"))
 	for k, tmpl := range English {

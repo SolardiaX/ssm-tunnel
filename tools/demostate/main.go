@@ -1,4 +1,4 @@
-// Command demostate writes the made-up state that tools/readme-shots.sh feeds the Debug build (SSMT_UI_DEMO) for
+// Command demostate writes the made-up state that tools/readme-shots.sh feeds the tray app (SSMT_UI_DEMO) for
 // README screenshots: fake profiles, account IDs and instance IDs, no AWS involved.
 //
 // Usage: go run ./tools/demostate <out.json>

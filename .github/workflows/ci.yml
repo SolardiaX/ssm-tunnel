@@ -34,6 +34,14 @@ jobs:
           GOFLAGS=-mod=mod go mod tidy
           diff -u "$RUNNER_TEMP/go.mod" go.mod
           diff -u "$RUNNER_TEMP/go.sum" go.sum
+      - name: ui go.mod tidy, go.sum verified against sum.golang.org
+        working-directory: ui
+        run: |
+          cp go.mod "$RUNNER_TEMP/ui-go.mod"; cp go.sum "$RUNNER_TEMP/ui-go.sum"
+          rm go.sum
+          GOFLAGS=-mod=mod go mod tidy
+          diff -u "$RUNNER_TEMP/ui-go.mod" go.mod
+          diff -u "$RUNNER_TEMP/ui-go.sum" go.sum
       # The plugin source has no go.mod: its data-path dependencies are pinned by hand to what it vendors (5.1).
       - name: plugin dependencies match the plugin's vendored copies
         run: go run ./tools/plugindeps
@@ -55,20 +63,26 @@ jobs:
           CGO_ENABLED: "1"
         run: go test -race -count=1 ./...
 
+  # The tray app (ui) is a Go module of its own. Its macOS files need cgo, so it is vetted and tested here;
+  # the Windows and Linux files are vetted cross-compiled.
   macos-app:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # make macos-app uses the commit count as CFBundleVersion
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
-      - name: UI (Swift)
-        run: cd ui/macos && swift build
+          go-version-file: ui/go.mod
+      - name: go vet (macOS, Windows, Linux)
+        working-directory: ui
+        run: go vet ./... && GOOS=windows go vet ./... && GOOS=linux CGO_ENABLED=0 go vet ./...
+      - name: go test
+        working-directory: ui
+        run: go test -count=1 ./...
       # Full packaging run: assemble the app, ad-hoc sign and verify with --deep.
       - name: Package SSM Tunnel.app
-        env:
-          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
-        run: UNIVERSAL=1 ui/macos/build-app.sh build
+        run: UNIVERSAL=1 make macos-app
       - uses: actions/upload-artifact@v4
         with:
           name: SSM-Tunnel-app

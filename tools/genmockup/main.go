@@ -10,13 +10,12 @@
 //	<outdir>/ssm-tunnel-mockup.zh-CN.html     Simplified Chinese
 //
 // Every UI label comes from the app's own string tables
-// (ui/macos/Resources/{en,zh-Hans}.lproj/Localizable.strings); a missing key, an unfilled
+// (ui/Resources/{en,zh-Hans}.lproj/Localizable.strings); a missing key, an unfilled
 // {placeholder} or different key sets in the two tables abort the run.
 //
-// The Swift UI logic is mirrored here and must be kept in sync with it: the menu, windows and
-// notifications are built by small ports of the Swift code that builds them (AppController.swift,
-// UI.swift, ScanWindow.swift, AboutWindow.swift, DetailsWindow.swift, Notifier.swift), including
-// display precedence, tab-stop widths, UI.short and UI.displayWidth. Only the prose that explains
+// The tray app's logic (ui) is mirrored here and must be kept in sync with it: the menu, windows and
+// notifications are built by small ports of the code that builds them (menu.go, display.go, scan.go, about.go,
+// details.go, notify.go), including display precedence, tab-stop widths, short and displayWidth. Only the prose that explains
 // the mockup (headings, captions, legends) lives here, in both languages. All sample data is
 // fictional.
 //
@@ -42,11 +41,11 @@ var pages = []pageSpec{
 }
 
 // repoRoot finds the repository root: from this source file's location when known (go run),
-// otherwise by walking up from the working directory to the directory holding ui/macos/Resources.
+// otherwise by walking up from the working directory to the directory holding ui/Resources.
 func repoRoot() string {
 	if _, file, _, ok := runtime.Caller(0); ok {
 		root := filepath.Dir(filepath.Dir(filepath.Dir(file)))
-		if st, err := os.Stat(filepath.Join(root, "ui", "macos", "Resources")); err == nil && st.IsDir() {
+		if st, err := os.Stat(filepath.Join(root, "ui", "Resources")); err == nil && st.IsDir() {
 			return root
 		}
 	}
@@ -55,7 +54,7 @@ func repoRoot() string {
 		return "."
 	}
 	for d := dir; ; d = filepath.Dir(d) {
-		if st, err := os.Stat(filepath.Join(d, "ui", "macos", "Resources")); err == nil && st.IsDir() {
+		if st, err := os.Stat(filepath.Join(d, "ui", "Resources")); err == nil && st.IsDir() {
 			return d
 		}
 		if filepath.Dir(d) == d {
@@ -94,7 +93,7 @@ func render(spec pageSpec, tables map[string]map[string]string) (out string, err
 // generate writes both pages into outdir, reading the string tables under root, and returns
 // the "wrote ..." lines.
 func generate(root, outdir string) ([]string, error) {
-	res := filepath.Join(root, "ui", "macos", "Resources")
+	res := filepath.Join(root, "ui", "Resources")
 	tables := map[string]map[string]string{}
 	for _, spec := range pages {
 		t, err := loadStrings(res, spec.table)
