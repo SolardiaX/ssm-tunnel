@@ -1,3 +1,17 @@
+## v0.8.0 (2026-12-10)
+
+### BREAKING CHANGE
+
+- the language and operation-hint settings are kept in
+a file of their own instead of the Swift app's user defaults, so they
+start from their defaults after the upgrade. The SSMT_UI_SELFTEST
+scenarios are gone; the UI self-tests are ui/ui_test.go and test
+builds with -tags vivahead.
+
+### Feat
+
+- **ui**: replace the Swift tray app with a Go app
+
 ## v0.7.1 (2026-12-03)
 
 ### Fix
