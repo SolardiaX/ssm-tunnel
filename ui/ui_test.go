@@ -495,3 +495,28 @@ func TestRegionsWindow(t *testing.T) {
 		t.Fatalf("known list %v", r.list)
 	}
 }
+
+// The General page's switches show values kept elsewhere; a click must still reach them (Changed, not a frame-local
+// comparison: Viva writes the click after the frame).
+func TestSettingsGeneralSwitch(t *testing.T) {
+	c := testController()
+	s := &settingsWindow{tab: tabGeneral}
+	d := driver(t, func(cx ui.C) { c.settingsPage(cx, s) })
+	d.Paint()
+	found := false
+	var x, y float32
+	for _, h := range d.Snapshot().Hits {
+		if h.Label == "switch" { // Show Operation Hints is the last one
+			found, x, y = true, h.Bounds.X+h.Bounds.Width/2, h.Bounds.Y+h.Bounds.Height/2
+		}
+	}
+	if !found {
+		t.Fatal("no switches")
+	}
+	before := c.prefs.hintsOn()
+	d.Click(x, y)
+	d.Paint()
+	if c.prefs.hintsOn() == before {
+		t.Fatal("clicking the hints switch changed nothing")
+	}
+}

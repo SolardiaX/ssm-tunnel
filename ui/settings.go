@@ -417,18 +417,21 @@ func (c *controller) settingsPage(cx ui.C, s *settingsWindow) {
 }
 
 // settingsGeneral is the app's own preferences: they apply at once and are not part of config.yaml.
+//
+// The controls show values that live elsewhere (the core, the login item, the prefs file), so each frame builds them
+// from there. Viva writes a click into the value after the frame that drew the control, so a frame's local copy
+// never sees it: the change is taken from Changed(), which reports it with the new value.
 func (c *controller) settingsGeneral(cx ui.C) {
 	section(cx, L("settings.section.app"), func() {
 		if c.snap != nil {
 			auto := c.snap.AutoLogin
 			settingRow(cx, L("settings.auto_login"), L("settings.auto_login.help"), func() {
-				ui.Switch(cx, &auto, "")
+				if ui.Switch(cx, &auto, "").Changed() {
+					c.later(func() {
+						c.do("settings.set", map[string]any{"key": "autoLogin", "value": strconv.FormatBool(auto)}, nil)
+					})
+				}
 			})
-			if auto != c.snap.AutoLogin {
-				c.later(func() {
-					c.do("settings.set", map[string]any{"key": "autoLogin", "value": strconv.FormatBool(auto)}, nil)
-				})
-			}
 		}
 		if st := launchAtLogin(); st != loginUnavailable {
 			on := st == loginOn || st == loginNeedsApproval
@@ -436,32 +439,33 @@ func (c *controller) settingsGeneral(cx ui.C) {
 			if st == loginNeedsApproval {
 				help = L("settings.needs_approval.body")
 			}
-			settingRow(cx, L("settings.launch_at_login"), help, func() { ui.Switch(cx, &on, "") })
-			if on != (st == loginOn || st == loginNeedsApproval) {
-				c.later(func() { c.toggleLaunchAtLogin(st) })
-			}
+			settingRow(cx, L("settings.launch_at_login"), help, func() {
+				if ui.Switch(cx, &on, "").Changed() {
+					c.later(func() { c.toggleLaunchAtLogin(st) })
+				}
+			})
 		}
 		lang := c.lang
 		choices := append([]string{"system"}, supportedLanguages...)
 		settingRow(cx, L("settings.language"), "", func() {
-			ui.Select(cx, &lang, choices, func(l string) string {
+			if ui.Select(cx, &lang, choices, func(l string) string {
 				if l == "system" {
 					return L("settings.language.system", "language", languageName(systemLanguage()))
 				}
 				return languageName(l)
-			}).Width(240)
+			}).Width(240).Changed() && lang != c.lang {
+				c.later(func() { c.setLang(lang) })
+			}
 		})
-		if lang != c.lang {
-			c.later(func() { c.setLang(lang) })
-		}
 		hints := c.prefs.hintsOn()
-		settingRow(cx, L("settings.hints"), L("settings.hints.tip"), func() { ui.Switch(cx, &hints, "") })
-		if hints != c.prefs.hintsOn() {
-			c.later(func() {
-				c.prefs.HintsOff = !hints
-				savePrefs(c.prefs)
-			})
-		}
+		settingRow(cx, L("settings.hints"), L("settings.hints.tip"), func() {
+			if ui.Switch(cx, &hints, "").Changed() {
+				c.later(func() {
+					c.prefs.HintsOff = !hints
+					savePrefs(c.prefs)
+				})
+			}
+		})
 	})
 	section(cx, L("settings.section.file"), func() {
 		ui.Wrap(cx, L("settings.file.help")).FontSize(11).Muted()
