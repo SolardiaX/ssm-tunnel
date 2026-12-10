@@ -9,6 +9,7 @@ package main
 //     README screenshots (tools/readme-shots.sh); SSMT_UI_APPEARANCE=light|dark picks the appearance.
 //   - SSMT_UI_OPEN=menu opens the tray menu shortly after launch, so a real menu's look can be checked without
 //     clicking the tray; SSMT_UI_OPEN=dialog opens a sample confirmation, hints shows every kind of hint.
+//   - SSMT_UI_OPEN=settings, settings-tunnels and settings-advanced open the Settings window on a made-up config.
 //   - SSMT_UI_HINT_AT_MAIN=1 (any build) shows hints at the top right of the primary screen instead of under the
 //     tray icon, which may be on a screen that screenshots can't capture.
 import (
@@ -85,6 +86,12 @@ func init() {
 					c.demoScan()
 					c.scanWin.result = nil
 					c.scanWin.progress(scanProgress{Stage: "scan", Done: 1, Total: 3, Region: "eu-west-1"})
+				case "settings":
+					c.demoSettings(tabGeneral)
+				case "settings-tunnels":
+					c.demoSettings(tabTunnels)
+				case "settings-advanced":
+					c.demoSettings(tabAdvanced)
 				case "about":
 					c.about()
 				case "licenses":
@@ -131,5 +138,24 @@ func (c *controller) demoScan() {
 	s.selected = map[string]bool{"i-0123456789abcdef0": true, "i-0123456789abcdef1": true}
 	s.remove = map[string]bool{}
 	delete(c.busy, "dev")
+	c.changed()
+}
+
+// demoSettings opens the Settings window on a made-up config (without a core, config.get never answers).
+func (c *controller) demoSettings(tab settingsTab) {
+	c.openSettings()
+	s := c.settingsWin
+	if s == nil {
+		return
+	}
+	set := func(v any) SettingValue { return SettingValue{Value: v, Set: true} }
+	def := func(v any) SettingValue { return SettingValue{Value: v} }
+	s.view = &ConfigView{Revision: "demo", Path: "~/.config/ssm-tunnel/config.yaml", Defaults: map[string]SettingValue{
+		"port_base": def(23000.0), "idle_timeout": set("30m"), "startup_grace": def("2m"), "idle_session_window": def("1m"),
+		"generate_ssh_config": def(true), "notify_on_idle": set(true), "ssh.public_key": def(""), "ssh.key_rotation": def("0"),
+		"rdp.os_user": def(""), "rdp.group": def([]any{"Remote Desktop Users"}), "rdp.scramble_on_disconnect": def(true),
+	}}
+	s.form = newSettingsForm("defaults", "", s.view.Defaults)
+	s.tab = tab
 	c.changed()
 }

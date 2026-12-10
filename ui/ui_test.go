@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -318,4 +319,68 @@ func clickLabel(t *testing.T, d *app.Driver, label string) {
 		}
 	}
 	t.Fatalf("no control %q", label)
+}
+
+func TestSettingsFormChanges(t *testing.T) {
+	set := func(v any) SettingValue { return SettingValue{Value: v, Set: true} }
+	def := func(v any) SettingValue { return SettingValue{Value: v} }
+	vals := map[string]SettingValue{
+		"port_base": def(23000.0), "idle_timeout": set("30m"), "startup_grace": def("2m"), "idle_session_window": def("1m"),
+		"generate_ssh_config": def(true), "notify_on_idle": set(true), "ssh.public_key": def(""), "ssh.key_rotation": def("0"),
+		"rdp.os_user": def(""), "rdp.group": def([]any{"Remote Desktop Users"}), "rdp.scramble_on_disconnect": def(true),
+	}
+	f := newSettingsForm("defaults", "", vals)
+	if f.dirty() {
+		ch, err := f.changes()
+		t.Fatalf("a fresh form has changes: %v %v", ch, err)
+	}
+	*f.text["port_base"] = " 24000 "
+	*f.on["notify_on_idle"] = false
+	*f.text["rdp.group"] = "Remote Desktop Users, Administrators,"
+	f.reset["idle_timeout"] = true
+	*f.text["ssh.key_rotation"] = "" // emptied but not set in the file: no change
+	ch, err := f.changes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]any{}
+	for _, c := range ch {
+		got[c["key"].(string)] = c["value"]
+	}
+	want := map[string]any{"port_base": 24000, "notify_on_idle": false, "idle_timeout": nil,
+		"rdp.group": []string{"Remote Desktop Users", "Administrators"}}
+	if len(got) != len(want) {
+		t.Fatalf("changes %v", got)
+	}
+	for k, v := range want {
+		if g, ok := got[k]; !ok || strings.Join(strings.Fields(strings.Trim(fmtAny(g), "[]")), " ") != strings.Join(strings.Fields(strings.Trim(fmtAny(v), "[]")), " ") {
+			t.Errorf("%s: got %v, want %v", k, g, v)
+		}
+	}
+	*f.text["port_base"] = "24k"
+	if _, err := f.changes(); err == nil {
+		t.Error("a bad number must be refused")
+	}
+}
+
+func fmtAny(v any) string {
+	return strings.TrimSpace(strings.ReplaceAll(fmt.Sprint(v), "<nil>", "nil"))
+}
+
+func TestSettingsPage(t *testing.T) {
+	c := testController()
+	s := &settingsWindow{tab: tabTunnels, view: &ConfigView{Revision: "r", Defaults: map[string]SettingValue{
+		"idle_timeout": {Value: "30m", Set: true}, "port_base": {Value: 23000.0}}}}
+	s.form = newSettingsForm("defaults", "", s.view.Defaults)
+	d := driver(t, func(cx ui.C) { c.settingsPage(cx, s) })
+	d.Paint()
+	for _, want := range []string{L("button.save"), L("settings.use_default")} {
+		if !hasLabel(d, want) {
+			t.Errorf("no %q", want)
+		}
+	}
+	clickLabel(t, d, L("settings.use_default"))
+	if !s.form.reset["idle_timeout"] || !s.form.dirty() {
+		t.Fatal("Use Default did not mark the setting")
+	}
 }

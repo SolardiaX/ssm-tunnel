@@ -61,6 +61,8 @@ If the protocol versions differ, `-32002` is returned and the UI should suggest 
 | `rdp.forget` | `{id, users: [...]}` | `{deleted: [...]}` | Deletes these accounts. Destructive, **confirm every time**; accounts without the `ssmt-` prefix are rejected outright |
 | `config.reload` | `{}` | `{}` | The result is pushed via `notify`; it reports once even if nothing changed |
 | `config.path` | `{}` | `{path}` | The UI opens it in the system editor |
+| `config.get` | `{}` | `ConfigView` | The editable settings for the Settings window, with the file's `revision`. When the config has errors, `error` is set and there are no settings |
+| `config.update` | `{revision, changes: [Change], dryRun?}` | `{revision?, disconnect?, renamed?}` | Validates and writes the changes (design doc 4.1, "Editing from the app"); with `dryRun` it only validates and reports the effects: `disconnect` (connected tunnels whose connection settings change) and `renamed` (`[{old, new}]`, the SSH alias changes). `revision` is the written file's. `-32010` when the file changed since `revision`, `-32011` when the result would be invalid |
 | `settings.set` | `{key, value}` | `{}` | `key` is `autoLogin` (value `"true"`/`"false"`) or `ui.<name>` (the UI's own preferences, not interpreted by the core) |
 
 ## Events (Core → UI)
@@ -154,6 +156,23 @@ Requests (core → UI, reply required):
  "goneTunnels":[{"id":"<tunnel id>","name":"old-box","target":"i-…","region":"ap-northeast-1","localPort":23003}]}  // the same, for the window to offer removal
 ```
 
+```jsonc
+// ConfigView (config.get): every editable setting as {value, set}. value is the effective value (inherited or
+// built in when set is false); durations are strings ("30s", "5m", "30d", "0"), lists are string arrays.
+{
+  "revision": "<sha256 of the file>", "path": "/Users/x/.config/ssm-tunnel/config.yaml",
+  "defaults": {"port_base":{"value":23000,"set":false}, "idle_timeout":{"value":"30m","set":true}, ...},
+  "profiles": [{"profile":"dev", "values":{"regions":{"value":["us-east-1"],"set":true}},
+                "tunnels":[{"id":"<tunnel id>","region":"us-east-1","target":"i-…","remotePort":22,
+                            "values":{"name":{"value":"web-1","set":true}, "ssh":{"value":true,"set":true}, ...}}]}]
+}
+// Change (config.update): value null removes the key so the default applies again; a "block" setting ("ssh")
+// takes {} to add it.
+{"scope":"defaults"|"profile"|"tunnel", "id":"<profile name or tunnel id; empty for defaults>", "key":"ssh.os_user", "value":"ec2-user"}
+```
+
+Editable keys: `defaults`: `port_base`, `idle_timeout`, `startup_grace`, `idle_session_window`, `generate_ssh_config`, `notify_on_idle`, `ssh.public_key`, `ssh.key_rotation`, `rdp.os_user`, `rdp.group`, `rdp.scramble_on_disconnect`. `profile`: `regions`. `tunnel`: `name`, `local_port`, `idle_timeout`, `ssh`, `ssh.os_user`, `ssh.public_key`, `rdp.provision_account`, `rdp.os_user`, `rdp.group`, `rdp.scramble_on_disconnect`. The identity fields are not editable.
+
 For the fields of `Info`, see `internal/connectinfo`: each item is `{key, value, note?}` (the UI labels it as `info.<key>`; `note` is a `Msg`), plus an optional `remark` (`Msg`) and `warnings` (`[Msg]`). `rdpProvision: true` marks RDP tunnels with `rdp.provision_account` (the UI offers deleting the `ssmt-*` accounts only then). For those, an `rdp_user` item is present once the user is known: the provisioned account, or one derived from the signed-in identity before connecting.
 
 How `state` maps to menu icons (4.4): `connected` ●, `disconnected` ○, `idle` ◌ Idle disconnected, `server_idle` ◌ Server idle disconnect (must be shown distinctly from a local idle disconnect, 4.7), `error` ⚠, `no_access` ⊗, `retrying` shows "Retrying". When a tunnel isn't running, problems in `instance` take precedence: no longer exists > stopped > not registered with SSM (⚠) > offline (⊘); `oldAgent` adds ① in any state.
@@ -169,6 +188,8 @@ How `state` maps to menu icons (4.4): `connected` ●, `disconnected` ○, `idle
 | `-32001` | No `hello` yet |
 | `-32002` | Protocol version mismatch |
 | `-32004` | The profile's credentials are invalid or expired; `data.profile` says which profile. The UI prompts the user to sign in first and retries after sign-in |
+| `-32010` | `config.update`: the config file changed since the `revision` the changes were made against. The UI reads the settings again |
+| `-32011` | `config.update`: the change would make the config invalid (or touches a layout the app can't edit safely); nothing was written. `data.args.error` is the validation message |
 
 Errors from methods carry `message` in English (for logs) and `data: {key, args, profile?}`, a `Msg` that the UI shows instead.
 

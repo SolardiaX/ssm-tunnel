@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/signal"
 	"sync/atomic"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"ssm-tunnel/internal/auth"
+	"ssm-tunnel/internal/config"
 	"ssm-tunnel/internal/core"
 	"ssm-tunnel/internal/msg"
 	"ssm-tunnel/internal/paths"
@@ -137,6 +139,10 @@ func rpcError(err error) error {
 		code, data.Profile = rpc.CodeNeedsLogin, ce.Profile
 	case errors.As(err, &ue):
 		code = rpc.CodeInvalidParams
+	case errors.As(err, new(core.ConflictError)):
+		code = rpc.CodeConflict
+	case errors.As(err, new(*core.InvalidChangeError)):
+		code = rpc.CodeInvalidConfig
 	}
 	return &rpc.Error{Code: code, Message: err.Error(), Data: data}
 }
@@ -405,6 +411,27 @@ func registerMethods(conn *rpc.Conn, m *core.Manager) {
 		}
 		return map[string]string{"path": m.ConfigPath()}, nil
 	})
+	handle("config.get", func(_ context.Context, p json.RawMessage) (any, error) {
+		if err := rpc.Decode(p, &none{}); err != nil {
+			return nil, err
+		}
+		return m.ConfigView()
+	})
+	handle("config.update", func(_ context.Context, p json.RawMessage) (any, error) {
+		var in struct {
+			Revision string         `json:"revision"`
+			Changes  []configChange `json:"changes"`
+			DryRun   bool           `json:"dryRun"`
+		}
+		if err := rpc.Decode(p, &in); err != nil {
+			return nil, err
+		}
+		changes, err := settingChanges(in.Changes)
+		if err != nil {
+			return nil, err
+		}
+		return m.UpdateConfig(in.Revision, changes, in.DryRun)
+	})
 	handle("settings.set", func(_ context.Context, p json.RawMessage) (any, error) {
 		var in struct {
 			Key   string `json:"key"`
@@ -415,4 +442,58 @@ func registerMethods(conn *rpc.Conn, m *core.Manager) {
 		}
 		return none{}, m.Settings(in.Key, in.Value)
 	})
+}
+
+// configChange is one change in config.update: value null removes the key (the default applies again).
+type configChange struct {
+	Scope string          `json:"scope"`
+	ID    string          `json:"id"`
+	Key   string          `json:"key"`
+	Value json.RawMessage `json:"value"`
+}
+
+// settingChanges decodes the values by the kind of each setting.
+func settingChanges(in []configChange) ([]config.SettingChange, error) {
+	out := make([]config.SettingChange, 0, len(in))
+	for _, c := range in {
+		kind, ok := config.SettingKind(c.Scope, c.Key)
+		if !ok {
+			return nil, &rpc.Error{Code: rpc.CodeInvalidParams, Message: fmt.Sprintf("%s %s is not an editable setting", c.Scope, c.Key)}
+		}
+		sc := config.SettingChange{Scope: c.Scope, ID: c.ID, Key: c.Key}
+		if len(c.Value) > 0 && string(c.Value) != "null" {
+			var err error
+			switch kind {
+			case config.KindInt:
+				sc.Value, err = decodeAs[int](c.Value)
+			case config.KindBool:
+				sc.Value, err = decodeAs[bool](c.Value)
+			case config.KindDuration, config.KindString:
+				sc.Value, err = decodeAs[string](c.Value)
+			case config.KindList:
+				var v []string
+				if v, err = decodeAs[[]string](c.Value); v == nil {
+					v = []string{}
+				}
+				sc.Value = v
+			case config.KindBlock:
+				var v map[string]any
+				if v, err = decodeAs[map[string]any](c.Value); err == nil && len(v) != 0 {
+					err = errors.New("must be {}")
+				}
+				sc.Value = config.Block{}
+			}
+			if err != nil {
+				return nil, &rpc.Error{Code: rpc.CodeInvalidParams, Message: fmt.Sprintf("%s %s: value: %v", c.Scope, c.Key, err)}
+			}
+		}
+		out = append(out, sc)
+	}
+	return out, nil
+}
+
+func decodeAs[T any](raw json.RawMessage) (T, error) {
+	var v T
+	err := json.Unmarshal(raw, &v)
+	return v, err
 }

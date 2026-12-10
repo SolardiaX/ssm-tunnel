@@ -1,0 +1,110 @@
+package core
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"ssm-tunnel/internal/auth"
+	"ssm-tunnel/internal/config"
+	"ssm-tunnel/internal/testenv"
+)
+
+const settingsCfg = `# my tunnels
+profiles:
+  - profile: dev
+    tunnels:
+      - name: web-1     # the web box
+        region: us-east-1
+        target: i-0123456789abcdef0
+        remote_port: 22
+        local_port: 23001
+        ssh:
+          os_user: ec2-user
+`
+
+func settingsManager(t *testing.T) (*Manager, string) {
+	t.Helper()
+	dir := t.TempDir()
+	testenv.Home(t, dir)
+	cfgPath := filepath.Join(dir, "config.yaml")
+	os.WriteFile(cfgPath, []byte(settingsCfg), 0o600)
+	env := &Env{StateDir: filepath.Join(dir, "state"), Secrets: &Secrets{},
+		Profiles: []auth.Profile{{Name: "dev", Kind: auth.KindSSO, Allowed: true}}}
+	os.MkdirAll(env.StateDir, 0o700)
+	return NewManager(env, cfgPath, Hooks{}), cfgPath
+}
+
+func TestUpdateConfig(t *testing.T) {
+	m, cfgPath := settingsManager(t)
+	v, err := m.ConfigView()
+	if err != nil || v.Error != nil {
+		t.Fatalf("view: %v %v", err, v.Error)
+	}
+	id := v.Profiles[0].Tunnels[0].ID
+	if got := v.Profiles[0].Tunnels[0].Values["name"]; got.Value != "web-1" || !got.Set {
+		t.Fatalf("name %+v", got)
+	}
+	rename := []config.SettingChange{
+		{Scope: config.ScopeTunnel, ID: id, Key: "name", Value: "web-2"},
+		{Scope: config.ScopeDefaults, Key: "idle_timeout", Value: "10m"},
+	}
+
+	// A dry run reports the rename and writes nothing.
+	eff, err := m.UpdateConfig(v.Revision, rename, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(eff.Renamed) != 1 || eff.Renamed[0] != (Rename{Old: "web-1", New: "web-2"}) {
+		t.Fatalf("effects %+v", eff)
+	}
+	if data, _ := os.ReadFile(cfgPath); string(data) != settingsCfg {
+		t.Fatal("dry run wrote the file")
+	}
+
+	// Saving writes in place and makes the new config current.
+	eff, err = m.UpdateConfig(v.Revision, rename, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(cfgPath)
+	want := "# my tunnels\ndefaults:\n  idle_timeout: 10m\n" +
+		strings.Replace(strings.TrimPrefix(settingsCfg, "# my tunnels\n"), "name: web-1 ", "name: web-2 ", 1)
+	if string(data) != want {
+		t.Fatalf("file:\n%s\nwant:\n%s", data, want)
+	}
+	if eff.Revision != revision(data) {
+		t.Fatal("wrong revision after saving")
+	}
+	if snap := m.Snapshot(); snap.Tunnels[0].Name != "web-2" {
+		t.Fatalf("not applied: %+v", snap.Tunnels[0])
+	}
+
+	// The old revision is refused now.
+	if _, err := m.UpdateConfig(v.Revision, rename, false); !errors.As(err, new(ConflictError)) {
+		t.Fatalf("want a conflict, got %v", err)
+	}
+	// An invalid value is refused with the reason, and nothing is written.
+	_, err = m.UpdateConfig(eff.Revision, []config.SettingChange{{Scope: config.ScopeTunnel, ID: id, Key: "local_port", Value: 3389}}, false)
+	var inv *InvalidChangeError
+	if !errors.As(err, &inv) || !strings.Contains(inv.Message().Args["error"].(string), "3389") {
+		t.Fatalf("want an invalid change, got %v", err)
+	}
+	if again, _ := os.ReadFile(cfgPath); string(again) != string(data) {
+		t.Fatal("an invalid change was written")
+	}
+}
+
+func TestConfigViewWithErrors(t *testing.T) {
+	m, cfgPath := settingsManager(t)
+	os.WriteFile(cfgPath, []byte("profiles: [\n"), 0o600)
+	v, err := m.ConfigView()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Error == nil || v.Error.Key != "config.fix_first" || v.SettingsView != nil {
+		t.Fatalf("%+v", v)
+	}
+}

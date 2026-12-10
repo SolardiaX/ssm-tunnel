@@ -555,6 +555,8 @@ func (c *controller) settingsItems() []menuItem {
 		it.Checked = c.lang == l
 		langs = append(langs, it)
 	}
+	open := item(L("settings.open"), c.openSettings)
+	open.Key = ","
 	edit := item(L("settings.edit_config"), c.editConfig)
 	edit.Key = "e"
 	reload := item(L("settings.reload_config"), func() { c.do("config.reload", nil, nil) })
@@ -575,7 +577,7 @@ func (c *controller) settingsItems() []menuItem {
 		n.Indent = 1
 		out = append(out, n)
 	}
-	return append(out, sep(), edit, reload)
+	return append(out, sep(), open, edit, reload)
 }
 
 // loginItem is "Launch at Login" (4.9, optional; macOS only for now). Mixed while it waits for the user's approval.

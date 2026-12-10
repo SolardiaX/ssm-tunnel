@@ -42,7 +42,7 @@ The app does one thing: **a local SSM tunnel**, plus the minimum of supporting f
 
 ### 4.1 Configuration File
 
-The config file is the single source of configuration; there is no graphical config UI. The app writes to the config only when the user confirms scan results (4.3).
+The config file is the single source of configuration. The app writes to it only on the user's explicit action: confirming scan results (4.3), removing tunnels (4.3), and saving changes in the Settings window (see "Editing from the app" below). The file can always be edited by hand as well.
 
 | Platform | Config file | State file | Logs |
 |---|---|---|---|
@@ -131,6 +131,14 @@ profiles:
 - If the config has errors, keep using the last valid config and give the line number of the error in the notification.
 
 **A tunnel's unique identity** is `profile + region + target + remote_port`. Hot reload uses it to decide whether a tunnel was added, changed, or removed.
+
+**Editing from the app:** the Settings window shows the editable settings with their effective values and changes them through the core (`config.get` / `config.update`, see the protocol). The rules:
+- The UI never writes the file. It sends changed values; the core checks them with the same validation as loading, writes the file atomically under the shared state lock (4.9), and applies the result like a hot reload (4.8): tunnels whose connection settings change are disconnected and not reconnected on their own, and `ssh_config` is regenerated. Before saving, a dry run tells the UI which connected tunnels would be disconnected and which SSH aliases would change, and the UI asks first.
+- **Only the changed lines change.** Like scan results, edits splice text into the file: comments, key order, blank lines, indentation, flow or block style and CRLF stay as they were. Every edit is verified by comparing all values before and after; anything else changing aborts it. A layout the app cannot edit safely (e.g. a flow mapping spanning several lines) is reported, and the user edits that part by hand.
+- **Identity fields are not editable** (`profile`, `region`, `target`, `remote_port`): changing them makes it another tunnel. "Use Default" removes the key, so the inherited value applies again; emptying a tunnel's last `ssh` key leaves `ssh: {}`, which still means "push a key".
+- Each change is made against the revision (content hash) the window read. If the file changed elsewhere in between, the save is refused and the window reads the file again, so a hand edit is never overwritten.
+- While the config has errors, the window doesn't edit it and points to the file.
+- Turning on `rdp.provision_account` in the app changes nothing on the instance by itself: the confirmation of 4.11 still comes at the first connection.
 
 ### 4.2 Accounts and Credentials
 
@@ -966,6 +974,7 @@ Before settling on the name, make sure `ssmt` isn't already taken: search Homebr
 | `tunnel.copySecret` | Have the core write this tunnel's RDP password directly to the system clipboard (see 4.11). The UI only sends the command and never gets the plaintext |
 | `sshkey.generate` / `sshkey.rotate` | Generate or rotate the app-managed key |
 | `config.reload` / `config.path` | Reload the config; get the config file path, which the UI opens in the system editor |
+| `config.get` / `config.update` | The Settings window: read the editable settings, save changes (4.1, "Editing from the app") |
 | `settings.set` | Change preferences in the state file, e.g. whether to sign in automatically |
 
 **Events (core → UI)**

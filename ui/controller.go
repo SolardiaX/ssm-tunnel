@@ -46,6 +46,7 @@ type controller struct {
 	windows               map[*app.Window]*app.Invalidator // open Viva windows, repainted when the state changes
 	scanWin               *scanWindow
 	detailWins            map[string]*detailsWindow // by tunnel ID
+	settingsWin           *settingsWindow
 	aboutWin, licensesWin *app.Window
 	quitting              bool
 

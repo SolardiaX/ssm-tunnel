@@ -32,6 +32,8 @@ const (
 	CodeVersion        = -32002
 	CodeNeedsForce     = -32003 // pre-check failed; the UI may offer "connect anyway"
 	CodeNeedsLogin     = -32004 // the profile's credentials are invalid or expired; the UI prompts to sign in first (data.profile)
+	CodeConflict       = -32010 // config.update: the config file changed since config.get; the UI reloads the settings
+	CodeInvalidConfig  = -32011 // config.update: the change would make the config invalid; nothing was written
 )
 
 // Error is a JSON-RPC error object.
