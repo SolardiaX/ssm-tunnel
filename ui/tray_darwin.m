@@ -323,6 +323,9 @@ static NSImage *trayImage(int state, int phase) {
 
 void ssmtTrayStart(void) {
     if (tray) return;
+    // A menu bar app: no Dock icon and no app menu. Info.plist says so (LSUIElement), but Viva makes the app a
+    // regular one when it starts, so it is set back here, before anything shows.
+    NSApp.activationPolicy = NSApplicationActivationPolicyAccessory;
     tray = [[SSMTTray alloc] init];
     tray.item = [NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     tray.item.button.toolTip = @"SSM Tunnel";
