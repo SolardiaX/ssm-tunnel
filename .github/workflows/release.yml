@@ -66,16 +66,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # build-app.sh uses the commit count as CFBundleVersion
+          fetch-depth: 0 # make macos-app uses the commit count as CFBundleVersion
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: Package SSM Tunnel.app (universal)
         env:
-          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
           VERSION: ${{ github.ref_name }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
-        run: UNIVERSAL=1 ui/macos/build-app.sh build
+        run: UNIVERSAL=1 make macos-app
       - name: Archive
         env:
           VERSION: ${{ github.ref_name }}
