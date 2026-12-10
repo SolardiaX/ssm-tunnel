@@ -330,8 +330,6 @@ func (p *page) sSubmenus() string {
 	tcp := p.cascade(p.tunnelMenu(tcpT, true), []sub{{"info", p.infoMenu(p.info(tcpT))}}, false, "", "")
 	ssh := p.cascade(tail(p.mainMenu(withHL(defaultMenu(), "ssh")), 8), []sub{{"ssh", p.sshMenu(true)}}, false, "top", "")
 	sshNone := p.cascade(p.sshMenu(false), nil, false, "", "")
-	settings := p.cascade(tail(p.mainMenu(withHL(defaultMenu(), "settings")), 8),
-		[]sub{{"settings", p.settingsMenu(true)}, {"lang", p.languageMenu()}}, false, "top", "")
 	other := p.cascade(tail(p.mainMenu(withHL(defaultMenu(), "other")), 8), []sub{{"other", p.otherMenu()}}, false, "top", "")
 	probs := p.cascade(head(p.mainMenu(withHL(defaultMenu(), "problems")), 4), []sub{{"problems", p.problemsMenu()}}, false, "bottom", "")
 	row := func(figs ...string) string { return `<div class="row">` + strings.Join(figs, "") + `</div>` }
@@ -341,7 +339,6 @@ func (p *page) sSubmenus() string {
 		row(fig(esc(pr.SRdpOwn), own), fig(esc(pr.SGone), gone)) +
 		row(fig(esc(pr.STCP), tcp)) +
 		row(fig(esc(pr.SSsh), ssh), fig(esc(pr.SSshNone), sshNone)) +
-		row(fig(esc(pr.SSettings), settings)) +
 		row(fig(esc(pr.SOther), other), fig(esc(pr.SProblems), probs))
 }
 

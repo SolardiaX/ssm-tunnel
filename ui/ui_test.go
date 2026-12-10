@@ -88,10 +88,12 @@ func TestMenuItems(t *testing.T) {
 		L("tunnel.delete_rdp_accounts"), L("ssh.rotate"), L("menu.about"), L("menu.disconnect_all")} {
 		enabled(t, items, title)
 	}
-	// The language submenu: System, a separator, then the languages.
-	langs := mustFind(t, items, L("settings.language")).Sub
-	if len(langs) < 3 || !langs[1].Separator {
-		t.Errorf("no separator after System in %v", langs)
+	// The app's settings are in the Settings window only: the menu has just "Settings…", no submenu.
+	if s := mustFind(t, items, L("settings.open")); len(s.Sub) > 0 || s.Key != "," {
+		t.Errorf("Settings item %+v", s)
+	}
+	if find(items, L("settings.language")) != nil || find(items, L("settings.auto_login")) != nil {
+		t.Error("the menu still has settings of the Settings window")
 	}
 	// "prod" has no tunnels: its row starts discovery; "other" is not in the config.
 	mustFind(t, items, L("menu.other_profiles"))

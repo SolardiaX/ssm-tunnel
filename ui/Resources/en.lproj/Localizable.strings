@@ -31,7 +31,6 @@
 "menu.loading" = "Loading…";
 "menu.disconnect_all" = "Disconnect All";
 "menu.about" = "About SSM Tunnel";
-"menu.settings" = "Settings";
 "menu.other_profiles" = "Other Profiles";
 "menu.no_tunnels" = "No tunnels yet: Refresh Instances";
 "menu.problems" = "{count} issues";

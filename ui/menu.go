@@ -171,7 +171,10 @@ func (c *controller) buildMenu() []menuItem {
 	if more, ok := c.otherProfilesItem(); ok {
 		out = append(out, more)
 	}
-	out = append(out, submenu("SSH", c.sshItems()).icon("terminal"), submenu(L("menu.settings"), c.settingsItems()).icon("gearshape"),
+	// The app's settings live in the Settings window only (4.4), so the menu has just the way in.
+	settings := item(L("settings.open"), c.openSettings).icon("gearshape")
+	settings.Key = ","
+	out = append(out, submenu("SSH", c.sshItems()).icon("terminal"), settings,
 		sep(),
 		item(L("menu.about"), c.about).icon("info.circle"),
 		quit)
@@ -542,64 +545,4 @@ func (c *controller) sshItems() []menuItem {
 		item(L("ssh.clean_stale"), func() { c.hostKeys("stale") }),
 		item(L("ssh.clear_all"), func() { c.hostKeys("all") }),
 	)
-}
-
-func (c *controller) settingsItems() []menuItem {
-	auto := c.snap.AutoLogin
-	autoItem := item(L("settings.auto_login"), func() {
-		c.do("settings.set", map[string]any{"key": "autoLogin", "value": map[bool]string{true: "false", false: "true"}[auto]}, nil)
-	})
-	autoItem.Checked = auto
-	langs := []menuItem{item(L("settings.language.system", "language", languageName(systemLanguage())), func() { c.setLang("system") })}
-	langs[0].Checked = c.lang == "system"
-	langs = append(langs, sep())
-	for _, l := range supportedLanguages {
-		l := l
-		it := item(languageName(l), func() { c.setLang(l) })
-		it.Checked = c.lang == l
-		langs = append(langs, it)
-	}
-	open := item(L("settings.open"), c.openSettings)
-	open.Key = ","
-	edit := item(L("settings.edit_config"), c.editConfig)
-	edit.Key = "e"
-	reload := item(L("settings.reload_config"), func() { c.do("config.reload", nil, nil) })
-	reload.Key = "r"
-	hints := item(L("settings.hints"), func() {
-		c.prefs.HintsOff = !c.prefs.HintsOff
-		savePrefs(c.prefs)
-	}).tip(L("settings.hints.tip"))
-	hints.Checked = c.prefs.hintsOn()
-	out := []menuItem{autoItem}
-	if li, ok := c.loginItem(); ok {
-		out = append(out, li)
-	}
-	out = append(out, submenu(L("settings.language"), langs), hints)
-	if !c.notifyOK {
-		// Without system notifications background events show as hints too, whatever the setting says (4.4).
-		n := note(L("settings.hints.fallback"), "")
-		n.Indent = 1
-		out = append(out, n)
-	}
-	return append(out, sep(), open, edit, reload)
-}
-
-// loginItem is "Launch at Login" (4.9, optional; macOS only for now). Mixed while it waits for the user's approval.
-func (c *controller) loginItem() (menuItem, bool) {
-	st := launchAtLogin()
-	if st == loginUnavailable {
-		return menuItem{}, false
-	}
-	m := item(L("settings.launch_at_login"), func() {
-		if err := setLaunchAtLogin(st == loginOff); err != nil {
-			c.inform(L("settings.launch_at_login_failed"), err.Error())
-		}
-		if launchAtLogin() == loginNeedsApproval {
-			c.inform(L("settings.needs_approval"), L("settings.needs_approval.body"))
-			openLoginItemsSettings()
-		}
-	})
-	m.Checked = st == loginOn
-	m.Mixed = st == loginNeedsApproval
-	return m, true
 }

@@ -458,7 +458,12 @@ func (c *controller) settingsGeneral(cx ui.C, s *settingsWindow) {
 			}
 		})
 		hints := c.prefs.hintsOn()
-		settingRow(cx, L("settings.hints"), L("settings.hints.tip"), func() {
+		hintsHelp := L("settings.hints.tip")
+		if !c.notifyOK {
+			// Without system notifications background events show as hints too, whatever the setting says (4.4).
+			hintsHelp += "\n" + L("settings.hints.fallback")
+		}
+		settingRow(cx, L("settings.hints"), hintsHelp, func() {
 			if ui.Switch(cx, &hints, "").Changed() {
 				c.later(func() {
 					c.prefs.HintsOff = !hints
@@ -604,7 +609,7 @@ func (c *controller) publicKeyField(cx ui.C, f *settingsForm, key string) {
 	})
 }
 
-// toggleLaunchAtLogin is the Settings switch for "Launch at Login" (as the menu item does it).
+// toggleLaunchAtLogin is the Settings switch for "Launch at Login" (4.9).
 func (c *controller) toggleLaunchAtLogin(st loginItemStatus) {
 	if err := setLaunchAtLogin(st == loginOff); err != nil {
 		c.inform(L("settings.launch_at_login_failed"), err.Error())

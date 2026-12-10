@@ -433,7 +433,9 @@ func (p *page) mainMenu(o menuOpts) []item {
 		out = append(out, withSub(iconItem(p.L("menu.other_profiles"), symbol{"person.2", "tmpl"}), "other"))
 	}
 	out = append(out, withSub(iconItem("SSH", symbol{"terminal", "tmpl"}), "ssh"))
-	out = append(out, withSub(iconItem(p.L("menu.settings"), symbol{"gearshape", "tmpl"}), "settings"))
+	settings := iconItem(p.L("settings.open"), symbol{"gearshape", "tmpl"})
+	settings.key = "⌘,"
+	out = append(out, settings)
 	out = append(out, sep)
 	out = append(out, iconItem(p.L("menu.about"), symbol{"info.circle", "tmpl"}))
 	quit := iconItem(p.L("menu.quit"), symbol{"power", "tmpl"})
@@ -559,27 +561,6 @@ func (p *page) sshMenu(haveKey bool) []item {
 	return append(out, mi(p.L("ssh.open_key_folder")), sep, header("ssh_config", 0),
 		mi(p.L("ssh.copy_include")), mi(p.L("ssh.open_ssh_config")), sep,
 		header("known_hosts", 0), mi(p.L("ssh.clean_stale")), mi(p.L("ssh.clear_all")))
-}
-
-func (p *page) settingsMenu(hlLang bool) []item {
-	auto := mi(p.L("settings.auto_login"))
-	auto.state = "on"
-	lang := mi(p.L("settings.language"))
-	lang.submenu, lang.hl, lang.sid = true, hlLang, "lang"
-	open := mi(p.L("settings.open"))
-	open.key = "⌘,"
-	edit := mi(p.L("settings.edit_config"))
-	edit.key = "⌘E"
-	reload := mi(p.L("settings.reload_config"))
-	reload.key = "⌘R"
-	return []item{auto, mi(p.L("settings.launch_at_login")), lang, sep, open, edit, reload}
-}
-
-func (p *page) languageMenu() []item {
-	names := map[string]string{"en": "English", "zh-Hans": "简体中文"}
-	system := mi(p.L("settings.language.system", "language", names[p.sys["sys_lang"]]))
-	system.state = "on"
-	return []item{system, sep, mi("English"), mi("简体中文")}
 }
 
 func (p *page) otherMenu() []item {

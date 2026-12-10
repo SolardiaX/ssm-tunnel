@@ -31,7 +31,6 @@
 "menu.loading" = "加载中…";
 "menu.disconnect_all" = "全部断开";
 "menu.about" = "关于 SSM Tunnel";
-"menu.settings" = "设置";
 "menu.other_profiles" = "其他 profile";
 "menu.no_tunnels" = "还没有隧道：刷新实例列表";
 "menu.problems" = "{count} 个问题";
