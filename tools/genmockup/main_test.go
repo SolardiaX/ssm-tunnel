@@ -129,7 +129,7 @@ func TestGenerate(t *testing.T) {
 func TestGenerateRejectsDifferentKeySets(t *testing.T) {
 	root := t.TempDir()
 	write := func(table, text string) {
-		d := filepath.Join(root, "ui", "macos", "Resources", table)
+		d := filepath.Join(root, "ui", "Resources", table)
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}

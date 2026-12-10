@@ -1,5 +1,5 @@
-// Generates the macOS app icon ui/macos/Resources/AppIcon.icns.
-// Usage: swift tools/gen-icon.swift ui/macos/Resources/AppIcon.icns   (PREVIEW=/tmp/icon.png also saves a 1024 preview)
+// Generates the macOS app icon ui/Resources/AppIcon.icns.
+// Usage: swift tools/gen-icon.swift ui/Resources/AppIcon.icns   (PREVIEW=/tmp/icon.png also saves a 1024 preview)
 // The artwork is drawn with CoreGraphics (the SF Symbols license does not allow use in app icons):
 // a tunnel mouth in a dark blue rounded square, with a line running through the tunnel to a local port on the right.
 import AppKit

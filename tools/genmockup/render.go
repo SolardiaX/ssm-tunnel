@@ -394,7 +394,7 @@ func btn(text string, def, disabled bool) string {
 	return `<span class="` + cls + `">` + esc(text) + `</span>`
 }
 
-// candidate is one instance in the discovery result (ScanWindow.swift).
+// candidate is one instance in the discovery result (ui/scan.go).
 type candidate struct {
 	id, region, label, platform, ping string
 	name                              string
