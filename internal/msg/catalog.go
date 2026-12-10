@@ -77,6 +77,7 @@ var English = map[string]string{
 	// Config.
 	"config.invalid":          "The config has errors; still using the previous config",
 	"config.reloaded":         "Config reloaded: {added} added / {changed} changed / {removed} removed",
+	"config.unchanged":        "Config reloaded: nothing changed",
 	"config.fix_first":        "The config has errors; fix them in config.yaml before changing settings here",
 	"config.changed_outside":  "The config file was changed elsewhere; the settings were read again, review your changes and save once more",
 	"config.edit_invalid":     "This change would make the config invalid; nothing was saved",

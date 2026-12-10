@@ -63,7 +63,7 @@
 | `hostkey.forget` | `{scope, id?}` | `HostKeyView` | 实际删除。`all` 和 `stale` **必须先预览、让用户确认**再调用 |
 | `rdp.list` | `{id}` | `{users: [...]}` | 列出实例上的 `ssmt-` 账号（需要凭证，会在实例上跑一段只读脚本） |
 | `rdp.forget` | `{id, users: [...]}` | `{deleted: [...]}` | 删除这些账号。破坏性操作，**每次都要确认**；不是 `ssmt-` 前缀的账号直接拒绝 |
-| `config.reload` | `{}` | `{}` | 结果通过 `notify` 推送；内容没变也会回报一次 |
+| `config.reload` | `{}` | `{}` | 结果通过 `notify` 推送；内容没变也会回报一次（`config.unchanged`），文件仍有错误时会再报一次错误 |
 | `config.path` | `{}` | `{path}` | 由界面用系统编辑器打开 |
 | `config.get` | `{}` | `ConfigView` | 设置窗口用的可编辑设置项，以及文件的 `revision`。配置有错误时设置 `error`，不返回设置项 |
 | `config.update` | `{revision, changes: [Change], dryRun?}` | `{revision?, disconnect?, renamed?}` | 校验并写入修改（设计文档 4.1"在 app 里编辑"）；带 `dryRun` 时只校验并报告影响：`disconnect`（连接设置会变的已连接隧道）和 `renamed`（`[{old, new}]`，SSH 别名会变）。`revision` 是写入后文件的版本。文件在 `revision` 之后被改过时返回 `-32010`，结果不合法时返回 `-32011` |

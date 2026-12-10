@@ -63,7 +63,7 @@ If the protocol versions differ, `-32002` is returned and the UI should suggest 
 | `hostkey.forget` | `{scope, id?}` | `HostKeyView` | Actually removes them. For `all` and `stale`, **preview first and have the user confirm** before calling |
 | `rdp.list` | `{id}` | `{users: [...]}` | Lists the `ssmt-` accounts on the instance (needs credentials; runs a read-only script on the instance) |
 | `rdp.forget` | `{id, users: [...]}` | `{deleted: [...]}` | Deletes these accounts. Destructive, **confirm every time**; accounts without the `ssmt-` prefix are rejected outright |
-| `config.reload` | `{}` | `{}` | The result is pushed via `notify`; it reports once even if nothing changed |
+| `config.reload` | `{}` | `{}` | The result is pushed via `notify`; it reports once even if nothing changed (`config.unchanged`), and again if the file still has errors |
 | `config.path` | `{}` | `{path}` | The UI opens it in the system editor |
 | `config.get` | `{}` | `ConfigView` | The editable settings for the Settings window, with the file's `revision`. When the config has errors, `error` is set and there are no settings |
 | `config.update` | `{revision, changes: [Change], dryRun?}` | `{revision?, disconnect?, renamed?}` | Validates and writes the changes (design doc 4.1, "Editing from the app"); with `dryRun` it only validates and reports the effects: `disconnect` (connected tunnels whose connection settings change) and `renamed` (`[{old, new}]`, the SSH alias changes). `revision` is the written file's. `-32010` when the file changed since `revision`, `-32011` when the result would be invalid |

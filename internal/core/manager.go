@@ -301,7 +301,8 @@ func (m *Manager) onConfigEvent(e config.Event) {
 		m.mu.Lock()
 		m.cfg, m.cfgErr = e.Config, nil
 		m.mu.Unlock()
-		m.hooks.emit(Event{Text: "Config unchanged"})
+		// Only a manual reload reports this (the menu item or the Settings window): tell the user it was done.
+		m.hooks.emit(Event{Notify: true, Msg: msg.New("config.unchanged")})
 		return
 	}
 	m.applyConfig(e.Config, e.Diff, false)

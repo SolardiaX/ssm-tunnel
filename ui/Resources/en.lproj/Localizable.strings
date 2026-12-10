@@ -250,6 +250,7 @@
 "settings.choose" = "Choose…";
 "settings.bad_number" = "{field} must be a whole number";
 "settings.saved" = "Saved to config.yaml";
+"settings.reloaded" = "Reloaded config.yaml";
 "settings.confirm_save" = "Save these settings?";
 "settings.effect.disconnect" = "These tunnels are disconnected because their connection settings change; connect them again afterwards: {names}";
 "settings.effect.renamed" = "{old} is renamed to {new}: its SSH alias changes too, so targets saved in VS Code, scripts or tools stop working.";
@@ -425,6 +426,7 @@
 "msg.check.aws_files_mismatch" = "The command line uses AWS config {cli} but the app reads {app} (the app doesn't inherit shell variables such as AWS_CONFIG_FILE); they may see different profiles";
 "msg.config.invalid" = "The config has errors; still using the previous config";
 "msg.config.reloaded" = "Config reloaded: {added} added / {changed} changed / {removed} removed";
+"msg.config.unchanged" = "Config reloaded: nothing changed";
 "msg.config.fix_first" = "The config has errors; fix them in config.yaml before changing settings here";
 "msg.config.changed_outside" = "The config file was changed elsewhere; the settings were read again, review your changes and save once more";
 "msg.config.edit_invalid" = "This change would make the config invalid; nothing was saved";

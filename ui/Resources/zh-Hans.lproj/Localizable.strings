@@ -250,6 +250,7 @@
 "settings.choose" = "选择…";
 "settings.bad_number" = "{field}必须是整数";
 "settings.saved" = "已保存到 config.yaml";
+"settings.reloaded" = "已重新加载 config.yaml";
 "settings.confirm_save" = "保存这些设置吗？";
 "settings.effect.disconnect" = "这些隧道的连接设置会改变，将被断开，保存后需要重新连接：{names}";
 "settings.effect.renamed" = "{old} 将改名为 {new}：SSH 别名也会跟着变，VS Code、脚本或工具里保存的目标会失效。";
@@ -425,6 +426,7 @@
 "msg.check.aws_files_mismatch" = "命令行用的 AWS 配置是 {cli}，app 读的是 {app}（app 不继承 shell 的 AWS_CONFIG_FILE 等环境变量），两边看到的 profile 可能不同";
 "msg.config.invalid" = "配置有错误，仍使用上一份配置";
 "msg.config.reloaded" = "配置已重新加载：新增 {added} / 修改 {changed} / 删除 {removed}";
+"msg.config.unchanged" = "配置已重新加载：没有变化";
 "msg.config.fix_first" = "配置有错误，请先在 config.yaml 里改正，再在这里修改设置";
 "msg.config.changed_outside" = "配置文件已在别处修改，设置已重新读取，请检查改动后再保存一次";
 "msg.config.edit_invalid" = "这项修改会让配置无效，没有保存";

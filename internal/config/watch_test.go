@@ -159,3 +159,20 @@ func TestWatch_SymlinkedConfig(t *testing.T) {
 		t.Fatalf("%+v", e)
 	}
 }
+
+// A manual reload of content that is still invalid reports the error again, not "unchanged".
+func TestWatch_ManualReloadStillInvalid(t *testing.T) {
+	path := writeConfig(t, t.TempDir())
+	events := make(chan Event, 4)
+	data, _ := os.ReadFile(path)
+	w := NewWatcher(path, Options{}, mustParse(t, string(data)), data, 0, func(e Event) { events <- e })
+	os.WriteFile(path, []byte("profiles: [oops\n"), 0o600)
+	w.Reload(false)
+	if e := <-events; e.Err == nil {
+		t.Fatalf("want an error: %+v", e)
+	}
+	w.Reload(true)
+	if e := <-events; e.Err == nil || e.Unchanged {
+		t.Fatalf("a manual reload of the same bad content must report the error again: %+v", e)
+	}
+}

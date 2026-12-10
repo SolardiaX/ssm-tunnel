@@ -390,7 +390,7 @@ func (c *controller) settingsPage(cx ui.C, s *settingsWindow) {
 			ui.Column(cx).FillWidth().Gap(14).Children(func() {
 				switch s.tab {
 				case tabGeneral:
-					c.settingsGeneral(cx)
+					c.settingsGeneral(cx, s)
 				case tabAccounts:
 					if c.configReady(cx, s) {
 						c.settingsAccounts(cx, s)
@@ -421,7 +421,7 @@ func (c *controller) settingsPage(cx ui.C, s *settingsWindow) {
 // The controls show values that live elsewhere (the core, the login item, the prefs file), so each frame builds them
 // from there. Viva writes a click into the value after the frame that drew the control, so a frame's local copy
 // never sees it: the change is taken from Changed(), which reports it with the new value.
-func (c *controller) settingsGeneral(cx ui.C) {
+func (c *controller) settingsGeneral(cx ui.C, s *settingsWindow) {
 	section(cx, L("settings.section.app"), func() {
 		if c.snap != nil {
 			auto := c.snap.AutoLogin
@@ -474,9 +474,15 @@ func (c *controller) settingsGeneral(cx ui.C) {
 				c.later(c.editConfig)
 			}
 			if button(cx, L("settings.reload_config")).Secondary().Clicked() {
-				c.later(func() { c.do("config.reload", nil, nil) })
+				c.later(func() {
+					// The core notifies what the reload found; the pages here show the file's values again.
+					c.doThen("config.reload", nil, func() { c.loadSettings(s, L("settings.reloaded")) }, nil)
+				})
 			}
 		})
+		if s.status != "" {
+			statusRow(cx, &s.formState, nil)
+		}
 	})
 }
 
