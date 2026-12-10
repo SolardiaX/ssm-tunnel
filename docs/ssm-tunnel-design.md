@@ -138,6 +138,7 @@ profiles:
 - **Identity fields are not editable** (`profile`, `region`, `target`, `remote_port`): changing them makes it another tunnel. "Use Default" removes the key, so the inherited value applies again; emptying a tunnel's last `ssh` key leaves `ssh: {}`, which still means "push a key".
 - Each change is made against the revision (content hash) the window read. If the file changed elsewhere in between, the save is refused and the window reads the file again, so a hand edit is never overwritten.
 - While the config has errors, the window doesn't edit it and points to the file.
+- **Accounts** (a page of the Settings window): the profiles the config uses, each with its regions and tunnel count. "Add" takes a usable profile from `~/.aws/config` that the config doesn't use yet and writes it with no tunnels (`profile.add`), then offers Refresh Instances; "Remove…" takes the profile and its tunnels out of the config, confirmed every time and listing the tunnels, like "Remove from Config…" (`profile.remove`, 4.3); `~/.aws/config` is never changed. "Regions…" picks the regions it scans (4.3, "Which regions to scan"): the account's enabled regions (`ec2:DescribeRegions`, `regions.list`), or, when not signed in or without that permission, the regions the app knows; none ticked removes `regions`, so a scan covers every enabled region again.
 - Turning on `rdp.provision_account` in the app changes nothing on the instance by itself: the confirmation of 4.11 still comes at the first connection.
 
 ### 4.2 Accounts and Credentials
@@ -984,6 +985,7 @@ Before settling on the name, make sure `ssmt` isn't already taken: search Homebr
 | `config.reload` / `config.path` | Reload the config; get the config file path, which the UI opens in the system editor |
 | `config.get` / `config.update` | The Settings window: read the editable settings, save changes (4.1, "Editing from the app") |
 | `tunnel.add` | Add a port mapping for an instance the config already has (4.3, "Port mappings") |
+| `profile.add` / `profile.remove` / `regions.list` | The Accounts page: add or remove a profile in the config, list the account's regions (4.1, "Editing from the app") |
 | `settings.set` | Change preferences in the state file, e.g. whether to sign in automatically |
 
 **Events (core → UI)**

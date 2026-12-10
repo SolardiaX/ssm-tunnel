@@ -9,6 +9,7 @@ import (
 
 	"ssm-tunnel/internal/auth"
 	"ssm-tunnel/internal/config"
+	"ssm-tunnel/internal/msg"
 	"ssm-tunnel/internal/testenv"
 )
 
@@ -152,5 +153,47 @@ func TestMappingName(t *testing.T) {
 	long := strings.Repeat("a", 32)
 	if got := mappingName(long, 5432, nil); len(got) > 32 || !strings.HasSuffix(got, "-5432") {
 		t.Fatal(got)
+	}
+}
+
+func TestAddRemoveProfile(t *testing.T) {
+	m, cfgPath := settingsManager(t)
+	m.env.Profiles = append(m.env.Profiles, auth.Profile{Name: "staging", Kind: auth.KindSSO, Allowed: true},
+		auth.Profile{Name: "keys", Kind: auth.KindStatic, Reason: msg.New("profile.reason.static_keys")})
+	if err := m.AddProfile("staging", []string{"eu-west-1"}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(cfgPath)
+	if want := settingsCfg + "  - profile: staging\n    regions: [eu-west-1]\n    tunnels: []\n"; string(data) != want {
+		t.Fatalf("file:\n%s", data)
+	}
+	inConfig := map[string]bool{}
+	for _, a := range m.Snapshot().Accounts {
+		inConfig[a.Profile] = a.InConfig
+	}
+	if !inConfig["staging"] {
+		t.Fatal("the added profile is not in the snapshot's config profiles")
+	}
+	for _, bad := range []string{"staging", "keys", "nowhere"} {
+		if err := m.AddProfile(bad, nil); err == nil {
+			t.Errorf("adding %s succeeded", bad)
+		}
+	}
+	res, err := m.RemoveProfile("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Removed) != 1 || res.Removed[0] != "web-1" {
+		t.Fatalf("%+v", res)
+	}
+	data, _ = os.ReadFile(cfgPath)
+	if strings.Contains(string(data), "dev") || !strings.HasPrefix(string(data), "# my tunnels\nprofiles:\n  - profile: staging") {
+		t.Fatalf("file:\n%s", data)
+	}
+	if n := len(m.Snapshot().Tunnels); n != 0 {
+		t.Fatalf("%d tunnels left", n)
+	}
+	if _, err := m.RemoveProfile("dev"); err == nil {
+		t.Fatal("removing it twice succeeded")
 	}
 }

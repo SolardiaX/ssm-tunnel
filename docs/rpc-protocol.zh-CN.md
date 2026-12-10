@@ -47,6 +47,9 @@
 | `discovery.apply` | `{scanId, instanceIds: [...]}` | `{written}` | 只追加勾选的新实例，并把这个 profile 下有隧道的 region 记进它的 `regions`；扫描结果过期时报错 |
 | `tunnel.connect` | `{id, force?, startInstance?, noIdleTimeout?}` | `{}` | 立即返回，进度通过事件推送。`force` 用于"仍然尝试连接"。`startInstance` 表示实例已停止时先启动它（`ec2:StartInstances`）：**只在用户确认"启动并连接"之后**才能带上 |
 | `tunnel.add` | `{from, remotePort, localPort?, name?, pushKey?, osUser?}` | `{id, name, localPort}` | 添加端口映射：为隧道 `from` 所在实例的另一个 `remotePort` 新增一条隧道（设计文档 4.3"端口映射"）。`name` 和 `localPort` 为空时由核心选定；`pushKey` 会写入 `ssh` 块（`osUser` 默认取 `from` 的）。立即生效，和热加载一样 |
+| `profile.add` | `{profile, regions?}` | `{}` | 把 `~/.aws/config` 里一个可用的 profile 加进配置，不带隧道（设计文档 4.1"在 app 里编辑"）；配置里已有时拒绝 |
+| `profile.remove` | `{profile}` | `{removed: [名称], hostKeys}` | 把这个 profile 和它的隧道移出配置，和 `tunnel.remove` 一样。**只在用户确认之后**才能调用 |
+| `regions.list` | `{profile}` | `{regions: [...]}` | profile 所在账号已启用的 region（`ec2:DescribeRegions`），供 region 选择器使用。凭证无效或过期时返回 `-32004` |
 | `tunnel.remove` | `{ids: [...]}` | `{removed: [名称], hostKeys}` | 从配置中移除这些隧道，并删掉不再被任何隧道使用的实例的 known_hosts 记录（4.3）。**只在用户确认之后**才能调用；正在运行的隧道会先被断开 |
 | `instance.stop` | `{id}` | `{}` | 先断开本 core 在这台实例上的隧道，再停止隧道所在的实例（`ec2:StopInstances`）。**只在用户确认之后**才能调用。EC2 接受停止请求后即返回，之后的状态通过快照推送 |
 | `tunnel.disconnect` | `{id}` | `{}` | 等收尾完成才返回（最多约 40 秒） |

@@ -296,6 +296,43 @@ func registerMethods(conn *rpc.Conn, m *core.Manager) {
 		}
 		return map[string]any{"removed": res.Removed, "hostKeys": res.HostKeys}, nil
 	})
+	handle("profile.add", func(_ context.Context, p json.RawMessage) (any, error) {
+		var in struct {
+			Profile string   `json:"profile"`
+			Regions []string `json:"regions"`
+		}
+		if err := rpc.Decode(p, &in); err != nil {
+			return nil, err
+		}
+		return none{}, m.AddProfile(in.Profile, in.Regions)
+	})
+	handle("profile.remove", func(_ context.Context, p json.RawMessage) (any, error) {
+		var in struct {
+			Profile string `json:"profile"`
+		}
+		if err := rpc.Decode(p, &in); err != nil {
+			return nil, err
+		}
+		// The UI confirmed: the profile's tunnels go with it (4.1, "Editing from the app").
+		res, err := m.RemoveProfile(in.Profile)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"removed": res.Removed, "hostKeys": res.HostKeys}, nil
+	})
+	handle("regions.list", func(ctx context.Context, p json.RawMessage) (any, error) {
+		var in struct {
+			Profile string `json:"profile"`
+		}
+		if err := rpc.Decode(p, &in); err != nil {
+			return nil, err
+		}
+		regions, err := m.ListRegions(ctx, in.Profile)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"regions": regions}, nil
+	})
 	handle("instance.stop", func(_ context.Context, p json.RawMessage) (any, error) {
 		var in byID
 		if err := rpc.Decode(p, &in); err != nil {

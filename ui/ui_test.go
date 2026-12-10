@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -447,4 +448,50 @@ func countLabel(d *app.Driver, label string) int {
 		}
 	}
 	return n
+}
+
+func TestSettingsAccounts(t *testing.T) {
+	c := testController()
+	c.snap.Accounts = append(c.snap.Accounts, Account{Profile: "keys", Allowed: false})
+	if got := c.availableProfiles(); len(got) != 1 || got[0] != "other" {
+		t.Fatalf("available %v", got)
+	}
+	if got := regionsText(SettingValue{}); got != L("accounts.regions.all") {
+		t.Error(got)
+	}
+	if got := regionsText(SettingValue{Value: []any{"us-east-1", "eu-west-1"}, Set: true}); !strings.Contains(got, "us-east-1, eu-west-1") {
+		t.Error(got)
+	}
+	s := &settingsWindow{tab: tabAccounts, view: &ConfigView{Revision: "r", Profiles: []ProfileSettings{
+		{Profile: "dev", Values: map[string]SettingValue{}}, {Profile: "prod", Values: map[string]SettingValue{}}}}}
+	d := driver(t, func(cx ui.C) { c.settingsPage(cx, s) })
+	d.Paint()
+	if n := countLabel(d, L("accounts.remove")); n != 2 {
+		t.Errorf("%d Remove buttons, want 2", n)
+	}
+	if !hasLabel(d, L("accounts.add")) || s.addProfile != "other" {
+		t.Errorf("no Add for %q", s.addProfile)
+	}
+	if hasLabel(d, L("button.save")) {
+		t.Error("the Accounts page has a Save button; its changes apply at once")
+	}
+}
+
+func TestRegionsWindow(t *testing.T) {
+	r := &regionsWindow{orig: []string{"us-west-2", "ap-northeast-1", "xx-test-1"}, on: map[string]*bool{}}
+	r.setList([]string{"ap-northeast-1", "eu-west-1", "us-west-2"})
+	if !slices.Contains(r.list, "xx-test-1") || !slices.IsSorted(r.list) {
+		t.Fatalf("list %v", r.list) // the profile's own regions stay listed
+	}
+	if got := r.selected(); !slices.Equal(got, r.orig) {
+		t.Fatalf("selected %v", got)
+	}
+	*r.on["ap-northeast-1"], *r.on["eu-west-1"] = false, true
+	if got := r.selected(); !slices.Equal(got, []string{"us-west-2", "xx-test-1", "eu-west-1"}) {
+		t.Fatalf("selected %v", got) // existing order kept, new ones after
+	}
+	r.setList(nil) // the regions the app knows; ticks survive
+	if !slices.Contains(r.list, "us-east-1") || !*r.on["eu-west-1"] {
+		t.Fatalf("known list %v", r.list)
+	}
 }

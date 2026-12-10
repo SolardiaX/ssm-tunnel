@@ -3,13 +3,10 @@ package config
 import (
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"sort"
 
 	"gopkg.in/yaml.v3"
-
-	"ssm-tunnel/internal/atomicfile"
 )
 
 // RemoveTunnels removes the tunnels with the given IDs from data and returns the new content. It is the explicit
@@ -107,23 +104,6 @@ func RemoveTunnels(data []byte, ids []TunnelID) ([]byte, error) {
 	}
 	if err := verifyRemove(before, after, want); err != nil {
 		return nil, fmt.Errorf("removal result does not match expectations; nothing was written: %w", err)
-	}
-	return out, nil
-}
-
-// RemoveFromFile removes the tunnels from the config file atomically, keeping its permissions, and returns the
-// written content. The caller must hold the shared state lock (4.9) and tell the hot reloader about its own write (4.8).
-func RemoveFromFile(path string, ids []TunnelID) ([]byte, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	out, err := RemoveTunnels(data, ids)
-	if err != nil {
-		return nil, err
-	}
-	if err := atomicfile.WritePreserving(path, out, 0o600); err != nil {
-		return nil, err
 	}
 	return out, nil
 }

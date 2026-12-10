@@ -255,6 +255,8 @@ type settingsWindow struct {
 	tab  settingsTab
 	view *ConfigView
 	form *settingsForm
+	// addProfile is the profile picked on the Accounts page.
+	addProfile string
 	formState
 }
 
@@ -349,19 +351,27 @@ func effectsText(eff UpdateEffects) string {
 	return strings.Join(parts, "\n\n")
 }
 
-// formFooter is the status line with Revert and Save.
-func (c *controller) formFooter(cx ui.C, st *formState, f *settingsForm, revert, save func()) {
-	th := cx.Theme()
+// statusRow is a window's bottom row: progress, the status line, then its buttons.
+func statusRow(cx ui.C, st *formState, buttons func()) {
 	ui.Row(cx).FillWidth().Gap(8).Items(ui.Center).Children(func() {
 		if st.working {
 			ui.Spinner(cx).Size(14, 14)
 		}
 		line := ui.Wrap(cx, st.status).FontSize(11).Grow(1).MaxLines(3)
 		if st.failed {
-			line.Color(th.WarningColor())
+			line.Color(cx.Theme().WarningColor())
 		} else {
 			line.Muted()
 		}
+		if buttons != nil {
+			buttons()
+		}
+	})
+}
+
+// formFooter is the status line with Revert and Save.
+func (c *controller) formFooter(cx ui.C, st *formState, f *settingsForm, revert, save func()) {
+	statusRow(cx, st, func() {
 		canSave := f != nil && !st.working && f.dirty()
 		if button(cx, L("button.revert")).Secondary().Disabled(!canSave).Clicked() {
 			c.later(revert)
@@ -374,20 +384,28 @@ func (c *controller) formFooter(cx ui.C, st *formState, f *settingsForm, revert,
 
 func (c *controller) settingsPage(cx ui.C, s *settingsWindow) {
 	ui.Column(cx).Fill().Pad(20).Gap(14).Children(func() {
-		tabs := []settingsTab{tabGeneral, tabTunnels, tabAdvanced}
+		tabs := []settingsTab{tabGeneral, tabAccounts, tabTunnels, tabAdvanced}
 		ui.Tabs(cx, &s.tab, tabs, func(t settingsTab) string { return L("settings.tab." + string(t)) })
 		ui.Scroll(cx).FillWidth().Grow(1).Children(func() {
 			ui.Column(cx).FillWidth().Gap(14).Children(func() {
 				switch s.tab {
 				case tabGeneral:
 					c.settingsGeneral(cx)
+				case tabAccounts:
+					if c.configReady(cx, s) {
+						c.settingsAccounts(cx, s)
+					}
 				default:
 					c.settingsConfig(cx, s)
 				}
 			})
 		})
-		if s.tab == tabGeneral {
-			return // the app's preferences apply at once
+		if s.tab == tabGeneral || s.tab == tabAccounts {
+			// The app's preferences apply at once; so do account changes (with a status line for them).
+			if s.tab == tabAccounts {
+				statusRow(cx, &s.formState, nil)
+			}
+			return
 		}
 		reload := func(status string) { c.loadSettings(s, status) }
 		c.formFooter(cx, &s.formState, s.form, func() { reload("") }, func() {
@@ -460,16 +478,7 @@ func (c *controller) settingsGeneral(cx ui.C) {
 
 // settingsConfig is the tunnel defaults (or the advanced ones) from config.yaml.
 func (c *controller) settingsConfig(cx ui.C, s *settingsWindow) {
-	th := cx.Theme()
-	if s.view == nil {
-		ui.Spinner(cx).Size(16, 16)
-		return
-	}
-	if s.view.Error != nil {
-		ui.Wrap(cx, s.view.Error.Full()).FontSize(12).Color(th.WarningColor())
-		if button(cx, L("settings.edit_config")).Secondary().Clicked() {
-			c.later(c.editConfig)
-		}
+	if !c.configReady(cx, s) {
 		return
 	}
 	f := s.form
@@ -499,6 +508,22 @@ func (c *controller) settingsConfig(cx ui.C, s *settingsWindow) {
 		c.textField(cx, f, "rdp.group", "Remote Desktop Users", 280)
 		c.boolField(cx, f, "rdp.scramble_on_disconnect")
 	})
+}
+
+// configReady shows a spinner while the settings load, or the config's error; it reports whether they can be edited.
+func (c *controller) configReady(cx ui.C, s *settingsWindow) bool {
+	if s.view == nil {
+		ui.Spinner(cx).Size(16, 16)
+		return false
+	}
+	if s.view.Error != nil {
+		ui.Wrap(cx, s.view.Error.Full()).FontSize(12).Color(cx.Theme().WarningColor())
+		if button(cx, L("settings.edit_config")).Secondary().Clicked() {
+			c.later(c.editConfig)
+		}
+		return false
+	}
+	return true
 }
 
 // settingRow is a label (with optional help below it) and a control.

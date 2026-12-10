@@ -138,6 +138,7 @@ profiles:
 - **身份字段不可编辑**（`profile`、`region`、`target`、`remote_port`）：改了就是另一条隧道。"使用默认值"会删掉这个键，恢复继承的值；删掉隧道 `ssh` 里最后一个键时保留 `ssh: {}`，它仍表示"推送公钥"。
 - 每次修改都基于窗口读到的版本（内容哈希）。如果文件在这期间被别处改过，保存会被拒绝，窗口重新读取文件，所以不会覆盖手工的修改。
 - 配置有错误时，窗口不编辑它，并引导用户去改文件。
+- **账号**（设置窗口的一页）：配置用到的 profile，每个带上它的 region 和隧道数。"添加"从 `~/.aws/config` 里挑一个配置还没用到的可用 profile，写入时不带隧道（`profile.add`），然后提示刷新实例；"移除…"把这个 profile 和它的隧道一起移出配置，每次都要确认并列出这些隧道，和"从配置中移除…"一样（`profile.remove`，4.3）；`~/.aws/config` 永远不改。"Region…"选择它扫描的 region（4.3"扫描哪些 region"）：列出账号已启用的 region（`ec2:DescribeRegions`，`regions.list`），没登录或没有这个权限时列出 app 已知的 region；一个都不勾就删掉 `regions`，扫描重新覆盖所有已启用的 region。
 - 在 app 里打开 `rdp.provision_account` 本身不会改动实例：4.11 的确认仍然在第一次连接时出现。
 
 ### 4.2 账号与凭证
@@ -983,6 +984,7 @@ li.wei.devrole-admin   → ssmt-li.wei.dev-aea7    # 前 10 字符尾部不是 .
 | `config.reload` / `config.path` | 重新加载配置；获取配置文件路径，由界面用系统编辑器打开 |
 | `config.get` / `config.update` | 设置窗口：读取可编辑的设置、保存修改（4.1"在 app 里编辑"） |
 | `tunnel.add` | 为配置里已有的实例添加端口映射（4.3"端口映射"） |
+| `profile.add` / `profile.remove` / `regions.list` | 账号页：在配置里添加或移除 profile，列出账号的 region（4.1"在 app 里编辑"） |
 | `settings.set` | 修改状态文件里的偏好，比如是否自动登录 |
 
 **事件（core → 界面）**

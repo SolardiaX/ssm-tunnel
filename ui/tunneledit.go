@@ -159,7 +159,6 @@ func (m *mappingWindow) mappingParams() (map[string]any, string) {
 }
 
 func (c *controller) mappingPage(cx ui.C, m *mappingWindow) {
-	th := cx.Theme()
 	ui.Column(cx).Fill().Pad(20).Gap(14).Children(func() {
 		ui.Wrap(cx, L("mapping.help", "instance", m.from.Name)).FontSize(12).Muted()
 		section(cx, "", func() {
@@ -186,14 +185,7 @@ func (c *controller) mappingPage(cx ui.C, m *mappingWindow) {
 			}
 		})
 		ui.Column(cx).Grow(1)
-		ui.Row(cx).FillWidth().Gap(8).Items(ui.Center).Children(func() {
-			if m.working {
-				ui.Spinner(cx).Size(14, 14)
-			}
-			line := ui.Wrap(cx, m.status).FontSize(11).Grow(1).MaxLines(3)
-			if m.failed {
-				line.Color(th.WarningColor())
-			}
+		statusRow(cx, &m.formState, func() {
 			if button(cx, L("button.cancel")).Secondary().Clicked() {
 				c.later(func() { m.w.Close() })
 			}

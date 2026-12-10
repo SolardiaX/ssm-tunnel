@@ -9,12 +9,14 @@ package main
 //     README screenshots (tools/readme-shots.sh); SSMT_UI_APPEARANCE=light|dark picks the appearance.
 //   - SSMT_UI_OPEN=menu opens the tray menu shortly after launch, so a real menu's look can be checked without
 //     clicking the tray; SSMT_UI_OPEN=dialog opens a sample confirmation, hints shows every kind of hint.
-//   - SSMT_UI_OPEN=settings, settings-tunnels and settings-advanced open the Settings window on a made-up config.
+//   - SSMT_UI_OPEN=settings, settings-accounts, settings-tunnels and settings-advanced open the Settings window on a
+//     made-up config; regions opens the regions picker of its first profile.
 //     edit-tunnel opens the first tunnel's editor the same way, add-mapping the Add Port Mapping window.
 //   - SSMT_UI_HINT_AT_MAIN=1 (any build) shows hints at the top right of the primary screen instead of under the
 //     tray icon, which may be on a screen that screenshots can't capture.
 import (
 	"os"
+	"strings"
 	"time"
 
 	"github.com/vivaui/viva/app"
@@ -93,6 +95,17 @@ func init() {
 					c.demoSettings(tabTunnels)
 				case "settings-advanced":
 					c.demoSettings(tabAdvanced)
+				case "settings-accounts":
+					c.demoSettings(tabAccounts)
+				case "regions":
+					c.demoSettings(tabAccounts)
+					if s := c.settingsWin; s != nil && len(s.view.Profiles) > 0 {
+						if r := c.editRegions(s, s.view.Profiles[0]); r != nil {
+							// No core to list them; close Settings so the screenshot finds the picker.
+							r.loading, r.note = false, L("regions.sign_in_note")
+							s.w.Close()
+						}
+					}
 				case "edit-tunnel":
 					c.demoEditTunnel()
 				case "add-mapping":
@@ -160,6 +173,21 @@ func (c *controller) demoSettings(tab settingsTab) {
 		"generate_ssh_config": def(true), "notify_on_idle": set(true), "ssh.public_key": def(""), "ssh.key_rotation": def("0"),
 		"rdp.os_user": def(""), "rdp.group": def([]any{"Remote Desktop Users"}), "rdp.scramble_on_disconnect": def(true),
 	}}
+	for i, a := range c.snap.Accounts {
+		if !a.InConfig {
+			continue
+		}
+		ps := ProfileSettings{Profile: a.Profile, Values: map[string]SettingValue{"regions": def(nil)}}
+		if i == 0 {
+			ps.Values["regions"] = set([]any{"ap-northeast-1", "us-east-1"})
+		}
+		for _, t := range c.snap.Tunnels {
+			if strings.HasPrefix(t.ID, a.Profile+"/") {
+				ps.Tunnels = append(ps.Tunnels, TunnelSettings{ID: t.ID, Values: map[string]SettingValue{"name": set(t.Name)}})
+			}
+		}
+		s.view.Profiles = append(s.view.Profiles, ps)
+	}
 	s.form = newSettingsForm("defaults", "", s.view.Defaults)
 	s.tab = tab
 	c.changed()
