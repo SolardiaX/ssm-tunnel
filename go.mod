@@ -10,7 +10,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ssm v1.83.0
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.44.5
 	github.com/aws/aws-sdk-go-v2/service/sts v1.52.0
-	github.com/aws/session-manager-plugin v0.0.0-20261009233402-6430675a4403
+	github.com/aws/session-manager-plugin v0.0.0-20261215220322-51c5a46755fc
 	github.com/aws/smithy-go v1.28.11
 	github.com/fsnotify/fsnotify v1.10.1
 	golang.org/x/crypto v0.59.0
