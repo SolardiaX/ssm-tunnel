@@ -1,3 +1,19 @@
+## v0.9.0 (2026-12-22)
+
+### Feat
+
+- **ui**: replace the Settings submenu with a Settings... item
+- manage profiles and their regions in the Settings window
+- edit tunnels and add port mappings from the app
+- **ui**: add a Settings window that saves to config.yaml
+- **config**: edit single settings in place
+
+### Fix
+
+- **ui**: keep the app out of the Dock
+- **config**: report every manual reload, and errors that remain
+- **ui**: make the General page's switches respond to clicks
+
 ## v0.8.0 (2026-12-10)
 
 ### BREAKING CHANGE
