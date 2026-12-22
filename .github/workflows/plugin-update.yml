@@ -66,11 +66,22 @@ jobs:
         run: |
           set -euo pipefail
           branch="deps/session-manager-plugin-$TAG"
-          if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then echo "$branch exists already"; exit 0; fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
-          git add -A
-          git commit -m "build(deps): update session-manager-plugin to $TAG"
-          git push origin "$branch"
-          gh pr create --base main --head "$branch" --title "build(deps): update session-manager-plugin to $TAG" --body-file "$RUNNER_TEMP/body.md"
+          if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+            # A branch from an earlier run: done if it has a pull request (open, merged or closed), else open one now,
+            # e.g. after the run that pushed it could not.
+            if [ -n "$(gh pr list --head "$branch" --state all --json number --jq '.[].number')" ]; then
+              echo "$branch and its pull request exist already"; exit 0
+            fi
+            echo "$branch exists without a pull request; opening it"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git switch -c "$branch"
+            git add -A
+            git commit -m "build(deps): update session-manager-plugin to $TAG"
+            git push origin "$branch"
+          fi
+          if ! gh pr create --base main --head "$branch" --title "build(deps): update session-manager-plugin to $TAG" --body-file "$RUNNER_TEMP/body.md"; then
+            echo "::error::Could not open the pull request for $branch. Turn on Settings > Actions > General > Workflow permissions > \"Allow GitHub Actions to create and approve pull requests\" and rerun this workflow, or open it by hand: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/new/$branch"
+            exit 1
+          fi
