@@ -18,7 +18,7 @@ import (
 // SourceVersion is the session-manager-plugin release whose source is compiled into ssmt: go.mod pins the commit
 // of its tag. The source's own version constant is a placeholder, so the release number is kept here; the update
 // workflow changes both together. It is what the self-check and About report.
-const SourceVersion = "1.2.896.0"
+const SourceVersion = "1.2.936.0"
 
 // WorkerCommand is the hidden ssmt subcommand that runs one session with the built-in plugin code.
 const WorkerCommand = "session-worker"
