@@ -46,6 +46,8 @@ type controller struct {
 	windows               map[*app.Window]*app.Invalidator // open Viva windows, repainted when the state changes
 	scanWin               *scanWindow
 	detailWins            map[string]*detailsWindow // by tunnel ID
+	settingsWin           *settingsWindow
+	editWins              map[string]*tunnelEditor // by tunnel ID
 	aboutWin, licensesWin *app.Window
 	quitting              bool
 
@@ -58,7 +60,7 @@ type controller struct {
 func newController(a *app.Application) *controller {
 	p := loadPrefs()
 	c := &controller{a: a, infos: map[string]ConnectInfo{}, busy: map[string]string{}, pending: map[string]uint64{},
-		watching: map[string]watched{}, windows: map[*app.Window]*app.Invalidator{}, detailWins: map[string]*detailsWindow{}, prefs: p, lang: p.Language, notifyOK: true}
+		watching: map[string]watched{}, windows: map[*app.Window]*app.Invalidator{}, detailWins: map[string]*detailsWindow{}, editWins: map[string]*tunnelEditor{}, prefs: p, lang: p.Language, notifyOK: true}
 	c.hc = &hintCenter{c: c}
 	return c
 }

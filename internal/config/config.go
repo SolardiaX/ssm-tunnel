@@ -1,8 +1,9 @@
 // Package config loads, validates, writes and hot-reloads the config file (design doc 4.1, 4.3, 4.8).
 //
 // Key points:
-//   - The config file is the only source of configuration; the app writes it only when the user
-//     confirms scan results (appending new instances, never changing existing tunnels).
+//   - The config file is the only source of configuration; the app writes it only on an explicit user
+//     action: confirming scan results (appending new instances), removing tunnels, or saving settings
+//     (Edit, one key at a time).
 //   - Writes use the yaml.v3 Node API to keep comments and field order; a temp file is written
 //     first and then renamed.
 //   - When the config is invalid, the last valid config stays in use and the error line is reported.

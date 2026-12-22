@@ -165,6 +165,6 @@ var (
 // systemText holds values the app formats with system formatters (RelativeDateTimeFormatter,
 // DateFormatter) or gets from the system.
 var systemText = map[string]map[string]string{
-	"en": {"ago1": "1 min. ago", "ago2": "2 min. ago", "launched": "Nov 3, 2026 at 9:41 AM", "sys_lang": "en"},
-	"zh": {"ago1": "1分钟前", "ago2": "2分钟前", "launched": "2026年11月3日 09:41", "sys_lang": "zh-Hans"},
+	"en": {"ago1": "1 min. ago", "ago2": "2 min. ago", "launched": "Nov 3, 2026 at 9:41 AM"},
+	"zh": {"ago1": "1分钟前", "ago2": "2分钟前", "launched": "2026年11月3日 09:41"},
 }

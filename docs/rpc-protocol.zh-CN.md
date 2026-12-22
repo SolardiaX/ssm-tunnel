@@ -46,6 +46,10 @@
 | `discovery.scan` | `{profile, allRegions?}` | `ScanView` | 只读；结果暂存在 core 里。配置里没写 `regions` 时扫描所有已启用的 region；`allRegions` 为 true 时写了也扫全部。凭证无效时返回 `-32004`，界面提示先登录 |
 | `discovery.apply` | `{scanId, instanceIds: [...]}` | `{written}` | 只追加勾选的新实例，并把这个 profile 下有隧道的 region 记进它的 `regions`；扫描结果过期时报错 |
 | `tunnel.connect` | `{id, force?, startInstance?, noIdleTimeout?}` | `{}` | 立即返回，进度通过事件推送。`force` 用于"仍然尝试连接"。`startInstance` 表示实例已停止时先启动它（`ec2:StartInstances`）：**只在用户确认"启动并连接"之后**才能带上 |
+| `tunnel.add` | `{from, remotePort, localPort?, name?, pushKey?, osUser?}` | `{id, name, localPort}` | 添加端口映射：为隧道 `from` 所在实例的另一个 `remotePort` 新增一条隧道（设计文档 4.3"端口映射"）。`name` 和 `localPort` 为空时由核心选定；`pushKey` 会写入 `ssh` 块（`osUser` 默认取 `from` 的）。立即生效，和热加载一样 |
+| `profile.add` | `{profile, regions?}` | `{}` | 把 `~/.aws/config` 里一个可用的 profile 加进配置，不带隧道（设计文档 4.1"在 app 里编辑"）；配置里已有时拒绝 |
+| `profile.remove` | `{profile}` | `{removed: [名称], hostKeys}` | 把这个 profile 和它的隧道移出配置，和 `tunnel.remove` 一样。**只在用户确认之后**才能调用 |
+| `regions.list` | `{profile}` | `{regions: [...]}` | profile 所在账号已启用的 region（`ec2:DescribeRegions`），供 region 选择器使用。凭证无效或过期时返回 `-32004` |
 | `tunnel.remove` | `{ids: [...]}` | `{removed: [名称], hostKeys}` | 从配置中移除这些隧道，并删掉不再被任何隧道使用的实例的 known_hosts 记录（4.3）。**只在用户确认之后**才能调用；正在运行的隧道会先被断开 |
 | `instance.stop` | `{id}` | `{}` | 先断开本 core 在这台实例上的隧道，再停止隧道所在的实例（`ec2:StopInstances`）。**只在用户确认之后**才能调用。EC2 接受停止请求后即返回，之后的状态通过快照推送 |
 | `tunnel.disconnect` | `{id}` | `{}` | 等收尾完成才返回（最多约 40 秒） |
@@ -59,8 +63,10 @@
 | `hostkey.forget` | `{scope, id?}` | `HostKeyView` | 实际删除。`all` 和 `stale` **必须先预览、让用户确认**再调用 |
 | `rdp.list` | `{id}` | `{users: [...]}` | 列出实例上的 `ssmt-` 账号（需要凭证，会在实例上跑一段只读脚本） |
 | `rdp.forget` | `{id, users: [...]}` | `{deleted: [...]}` | 删除这些账号。破坏性操作，**每次都要确认**；不是 `ssmt-` 前缀的账号直接拒绝 |
-| `config.reload` | `{}` | `{}` | 结果通过 `notify` 推送；内容没变也会回报一次 |
+| `config.reload` | `{}` | `{}` | 结果通过 `notify` 推送；内容没变也会回报一次（`config.unchanged`），文件仍有错误时会再报一次错误 |
 | `config.path` | `{}` | `{path}` | 由界面用系统编辑器打开 |
+| `config.get` | `{}` | `ConfigView` | 设置窗口用的可编辑设置项，以及文件的 `revision`。配置有错误时设置 `error`，不返回设置项 |
+| `config.update` | `{revision, changes: [Change], dryRun?}` | `{revision?, disconnect?, renamed?}` | 校验并写入修改（设计文档 4.1"在 app 里编辑"）；带 `dryRun` 时只校验并报告影响：`disconnect`（连接设置会变的已连接隧道）和 `renamed`（`[{old, new}]`，SSH 别名会变）。`revision` 是写入后文件的版本。文件在 `revision` 之后被改过时返回 `-32010`，结果不合法时返回 `-32011` |
 | `settings.set` | `{key, value}` | `{}` | `key` 是 `autoLogin`（值 `"true"`/`"false"`）或 `ui.<名字>`（界面自己的偏好，core 不解释） |
 
 ## 事件（core → 界面）
@@ -154,6 +160,22 @@
  "goneTunnels":[{"id":"<隧道标识>","name":"old-box","target":"i-…","region":"ap-northeast-1","localPort":23003}]}  // 同上，供界面提供移除
 ```
 
+```jsonc
+// ConfigView（config.get）：每个可编辑的设置项都是 {value, set}。value 是生效值（set 为 false 时是继承的或内置的默认值）；
+// 时长是字符串（"30s"、"5m"、"30d"、"0"），列表是字符串数组。
+{
+  "revision": "<文件的 sha256>", "path": "/Users/x/.config/ssm-tunnel/config.yaml",
+  "defaults": {"port_base":{"value":23000,"set":false}, "idle_timeout":{"value":"30m","set":true}, ...},
+  "profiles": [{"profile":"dev", "values":{"regions":{"value":["us-east-1"],"set":true}},
+                "tunnels":[{"id":"<隧道 id>","region":"us-east-1","target":"i-…","remotePort":22,
+                            "values":{"name":{"value":"web-1","set":true}, "ssh":{"value":true,"set":true}, ...}}]}]
+}
+// Change（config.update）：value 为 null 表示删掉这个键，恢复默认值；"块"类设置项（"ssh"）传 {} 表示加上它。
+{"scope":"defaults"|"profile"|"tunnel", "id":"<profile 名或隧道 id；defaults 为空>", "key":"ssh.os_user", "value":"ec2-user"}
+```
+
+可编辑的键：`defaults`：`port_base`、`idle_timeout`、`startup_grace`、`idle_session_window`、`generate_ssh_config`、`notify_on_idle`、`ssh.public_key`、`ssh.key_rotation`、`rdp.os_user`、`rdp.group`、`rdp.scramble_on_disconnect`。`profile`：`regions`。`tunnel`：`name`、`local_port`、`idle_timeout`、`ssh`、`ssh.os_user`、`ssh.public_key`、`rdp.provision_account`、`rdp.os_user`、`rdp.group`、`rdp.scramble_on_disconnect`。身份字段不可编辑。
+
 `Info` 的字段见 `internal/connectinfo`：每一项是 `{key, value, note?}`（界面用 `info.<key>` 作标签，`note` 是 `Msg`），另有可选的 `remark`（`Msg`）和 `warnings`（`[Msg]`）。`rdpProvision: true` 表示这条 RDP 隧道开启了 `rdp.provision_account`（只有这时界面才提供删除 `ssmt-*` 账号）。这类隧道在知道用户名后会带 `rdp_user` 项：已下发的账号，或者连接前按已登录身份推导出的账号。
 
 `state` 与菜单图标的对应（4.4）：`connected` ●、`disconnected` ○、`idle` ◌ 已空闲断开、`server_idle` ◌ 服务端空闲断开（要和本地空闲断开区分显示，4.7）、`error` ⚠、`no_access` ⊗、`retrying` 显示"重试中"。隧道没在运行时，`instance` 里的问题优先显示：已不存在 > 已停止 > 未注册到 SSM（⚠）> 离线（⊘）；`oldAgent` 在任何状态下都加上 ①。
@@ -169,6 +191,8 @@
 | `-32001` | 还没有 `hello` |
 | `-32002` | 协议版本不一致 |
 | `-32004` | profile 的凭证无效或过期，`data.profile` 是哪个 profile；界面提示先登录，登录后重试 |
+| `-32010` | `config.update`：配置文件在修改所基于的 `revision` 之后被改过。界面重新读取设置 |
+| `-32011` | `config.update`：修改会让配置无效（或涉及 app 无法安全编辑的写法），没有写入任何内容。`data.args.error` 是校验信息 |
 
 方法返回的错误里，`message` 是英文（用于日志），`data: {key, args, profile?}` 是一条 `Msg`，界面显示它。
 

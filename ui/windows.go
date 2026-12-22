@@ -55,7 +55,13 @@ func (c *controller) openStyled(cfg app.Config, view func(ui.C)) (*app.Window, e
 }
 
 // later runs fn after the paint that saw the click: actions change the state the page is reading.
-func (c *controller) later(fn func()) { c.a.Post(func() { fn(); c.changed() }) }
+func (c *controller) later(fn func()) {
+	if c.a == nil { // tests: no app loop, so run it now
+		fn()
+		return
+	}
+	c.a.Post(func() { fn(); c.changed() })
+}
 
 // section is a titled, shaded group of rows (the Details and About sections).
 func section(cx ui.C, title string, rows func()) {

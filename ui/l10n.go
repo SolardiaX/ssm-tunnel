@@ -308,3 +308,18 @@ func parseTime(at string) (time.Time, bool) {
 	}
 	return t, true
 }
+
+// knownRegions are the region codes the app has names for (the "region.*" strings), sorted.
+func knownRegions() []string {
+	lookup("", "") // loads the tables
+	l10n.Lock()
+	defer l10n.Unlock()
+	var out []string
+	for k := range l10n.english {
+		if code, ok := strings.CutPrefix(k, "region."); ok {
+			out = append(out, code)
+		}
+	}
+	sort.Strings(out)
+	return out
+}

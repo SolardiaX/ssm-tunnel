@@ -16,7 +16,7 @@ type prose struct {
 	HAccounts, LAccounts string
 	Acases               map[string]string // account row cases (section 4)
 
-	HSub, SAccount, SRdp, SRdpOwn, SGone, STCP, SSsh, SSshNone, SSettings, SOther, SProblems string
+	HSub, SAccount, SRdp, SRdpOwn, SGone, STCP, SSsh, SSshNone, SOther, SProblems string
 
 	HStates2, SStarting, SFailed, SDown, SNew string
 
@@ -85,7 +85,6 @@ var proseByLang = map[string]prose{
 		STCP:      "Plain TCP tunnel (e.g. HTTP on 8080): Connection Info includes the remote port",
 		SSsh:      "SSH",
 		SSshNone:  "SSH, before the key exists",
-		SSettings: "Settings ▸ Language",
 		SOther:    "Other Profiles (profiles not used in config.yaml)",
 		SProblems: "Issues: self-check warnings and config errors, cut to one line (full text in the tooltip)",
 		HStates2:  "6. Other menu states",
@@ -165,7 +164,6 @@ var proseByLang = map[string]prose{
 		STCP:      "普通 TCP 隧道（如 8080 上的 HTTP）：连接信息里带远程端口",
 		SSsh:      "SSH",
 		SSshNone:  "SSH，密钥还没生成时",
-		SSettings: "设置 ▸ 语言",
 		SOther:    "其他 profile（config.yaml 没用到的 profile）",
 		SProblems: "问题：自检警告和配置错误，截成一行（完整内容在 tooltip 里）",
 		HStates2:  "6. 其他菜单状态",

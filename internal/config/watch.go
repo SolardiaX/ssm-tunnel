@@ -84,9 +84,16 @@ func (w *Watcher) Reload(force bool) {
 	if h == w.lastHash {
 		cur := w.current
 		w.mu.Unlock()
-		if force {
-			w.onEvent(Event{Config: cur, Unchanged: true})
+		if !force {
+			return
 		}
+		// The same content can still be invalid (it was at startup, or the last reload said so): say so again
+		// rather than "unchanged", which would hide the error.
+		if _, perr := Parse(data, w.opts); perr != nil {
+			w.onEvent(Event{Config: cur, Err: perr})
+			return
+		}
+		w.onEvent(Event{Config: cur, Unchanged: true})
 		return
 	}
 	// Record the hash of bad content too, so the same bad content is not reported repeatedly.

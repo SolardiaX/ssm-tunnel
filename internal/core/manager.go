@@ -297,34 +297,48 @@ func (m *Manager) onConfigEvent(e config.Event) {
 		m.hooks.emit(Event{Level: Error, Notify: true, Action: "edit-config", Msg: msg.New("config.invalid", "error", e.Err.Error())})
 		return
 	}
-	m.mu.Lock()
-	m.cfg, m.cfgErr = e.Config, nil
-	m.mu.Unlock()
 	if e.Unchanged {
-		m.hooks.emit(Event{Text: "Config unchanged"})
+		m.mu.Lock()
+		m.cfg, m.cfgErr = e.Config, nil
+		m.mu.Unlock()
+		// Only a manual reload reports this (the menu item or the Settings window): tell the user it was done.
+		m.hooks.emit(Event{Notify: true, Msg: msg.New("config.unchanged")})
 		return
 	}
-	for _, t := range e.Diff.Removed {
+	m.applyConfig(e.Config, e.Diff, false)
+}
+
+// applyConfig makes a new config current and carries out what changed (4.8). quiet is for changes saved from the
+// settings window, which showed their effects before saving: no "reloaded" or "renamed" notifications then.
+func (m *Manager) applyConfig(cfg *config.Config, diff config.Diff, quiet bool) {
+	m.mu.Lock()
+	old := m.cfg
+	m.cfg, m.cfgErr = cfg, nil
+	m.mu.Unlock()
+	for _, t := range diff.Removed {
 		m.Disconnect(t.Name, t.ID().String())
 	}
-	for _, c := range e.Diff.Changed {
+	for _, c := range diff.Changed {
 		if c.Reconnect {
 			// Connection parameters changed: disconnect connected tunnels first, and do not reconnect with the new config automatically (4.8).
 			m.Disconnect(c.New.Name, c.New.ID().String())
 		}
-		if c.Renamed {
+		if c.Renamed && !quiet {
 			m.hooks.emit(Event{Tunnel: c.New.Name, Level: Warn, Notify: true,
 				Msg: msg.New("tunnel.renamed", "old", c.Old.Name, "new", c.New.Name)})
 		}
 	}
-	if e.Diff.SSHConfigAffected {
-		RegenSSHConfig(e.Config, m.hooks)
+	// The snippet also depends on the defaults (generate_ssh_config, the public key).
+	if diff.SSHConfigAffected || old == nil || old.Defaults != cfg.Defaults {
+		RegenSSHConfig(cfg, m.hooks)
 	}
-	if len(e.Diff.Added) > 0 {
+	if len(diff.Added) > 0 {
 		m.refreshLoggedIn() // newly added tunnels have no instance state yet
 	}
-	m.hooks.emit(Event{Notify: true, Msg: msg.New("config.reloaded",
-		"added", len(e.Diff.Added), "changed", len(e.Diff.Changed), "removed", len(e.Diff.Removed))})
+	if !quiet {
+		m.hooks.emit(Event{Notify: true, Msg: msg.New("config.reloaded",
+			"added", len(diff.Added), "changed", len(diff.Changed), "removed", len(diff.Removed))})
+	}
 	m.emitAll()
 }
 

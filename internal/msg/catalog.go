@@ -29,6 +29,10 @@ var English = map[string]string{
 	"tunnel.key_push_denied":     "Not authorized to push the SSH public key: the policy must allow ec2-instance-connect:SendSSHPublicKey on this instance for this login user (ec2:osuser)",
 	"tunnel.old_agent":           "This instance runs an old SSM Agent that supports only one connection at a time; multiple terminals or RDP reconnects may fail",
 	"tunnel.renamed":             "{old} was renamed to {new}: its SSH alias changes too, so targets saved in VS Code, scripts or tools stop working",
+	"tunnel.bad_remote_port":     "The remote port must be between 1 and 65535",
+	"tunnel.mapping_exists":      "{name} already forwards port {port} of this instance",
+	"tunnel.port_taken":          "Local port {port} is in use by another program",
+	"tunnel.no_free_port":        "No free local port left from {base}; change the first local port in Settings",
 	"instance.not_registered":    "The instance is not registered with SSM (checked only in {region}; a wrong region, an instance role without AmazonSSMManagedInstanceCore, or no route to the SSM endpoints all cause this)",
 	"instance.ping_status":       "The instance's SSM Agent status is {status} (a cached value; the instance may be reachable anyway)",
 	"instance.query_failed":      "Failed to query the instance status",
@@ -52,6 +56,9 @@ var English = map[string]string{
 	"profile.not_found":                 "Profile {profile} is not in ~/.aws/config",
 	"profile.unavailable":               "Profile {profile} is unavailable: {reason}",
 	"profile.credentials_invalid":       "The credentials for {profile} are invalid; sign in again",
+	"profile.in_config":                 "Profile {profile} is already in the config",
+	"profile.not_in_config":             "Profile {profile} is not in the config",
+	"regions.list_failed":               "Cannot list the regions of {profile}'s account (needs ec2:DescribeRegions)",
 	"auth.aws_cli_missing":              "AWS CLI v2 not found; SSO sign-in needs it. Install it from aws.amazon.com/cli (a built-in sign-in is planned)",
 	"auth.sso_timeout":                  "Sign-in was not confirmed in the browser in time; try again",
 	"auth.sso_denied":                   "Sign-in was denied in the browser",
@@ -68,8 +75,13 @@ var English = map[string]string{
 	"profile.reason.unrecognized":       "No recognizable credential configuration",
 
 	// Config.
-	"config.invalid":  "The config has errors; still using the previous config",
-	"config.reloaded": "Config reloaded: {added} added / {changed} changed / {removed} removed",
+	"config.invalid":          "The config has errors; still using the previous config",
+	"config.reloaded":         "Config reloaded: {added} added / {changed} changed / {removed} removed",
+	"config.unchanged":        "Config reloaded: nothing changed",
+	"config.fix_first":        "The config has errors; fix them in config.yaml before changing settings here",
+	"config.changed_outside":  "The config file was changed elsewhere; the settings were read again, review your changes and save once more",
+	"config.edit_invalid":     "This change would make the config invalid; nothing was saved",
+	"config.edit_unsupported": "This part of config.yaml is written in a layout the app can't change safely; edit it in the file",
 
 	// SSH key.
 	"key.auto_rotated": "The key was {days} days old and has been rotated (new fingerprint {fingerprint}); tools that imported the private key, such as Termius, need to import it again",

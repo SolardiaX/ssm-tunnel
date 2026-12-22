@@ -42,7 +42,7 @@ The app does one thing: **a local SSM tunnel**, plus the minimum of supporting f
 
 ### 4.1 Configuration File
 
-The config file is the single source of configuration; there is no graphical config UI. The app writes to the config only when the user confirms scan results (4.3).
+The config file is the single source of configuration. The app writes to it only on the user's explicit action: confirming scan results (4.3), removing tunnels (4.3), and saving changes in the Settings window (see "Editing from the app" below). The file can always be edited by hand as well.
 
 | Platform | Config file | State file | Logs |
 |---|---|---|---|
@@ -131,6 +131,16 @@ profiles:
 - If the config has errors, keep using the last valid config and give the line number of the error in the notification.
 
 **A tunnel's unique identity** is `profile + region + target + remote_port`. Hot reload uses it to decide whether a tunnel was added, changed, or removed.
+
+**Editing from the app:** the Settings window shows the editable settings with their effective values and changes them through the core (`config.get` / `config.update`, see the protocol). The rules:
+- The UI never writes the file. It sends changed values; the core checks them with the same validation as loading, writes the file atomically under the shared state lock (4.9), and applies the result like a hot reload (4.8): tunnels whose connection settings change are disconnected and not reconnected on their own, and `ssh_config` is regenerated. Before saving, a dry run tells the UI which connected tunnels would be disconnected and which SSH aliases would change, and the UI asks first.
+- **Only the changed lines change.** Like scan results, edits splice text into the file: comments, key order, blank lines, indentation, flow or block style and CRLF stay as they were. Every edit is verified by comparing all values before and after; anything else changing aborts it. A layout the app cannot edit safely (e.g. a flow mapping spanning several lines) is reported, and the user edits that part by hand.
+- **Identity fields are not editable** (`profile`, `region`, `target`, `remote_port`): changing them makes it another tunnel. "Use Default" removes the key, so the inherited value applies again; emptying a tunnel's last `ssh` key leaves `ssh: {}`, which still means "push a key".
+- Each change is made against the revision (content hash) the window read. If the file changed elsewhere in between, the save is refused and the window reads the file again, so a hand edit is never overwritten.
+- While the config has errors, the window doesn't edit it and points to the file.
+- **General** (a page of the Settings window): the app's own preferences, which apply at once and are not part of `config.yaml` (sign in to the last profiles automatically, launch at login, language, operation hints), and Edit Config / Reload Config. The tray menu has only "Settings…" (4.4).
+- **Accounts** (a page of the Settings window): the profiles the config uses, each with its regions and tunnel count. "Add" takes a usable profile from `~/.aws/config` that the config doesn't use yet and writes it with no tunnels (`profile.add`), then offers Refresh Instances; "Remove…" takes the profile and its tunnels out of the config, confirmed every time and listing the tunnels, like "Remove from Config…" (`profile.remove`, 4.3); `~/.aws/config` is never changed. "Regions…" picks the regions it scans (4.3, "Which regions to scan"): the account's enabled regions (`ec2:DescribeRegions`, `regions.list`), or, when not signed in or without that permission, the regions the app knows; none ticked removes `regions`, so a scan covers every enabled region again.
+- Turning on `rdp.provision_account` in the app changes nothing on the instance by itself: the confirmation of 4.11 still comes at the first connection.
 
 ### 4.2 Accounts and Credentials
 
@@ -227,6 +237,12 @@ Names from the SSM side are not used: the `Name` field of `DescribeInstanceInfor
 - **Record regions**: merge the regions that have tunnels under this profile into its `regions` (see "Which regions to scan" above). Like appending tunnels, this only splices text: if the `regions` key doesn't exist, insert `regions: [...]` right after the `profile` line; if it is written as `[a, b]`, replace it in place (keeping the trailing comment); if it is a block list, append new items after it. Re-parse after splicing and confirm that only this profile's `regions` changed. Appended tunnels and recorded regions are spliced together in memory and written atomically **once**.
 - **Never re-encode the whole config file.** Testing showed that when `yaml.v3` re-encodes via the Node API, comments are preserved but alignment spaces, blank lines, and the positions of continuation comments all change, so every scan would rewrite the user's own formatting. So the Node API is used only to **locate the insertion point**, and the new tunnels' text is spliced into the original file (aligned with existing list items, preserving the original line endings); everything else stays byte-for-byte identical. Re-parse and validate after splicing: existing tunnels must be completely unchanged and all new tunnels must be present, otherwise the write is refused. Forms that cannot be spliced safely, such as a non-empty flow-style list, prompt the user to add the entries by hand. Writes go to a temporary file first and are then renamed, to keep them atomic.
 
+**Port mappings**: an instance often serves more than the port discovery set up (a web server on 8080, a database on 5432). "Add Port Mapping…" in a tunnel's submenu (4.4) adds another tunnel to the same instance for another port (`tunnel.add`):
+- It uses the same `AWS-StartPortForwardingSession` document as every tunnel, so it needs **no new IAM permissions**; the new tunnel is in the same profile and region and is identified by its own `remote_port` (4.1).
+- The user gives the instance port; the local port defaults to the first free one from `port_base` (as in "Generated tunnel config" above), and the name to `<name>-<port>` (`web-1-8080`, made unique and kept within 32 characters). A second tunnel for the same instance and port is refused.
+- An `ssh` block is written only when the user says the port is an SSH server (the login user defaults to the one of the tunnel it was added from); otherwise the tunnel just forwards the port.
+- It is written like scan results (appended, "Write rules" below) and applied like a hot reload. Forwarding to another host through the instance (`AWS-StartPortForwardingSessionToRemoteHost`) is not part of this.
+
 **Security constraint on tags**: the Name tag is **for display only**, and is always shown together with the instance ID. Tags never take part in building commands or in matching instances. An instance is uniquely identified by the instance ID the user saw when confirming; if someone changes the tag later, the tunnel still cannot end up connecting to a different instance.
 
 ### 4.4 Tray Menu
@@ -256,7 +272,7 @@ Names from the SSM side are not used: the `Name` field of `DescribeInstanceInfor
 Disconnect All (shown only while a tunnel is running)
 Other Profiles ▸ (other profiles in ~/.aws/config)
 SSH ▸ (Key: fingerprint · Copy Public Key · Rotate… · Open Key Folder │ ssh_config: Copy Include Line · Open ssh_config │ known_hosts: Remove Deleted Instances… · Clear All Host Keys…)
-Settings ▸ (Sign In to Last Profiles Automatically · Launch at Login · Language ▸ · Show Operation Hints │ Edit Config ⌘E · Reload Config ⌘R)
+Settings… ⌘, (the Settings window: General · Accounts · Tunnel Defaults · Advanced, see 4.1 "Editing from the app")
 ─────────
 About SSM Tunnel (versions, Copy Diagnostics, Open Logs Folder, licenses)
 Quit ⌘Q
@@ -268,7 +284,7 @@ The menu is grouped by account: the account row shows sign-in status, account ID
 
 Visual conventions of the menu: not signed in uses a gray dashed circle (it is the normal state, so not red); expired uses orange; unusable profiles are grayed out with the reason and have no submenu; red and orange are reserved for problems that need attention; the status text of connected tunnels is green and of idle disconnects yellow; ① is appended to the status text in the status color; column widths are computed from actual content, so long names don't push later columns onto the next line; the bottom items Disconnect All, Other Profiles, SSH, Settings, About SSM Tunnel, and Quit have SF Symbols icons (the items inside Settings have none). Holding ⌥ turns tunnel rows into "Connect <name>" / "Disconnect <name>", which take effect with one click (the tunnel row itself has a submenu, and clicking it does nothing); a tunnel whose instance no longer exists has no such alternate.
 
-**Language**: the UI ships English and Simplified Chinese. It follows the system language by default (Settings ▸ Language ▸ System Default); picking a language applies at once, without a relaunch. The core never sends display text: notifications, errors, and other messages are a key plus arguments that the UI translates (see the "Messages" section of `rpc-protocol.md`), so a newly chosen language also applies to state already shown. The CLI, logs, and "Copy Diagnostics" are always English.
+**Language**: the UI ships English and Simplified Chinese. It follows the system language by default (Settings… ▸ General ▸ Language ▸ System Default); picking a language applies at once, without a relaunch. The core never sends display text: notifications, errors, and other messages are a key plus arguments that the UI translates (see the "Messages" section of `rpc-protocol.md`), so a newly chosen language also applies to state already shown. The CLI, logs, and "Copy Diagnostics" are always English.
 
 Each account's submenu (`▸`): Sign In… / Sign In Again, **Refresh Instances**, then, when signed in, Sign Out after a separator. "Refresh Instances" lives only here (plus the "No tunnels yet" row), not repeated under each group.
 
@@ -283,6 +299,8 @@ Each instance's submenu (`▸`):
 - Connect: the row shows "Connecting…" and the tray icon starts moving the moment it is clicked, before the core answers. Every status the core publishes carries an increasing `rev`, so a state snapshot requested earlier that arrives later can't flip the row back to "Not connected".
 - Connection Info ▸: everything needed to configure a tool by hand, each item copies on click (see 4.10). Rows show a copy icon, the label and the value; notes such as "Requires Include …" appear only in the tooltip. After a separator, SSH tunnels get "Copy SSH Command" / "Copy scp Command" (the commands are too long for the menu, so the full command is in the tooltip), and every tunnel gets "Copy All"; after copying, the tray icon briefly turns into a check mark
 - Details…: a separate window. The header shows the state icon, name, kind and local address, and the status text. **Tunnel**: Local address, Remote port, Login user (RDP user for RDP tunnels), Idle timeout, Last key push, Ended because, Last error. **Instance**: Instance ID, Name tag (shown only when it differs from the tunnel name, noted as display-only), Instance type (with architecture), EC2 state, Platform, Private IP, Public IP, Availability Zone, Launched, Instance profile, SSM (PingStatus and agent version), Last heartbeat. **Account**: Profile, Region, Account ID. At the bottom: "Instance info checked N min ago" and "Refresh", plus Connect / Disconnect, Copy Info, Forget Host Key (SSH only, see 4.6), and an "AWS Console" link. The instance info comes from more fields of the two calls 4.4 already makes, so **no new IAM permissions are needed**; it is not part of the snapshot and is fetched separately by `tunnel.details` when Details opens. On open, the cached data is shown first and then refreshed once in the background; refreshes of the same tunnel are at least 10 seconds apart. The "AWS Console" link is just a fixed-format link (region and instance ID are format-validated first) and carries no credentials
+- Edit…: a separate window with the tunnel's settings (name, local port, idle timeout, and the `ssh` or `rdp` block), saved through the core like the Settings window (4.1, "Editing from the app"); profile, region, instance and remote port are shown, not edited. Also a button in Details.
+- Add Port Mapping… (not for an instance that no longer exists): another port of the same instance (4.3, "Port mappings")
 - RDP tunnels only (see 4.11), after a separator: Copy RDP Password (only while the credentials are ready, i.e. while connected), Delete ssmt-* Accounts on the Instance… (only when `rdp.provision_account` is on; after turning it off, clean up leftover accounts with `ssmt rdp forget`). Without either item there is no separator
 - Stop Instance… (only while the EC2 state is `running`), after a separator: confirmed every time; the dialog names the instance, profile and region, the other tunnels on the same instance, and the ones that will be disconnected. The core disconnects its own tunnels on that instance first, calls `ec2:StopInstances` (a normal stop: no hibernation, no force), shows "Instance stopping", and refreshes the status once it has stopped (4.5)
 
@@ -308,7 +326,7 @@ Status icons (SF Symbols; the plain-text sketch above uses the glyph in the firs
   - **What becomes a hint**: connecting (including waiting for a stopped instance it started), connected, disconnected, stopping an instance, removing tunnels, adding instances from a scan, signing in. **The failure of a connect the user just started is a hint only, with the suggested action as a button** ("Connect Anyway", "Start and Connect", "Sign In Again"), and no system notification: the user is looking at it. A connect counts as "just started" from the click until it connects or fails (at most 10 minutes).
   - **What stays a system notification**: everything that happens in the background — idle and server-side disconnects, a running tunnel failing to reconnect, expired credentials, key rotation, config reloads, missing read permissions. A hint would be gone before someone who stepped away sees it; a notification waits in Notification Center with its buttons. Copying keeps its own feedback (the icon briefly shows a check mark).
   - **Fallback when system notifications are unavailable**: permission denied or alerts turned off (macOS), notifications turned off for the app or no app identity registered (Windows), no notification service, or one without action buttons for events that carry one (Linux). Then background events show as hints too, but **sticky**: they stay until closed, and further ones queue behind ("1 more"). This also applies when "Show Operation Hints" is off, since otherwise those events would show nowhere; Settings then says so under that item.
-  - **Setting**: Settings ▸ Show Operation Hints, on by default (a UI preference, like the language). Off means no feedback hints, and a failed connect goes back to being a system notification.
+  - **Setting**: Settings… ▸ General ▸ Show Operation Hints, on by default (a UI preference, like the language). Off means no feedback hints, and a failed connect goes back to being a system notification.
 - System notifications: the title is the translated message followed by " · <tunnel>", the body is the untranslated detail (the AWS error etc.), if any; a suggested action becomes a button: "Sign In Again", "Connect Anyway", "Start and Connect" (which still asks for confirmation before starting anything), or "Edit Config".
 - Before the core has sent its first state the menu shows only "Starting…" and Quit; if the state can't be read, "⚠ Couldn't read the state", Open Logs Folder, and Quit; if the core exits or fails to start, "⚠ <reason>", Restart, Open Logs Folder, and Quit. Otherwise "Open Logs Folder" is in the About window, next to "Copy Diagnostics".
 
@@ -966,6 +984,9 @@ Before settling on the name, make sure `ssmt` isn't already taken: search Homebr
 | `tunnel.copySecret` | Have the core write this tunnel's RDP password directly to the system clipboard (see 4.11). The UI only sends the command and never gets the plaintext |
 | `sshkey.generate` / `sshkey.rotate` | Generate or rotate the app-managed key |
 | `config.reload` / `config.path` | Reload the config; get the config file path, which the UI opens in the system editor |
+| `config.get` / `config.update` | The Settings window: read the editable settings, save changes (4.1, "Editing from the app") |
+| `tunnel.add` | Add a port mapping for an instance the config already has (4.3, "Port mappings") |
+| `profile.add` / `profile.remove` / `regions.list` | The Accounts page: add or remove a profile in the config, list the account's regions (4.1, "Editing from the app") |
 | `settings.set` | Change preferences in the state file, e.g. whether to sign in automatically |
 
 **Events (core → UI)**

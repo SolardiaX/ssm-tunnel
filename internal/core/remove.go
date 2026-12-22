@@ -2,6 +2,9 @@ package core
 
 import (
 	"context"
+	"os"
+
+	"ssm-tunnel/internal/atomicfile"
 
 	"ssm-tunnel/internal/config"
 	"ssm-tunnel/internal/knownhosts"
@@ -23,6 +26,16 @@ type RemoveResult struct {
 // that no remaining tunnel uses (4.6): once a tunnel is gone from the config, "stale" can no longer find its entries.
 // It runs under the shared state lock (4.9) and returns the written content and the new config.
 func RemoveTunnels(env *Env, cfgPath string, ts []*config.Tunnel, opts config.Options) ([]byte, *config.Config, *RemoveResult, error) {
+	ids := make([]config.TunnelID, 0, len(ts))
+	for _, t := range ts {
+		ids = append(ids, t.ID())
+	}
+	return removeWith(env, cfgPath, ts, opts, func(data []byte) ([]byte, error) { return config.RemoveTunnels(data, ids) })
+}
+
+// removeWith writes what edit makes of the config file, given that it removes exactly the tunnels ts (a profile
+// removal takes its tunnels with it), and cleans up after them as RemoveTunnels does.
+func removeWith(env *Env, cfgPath string, ts []*config.Tunnel, opts config.Options, edit func([]byte) ([]byte, error)) ([]byte, *config.Config, *RemoveResult, error) {
 	var out []byte
 	var newCfg *config.Config
 	res := &RemoveResult{}
@@ -32,8 +45,14 @@ func RemoveTunnels(env *Env, cfgPath string, ts []*config.Tunnel, opts config.Op
 		res.Removed = append(res.Removed, t.Name)
 	}
 	err := WithStateLock(env.StateDir, func() error {
-		var err error
-		if out, err = config.RemoveFromFile(cfgPath, ids); err != nil {
+		data, err := os.ReadFile(cfgPath)
+		if err != nil {
+			return err
+		}
+		if out, err = edit(data); err != nil {
+			return err
+		}
+		if err := atomicfile.WritePreserving(cfgPath, out, 0o600); err != nil {
 			return err
 		}
 		if newCfg, err = config.Parse(out, opts); err != nil {
