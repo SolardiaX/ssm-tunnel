@@ -32,6 +32,10 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// readyTimeout bounds the tests' waits for a fake plugin. WaitReady returns as soon as the port answers, so a
+// generous bound costs nothing and leaves room for a slow machine (CI runners, a freshly built binary).
+const readyTimeout = 30 * time.Second
+
 func fakePlugin(mode string) {
 	switch mode {
 	case "owner":
@@ -117,6 +121,17 @@ func fakeWorker() {
 		os.Exit(5)
 	}
 	l, _ := net.Listen("tcp4", "127.0.0.1:0")
+	// Keep accepting, like the plugin does. A listener nothing refers to any more is closed by its finalizer once the
+	// GC runs, and WaitReady's probe is then refused until it times out.
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
 	fmt.Printf("\nStarting session with SessionId: alice-0aaa\nPort %d opened for sessionId alice-0aaa.\n", l.Addr().(*net.TCPAddr).Port)
 	lifeline(rest)
 	os.Exit(0)
@@ -130,7 +145,7 @@ func fakeOwner() {
 		fmt.Println(err)
 		os.Exit(6)
 	}
-	if _, err := p.WaitReady(context.Background(), 5*time.Second); err != nil {
+	if _, err := p.WaitReady(context.Background(), readyTimeout); err != nil {
 		fmt.Println(err)
 		os.Exit(7)
 	}
@@ -164,7 +179,7 @@ func start(t *testing.T, mode string) *Process {
 
 func TestReadyAndSessionID(t *testing.T) {
 	p := start(t, "ok")
-	port, err := p.WaitReady(context.Background(), 5*time.Second)
+	port, err := p.WaitReady(context.Background(), readyTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +209,7 @@ func TestSessionIDRotates(t *testing.T) {
 	var mu sync.Mutex
 	var seen []string
 	p.OnSessionChange(func(id string) { mu.Lock(); seen = append(seen, id); mu.Unlock() })
-	if _, err := p.WaitReady(context.Background(), 5*time.Second); err != nil {
+	if _, err := p.WaitReady(context.Background(), readyTimeout); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(3 * time.Second)
@@ -231,7 +246,7 @@ func TestExitBeforeReady(t *testing.T) {
 
 func TestStopEscalatesToKill(t *testing.T) {
 	p := start(t, "ignore-term")
-	if _, err := p.WaitReady(context.Background(), 5*time.Second); err != nil {
+	if _, err := p.WaitReady(context.Background(), readyTimeout); err != nil {
 		t.Fatal(err)
 	}
 	begin := time.Now()
@@ -247,7 +262,7 @@ func TestStopEscalatesToKill(t *testing.T) {
 
 func TestStopKillsProcessGroup(t *testing.T) {
 	p := start(t, "child")
-	if _, err := p.WaitReady(context.Background(), 5*time.Second); err != nil {
+	if _, err := p.WaitReady(context.Background(), readyTimeout); err != nil {
 		t.Fatal(err)
 	}
 	var child int
@@ -315,7 +330,7 @@ func TestWorkerGetsItsInputOnStdin(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(p.Stop)
-	port, err := p.WaitReady(context.Background(), 5*time.Second)
+	port, err := p.WaitReady(context.Background(), readyTimeout)
 	if err != nil || port == 0 || p.SessionID() != "alice-0aaa" {
 		t.Fatalf("port=%d sid=%q err=%v", port, p.SessionID(), err)
 	}
